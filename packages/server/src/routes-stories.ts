@@ -19,6 +19,7 @@ import type {
 	StoryAssistantSummaryView,
 	StoryBootstrapView,
 	StoryMetaView,
+	StoryPurgedView,
 	StoryView,
 } from "@dramaticer/protocol";
 import { HttpError, readOptionalJsonBody, sendJson } from "./http.js";
@@ -207,6 +208,7 @@ export async function handleStories(
 	assertKnownKeys(body, [
 		"id",
 		"title",
+		"openingText",
 		"personaId",
 		"persona",
 		"presetJson",
@@ -214,6 +216,13 @@ export async function handleStories(
 		"presetLibraryId",
 		"applyDefaultPreset",
 	]);
+	if (body.openingText !== undefined && typeof body.openingText !== "string") {
+		throw fieldError("openingText", "openingText 必须是字符串");
+	}
+	const openingText =
+		typeof body.openingText === "string" && body.openingText.trim().length > 0
+			? body.openingText.trim()
+			: null;
 	const { personaText } = resolveRequestedPersona(options.store, body);
 	const resolvedPreset = resolveRequestedPreset(options, body);
 	if (body.id !== undefined) {
@@ -232,6 +241,15 @@ export async function handleStories(
 	};
 	const story = options.store.uow.run(() => {
 		const created = options.store.createStory(request);
+		if (openingText !== null) {
+			const openingNode = options.store.appendNode({
+				storyId: created.id,
+				parentId: null,
+				role: "assistant",
+				raw: openingText,
+			});
+			options.store.setHead(created.id, openingNode.id);
+		}
 		if (personaText !== null) {
 			options.store.updateStorySettings(created.id, { persona: personaText });
 		}
@@ -257,8 +275,72 @@ export async function handleStory(
 	method: string,
 	options: ApiRouteOptions,
 	storyId: string,
+	url?: URL,
 ): Promise<void> {
 	requireMethod(method, ["GET", "PATCH", "DELETE"]);
+	if (method === "DELETE" && url?.searchParams.get("permanent") === "true") {
+		const target = options.store
+			.listStories({ archived: "all" })
+			.find((item) => item.id === storyId);
+		if (target === undefined) {
+			throw new HttpError(404, "not_found", `故事不存在：${storyId}`);
+		}
+		options.scheduler?.unschedule(target.id);
+		try {
+			await options.scheduler?.pause({ abortInFlight: true });
+			for (const worker of options.backgroundWorkers ?? []) {
+				await worker.pause({ abortInFlight: true });
+			}
+			const activeTurn = options.turns.getActiveStatus(target.id);
+			if (activeTurn.active && activeTurn.runId !== null) {
+				await options.turns.abortTurn(
+					target.id,
+					activeTurn.runId,
+					new Error("故事正在永久删除"),
+				);
+			}
+			if (options.turns.replay.isActive(target.id)) {
+				await options.turns.replay.abortSession(
+					target.id,
+					"active",
+					new Error("故事正在永久删除"),
+				);
+			}
+			if (options.turns.correct.isActive(target.id)) {
+				await options.turns.correct.abortSession(
+					target.id,
+					"active",
+					new Error("故事正在永久删除"),
+				);
+			}
+			await options.scopeManager?.disposeStory(target.id);
+			await options.runtime?.disposeStory(target.id);
+			const purged = options.store.purgeStoryPermanently(target.id, {
+				imagesMediaDir: options.imagesMediaDir,
+				...(options.mediaDir === undefined
+					? {}
+					: { mediaDir: options.mediaDir }),
+			});
+			options.eventHub?.publish("story.updated", {
+				storyId: target.id,
+				detail: { reason: "purged" },
+			});
+			const result: StoryPurgedView = {
+				storyId: purged.storyId,
+				purged: true,
+				purgedNodes: purged.purgedNodes,
+				removedMediaFiles: purged.removedMediaFiles,
+				garbageCollectedBlobs: purged.garbageCollectedBlobs,
+			};
+			sendJson(res, 200, result);
+			return;
+		} finally {
+			options.scheduler?.resume();
+			for (const worker of options.backgroundWorkers ?? []) {
+				worker.resume();
+			}
+		}
+	}
 	const story = requireStory(options.store, storyId);
 	if (method === "GET") {
 		const view: StoryView = toStoryView(story, options.store);
@@ -274,7 +356,8 @@ export async function handleStory(
 				),
 		});
 		options.store.archiveStory(story.id);
-		await (options.scopeManager ?? options.runtime)?.disposeStory(story.id);
+		await options.scopeManager?.disposeStory(story.id);
+		await options.runtime?.disposeStory(story.id);
 		const result: StoryArchivedView = { archived: true };
 		sendJson(res, 200, result);
 		return;

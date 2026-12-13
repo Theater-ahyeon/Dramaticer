@@ -384,4 +384,86 @@ describe("全局人设库：默认切换、ST personas.json 互通与游玩页�
 			"【玩家扮演角色】\n新主角：奉命查案的港口督察。",
 		);
 	});
+
+	it("POST / PUT / GET /api/personas 完整持久化头像、注入位置/深度/角色与默认角色卡并在重启后保留", async () => {
+		const dir = tempDir();
+		const dbPath = join(dir, "persona-fields.db");
+		const webRoot = join(dir, "web");
+		mkdirSync(webRoot, { recursive: true });
+		writeFileSync(join(webRoot, "index.html"), "<!doctype html>");
+
+		const first = await startServer({
+			dbPath,
+			webRoot,
+			host: "127.0.0.1",
+			port: 0,
+			password: null,
+			log: () => {},
+		});
+
+		const createRes = await reqJson(first.origin, "POST", "/api/personas", {
+			name: "林深",
+			description: "携带着旧怀表的夜巡人。",
+			defaultRoleSlot: "主角",
+			avatarMediaId: "blob-avatar-1",
+			injectPosition: "in_chat",
+			injectDepth: 3,
+			injectRole: "system",
+		});
+		expect(createRes.status).toBe(201);
+		const created = (await createRes.json()) as PersonaDto;
+		expect(created.avatarMediaId).toBe("blob-avatar-1");
+		expect(created.injectPosition).toBe("in_chat");
+		expect(created.injectDepth).toBe(3);
+		expect(created.injectRole).toBe("system");
+
+		const updateRes = await reqJson(
+			first.origin,
+			"PUT",
+			`/api/personas/${created.id}`,
+			{
+				name: "林深·改",
+				description: "携带着旧怀表的港口督察。",
+				defaultRoleSlot: "调查员",
+				avatarMediaId: "blob-avatar-2",
+				injectPosition: "after",
+				injectDepth: 0,
+				injectRole: "user",
+			},
+		);
+		expect(updateRes.status).toBe(200);
+		const updated = (await updateRes.json()) as PersonaDto;
+		expect(updated.avatarMediaId).toBe("blob-avatar-2");
+		expect(updated.injectPosition).toBe("after");
+		expect(updated.injectDepth).toBe(0);
+		expect(updated.injectRole).toBe("user");
+		await first.close();
+
+		const second = await startServer({
+			dbPath,
+			webRoot,
+			host: "127.0.0.1",
+			port: 0,
+			password: null,
+			log: () => {},
+		});
+		onTestFinished(() => second.close());
+
+		const listRes = await reqJson(second.origin, "GET", "/api/personas");
+		expect(listRes.status).toBe(200);
+		const list = (await listRes.json()) as PersonaListResponse;
+		const reloaded = list.personas.find((p) => p.id === created.id);
+		expect(reloaded?.avatarMediaId).toBe("blob-avatar-2");
+		expect(reloaded?.injectPosition).toBe("after");
+		expect(reloaded?.injectDepth).toBe(0);
+		expect(reloaded?.injectRole).toBe("user");
+
+		const badDepthRes = await reqJson(
+			second.origin,
+			"PUT",
+			`/api/personas/${created.id}`,
+			{ injectDepth: -1 },
+		);
+		expect(badDepthRes.status).toBe(400);
+	});
 });

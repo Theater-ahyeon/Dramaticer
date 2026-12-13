@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { StoryStore } from "@dramaticer/core";
-import type { ImportAuditWarning } from "@dramaticer/protocol";
+import type { StArchiveImportResponse } from "@dramaticer/protocol";
 import { HttpError, sendJson } from "./http.js";
 import {
 	assertKnownKeys,
@@ -17,29 +17,11 @@ export const ST_BACKUP_ARCHIVE_MAX_BODY_BYTES = 128 * 1024 * 1024;
 
 const ST_ARCHIVE_IMPORTER_SYMBOL = Symbol.for("dramaticer.archiveImporter.st");
 
-interface ExternalArchiveImportResult<W extends ImportAuditWarning> {
-	readonly dryRun: boolean;
-	readonly importBatchId: string;
-	readonly manifest: {
-		readonly format: string;
-		readonly counts: Readonly<Record<string, number>>;
-		readonly skippedOrDowngraded: readonly {
-			readonly path: string;
-			readonly kind: string;
-			readonly reason: string;
-		}[];
-		readonly riskSummary: Readonly<Record<string, readonly string[]>>;
-		readonly tierBPreview: Readonly<Record<string, number>>;
-		readonly warnings: readonly W[];
-	};
-	readonly imported: Readonly<Record<string, unknown>> | null;
-}
-
 type ExternalArchiveImporter = (
 	store: StoryStore,
-	zipBytes: Uint8Array,
+	archiveBytes: Uint8Array,
 	options?: { readonly dryRun?: boolean; readonly importBatchId?: string },
-) => Promise<ExternalArchiveImportResult<ImportAuditWarning>>;
+) => Promise<StArchiveImportResponse>;
 
 function resolveArchiveImporter(): ExternalArchiveImporter {
 	const reg = globalThis as Record<symbol, unknown>;
@@ -154,7 +136,7 @@ export async function handleStBackupImportRoute(
 		if (batchParam) importBatchId = batchParam;
 	}
 
-	let payload: ExternalArchiveImportResult<ImportAuditWarning>;
+	let payload: StArchiveImportResponse;
 	try {
 		payload = await importer(options.store, zipBytes, {
 			dryRun,

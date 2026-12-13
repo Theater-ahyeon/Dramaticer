@@ -17,6 +17,7 @@ import {
 } from "@dramaticer/core";
 import type {
 	FulfillClueResult,
+	NodeAttachmentView,
 	NodeImage,
 	StoryBookExport,
 	StoryCluesView,
@@ -494,7 +495,7 @@ export function buildPathPage(
 	};
 }
 
-/** 路径楼层带上附属图片与同楼候选信息；两次批量查询覆盖整页。 */
+/** 路径楼层带上附属图片、用户多模态附件与同楼候选信息；批量查询覆盖整页。 */
 export function toPathNodes(
 	store: StoryStore,
 	nodes: readonly TimelineNode[],
@@ -502,27 +503,36 @@ export function toPathNodes(
 ): StoryPath["nodes"] {
 	const first = nodes[0];
 	if (first === undefined) return [];
+	const nodeIds = nodes.map((node) => node.id);
 	const grouped = new Map<string, NodeImage[]>();
 	if (listNodeImagesForNodes !== undefined) {
-		for (const view of listNodeImagesForNodes(nodes.map((node) => node.id))) {
+		for (const view of listNodeImagesForNodes(nodeIds)) {
 			const list = grouped.get(view.nodeId);
 			if (list === undefined) grouped.set(view.nodeId, [view]);
 			else list.push(view);
 		}
 	}
-	const siblings = store.countSiblingsForNodes(
-		first.storyId,
-		nodes.map((node) => node.id),
-	);
-	const metadataById = store.listNodeMetadataForNodes(
-		nodes.map((node) => node.id),
-	);
+	const attachmentsById = store.listNodeAttachmentsForNodes(nodeIds);
+	const siblings = store.countSiblingsForNodes(first.storyId, nodeIds);
+	const metadataById = store.listNodeMetadataForNodes(nodeIds);
 	return nodes.map((node) => {
 		const sibling = siblings.get(node.id);
 		const meta = metadataById.get(node.id);
+		const rawAttachments = attachmentsById.get(node.id);
+		const attachments: readonly NodeAttachmentView[] | undefined =
+			rawAttachments && rawAttachments.length > 0
+				? rawAttachments.map((att) => ({
+						id: att.id,
+						mediaBlobId: att.mediaId,
+						mimeType: att.mimeType,
+						url: `/api/media/blobs/${encodeURIComponent(att.mediaId)}`,
+						...(att.filename ? { filename: att.filename } : {}),
+					}))
+				: undefined;
 		return {
 			...node,
 			images: grouped.get(node.id) ?? [],
+			...(attachments === undefined ? {} : { attachments }),
 			...(sibling === undefined
 				? {}
 				: { candidateCount: sibling.count, candidateIndex: sibling.index }),

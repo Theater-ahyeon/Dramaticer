@@ -11,6 +11,8 @@ import {
 	approveLedgerChangeCard,
 	assertLedgerChangeCardDiffs,
 	createPlayerLedgerChangeCard,
+	isCasConflictError,
+	isJsonObject,
 	isLedgerChangeCardStatus,
 	readLedgerFacts,
 	readNodeContextDetail,
@@ -31,11 +33,12 @@ import type {
 	NodeRunView,
 	ProposalDecisionAction,
 	ProposalDecisionResult,
+	RetractNodeResponse,
 	StoryProposalCreateResult,
 	StoryProposalsView,
 	TurnTrace,
 } from "@dramaticer/protocol";
-import { HttpError, sendJson } from "./http.js";
+import { HttpError, readOptionalJsonBody, sendJson } from "./http.js";
 import {
 	assertKnownKeys,
 	fieldError,
@@ -392,5 +395,57 @@ export function handleProposals(
 			status === "all" ? {} : { status },
 		),
 	};
+	sendJson(res, 200, view);
+}
+
+/** `POST /api/stories/:id/nodes/:nodeId/retract`：以 CAS 回退 head 并归档撤回分支（ADR-0179）。 */
+export async function handleRetractNode(
+	req: IncomingMessage,
+	res: ServerResponse,
+	options: ApiRouteOptions,
+	storyId: string,
+	nodeId: string,
+): Promise<void> {
+	requireStory(options.store, storyId);
+	const rawBody = await readOptionalJsonBody(req, options.maxJsonBodyBytes);
+	let cas: ReturnType<typeof readOptionalCasGuard>;
+	if (rawBody !== null) {
+		if (!isJsonObject(rawBody)) {
+			throw fieldError("body", "请求体必须是 JSON 对象");
+		}
+		assertKnownKeys(rawBody, [
+			"expectedHeadId",
+			"expectedHeadRevision",
+			"expectedRevision",
+		]);
+		const normalizedBody: Record<string, unknown> = { ...rawBody };
+		if (
+			normalizedBody.expectedRevision === undefined &&
+			normalizedBody.expectedHeadRevision !== undefined
+		) {
+			normalizedBody.expectedRevision = normalizedBody.expectedHeadRevision;
+		}
+		cas = readOptionalCasGuard(normalizedBody);
+	}
+	let retracted: ReturnType<StoryStore["retractNodeBranch"]>;
+	try {
+		retracted = options.store.retractNodeBranch(storyId, nodeId, cas);
+	} catch (error) {
+		if (isCasConflictError(error) || error instanceof HttpError) {
+			throw error;
+		}
+		throw toBadRequest(error, "nodeId");
+	}
+	options.eventHub?.publish("story.updated", {
+		storyId,
+		headRevision: retracted.headRevision,
+		editRevision: retracted.editRevision,
+		detail: {
+			reason: "retract",
+			nodeId,
+			headNodeId: retracted.headNodeId,
+		},
+	});
+	const view: RetractNodeResponse = retracted;
 	sendJson(res, 200, view);
 }

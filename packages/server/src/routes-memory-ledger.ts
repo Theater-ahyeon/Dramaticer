@@ -11,7 +11,9 @@ import {
 	editState,
 	editWikiStatement,
 	ensureNotebookInit,
+	isCasConflictError,
 	isPlayerEditKind,
+	isReplayConflictError,
 	listNotebookHistory,
 	readEditHistory,
 	readEffectiveEdits,
@@ -94,6 +96,7 @@ export async function handleMemoryLedgerRoute(
 			portraitNames: store
 				.listStoryMedia(storyId, "portrait")
 				.map((item) => item.name),
+			editRevision: store.getEditRevision(storyId),
 		};
 		sendJson(res, 200, view);
 		return true;
@@ -240,6 +243,12 @@ export async function handleMemoryLedgerRoute(
 		} catch (error) {
 			// 校验失败的原因原样带回去，界面在原处显示。
 			if (error instanceof HttpError) throw error;
+			if (isCasConflictError(error)) {
+				throw new HttpError(409, "conflict", error.message, error.details);
+			}
+			if (isReplayConflictError(error)) {
+				throw new HttpError(409, "conflict", error.message);
+			}
 			throw fieldError(
 				fourth ?? "body",
 				error instanceof Error ? error.message : String(error),

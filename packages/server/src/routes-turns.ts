@@ -84,10 +84,15 @@ export async function handleTurns(
 		"features",
 		"expectedHeadId",
 		"expectedRevision",
+		"attachmentMediaIds",
 	]);
 	const cas = readOptionalCasGuard(body);
 	const turnKind = readOptionalTurnKind(body.turnKind);
 	const oocDirective = readOptionalOocDirective(body.oocDirective);
+	const attachmentMediaIds = readOptionalAttachmentMediaIds(
+		options.store,
+		body.attachmentMediaIds,
+	);
 	let text: string;
 	if (turnKind === "director_cue") {
 		const rawText = typeof body.text === "string" ? body.text.trim() : "";
@@ -95,6 +100,14 @@ export async function handleTurns(
 			throw fieldError("oocDirective", "纯导演提示模式需要填写 OOC 指示");
 		}
 		text = rawText;
+	} else if (
+		attachmentMediaIds !== undefined &&
+		attachmentMediaIds.length > 0
+	) {
+		if (body.text !== undefined && typeof body.text !== "string") {
+			throw fieldError("text", "text 必须是字符串");
+		}
+		text = typeof body.text === "string" ? body.text.trim() : "";
 	} else {
 		text = requireText(body.text, "text");
 	}
@@ -107,7 +120,47 @@ export async function handleTurns(
 		...(cas === undefined ? {} : { cas }),
 		...(oocDirective === null ? {} : { oocDirective }),
 		...(turnKind === "normal" ? {} : { turnKind }),
+		...(attachmentMediaIds === undefined ? {} : { attachmentMediaIds }),
 	});
+}
+
+const MAX_TURN_ATTACHMENTS = 4;
+
+function readOptionalAttachmentMediaIds(
+	store: StoryStore,
+	value: unknown,
+): readonly string[] | undefined {
+	if (value === undefined || value === null) return undefined;
+	if (!Array.isArray(value)) {
+		throw fieldError(
+			"attachmentMediaIds",
+			"attachmentMediaIds 必须是字符串数组",
+		);
+	}
+	if (value.length > MAX_TURN_ATTACHMENTS) {
+		throw fieldError(
+			"attachmentMediaIds",
+			`每轮最多附加 ${MAX_TURN_ATTACHMENTS} 个附件`,
+		);
+	}
+	const out: string[] = [];
+	const seen = new Set<string>();
+	for (const [index, item] of value.entries()) {
+		if (typeof item !== "string" || item.trim().length === 0) {
+			throw fieldError(
+				`attachmentMediaIds[${index}]`,
+				"附件媒体 id 必须是非空字符串",
+			);
+		}
+		const id = item.trim();
+		if (seen.has(id)) continue;
+		seen.add(id);
+		if (store.getMediaBlob(id) === null) {
+			throw new HttpError(404, "not_found", `媒体资产不存在：${id}`);
+		}
+		out.push(id);
+	}
+	return out;
 }
 
 function readOptionalTurnKind(value: unknown): NodeTurnKind {

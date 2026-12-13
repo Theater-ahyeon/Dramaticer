@@ -119,6 +119,17 @@ function allocateUniquePersonaName(
 	return candidate;
 }
 
+const PERSONA_MUTATION_KEYS = [
+	"name",
+	"description",
+	"defaultRoleSlot",
+	"avatarMediaId",
+	"injectPosition",
+	"injectDepth",
+	"injectRole",
+	"defaultCardId",
+] as const;
+
 function parseOptionalNullableSlot(
 	value: unknown,
 	path: string,
@@ -130,6 +141,50 @@ function parseOptionalNullableSlot(
 	}
 	const trimmed = value.trim();
 	return trimmed.length === 0 ? null : trimmed;
+}
+
+function parseOptionalNullableDepth(
+	value: unknown,
+	path: string,
+): number | null | undefined {
+	if (value === undefined) return undefined;
+	if (value === null) return null;
+	if (typeof value !== "number" || !Number.isInteger(value) || value < 0) {
+		throw fieldError(path, `${path} 必须是非负整数或 null`);
+	}
+	return value;
+}
+
+function parsePersonaOptionalFields(body: Record<string, unknown>) {
+	const defaultRoleSlot = parseOptionalNullableSlot(
+		body.defaultRoleSlot,
+		"defaultRoleSlot",
+	);
+	const avatarMediaId = parseOptionalNullableSlot(
+		body.avatarMediaId,
+		"avatarMediaId",
+	);
+	const injectPosition = parseOptionalNullableSlot(
+		body.injectPosition,
+		"injectPosition",
+	);
+	const injectDepth = parseOptionalNullableDepth(
+		body.injectDepth,
+		"injectDepth",
+	);
+	const injectRole = parseOptionalNullableSlot(body.injectRole, "injectRole");
+	const defaultCardId = parseOptionalNullableSlot(
+		body.defaultCardId,
+		"defaultCardId",
+	);
+	return {
+		...(defaultRoleSlot === undefined ? {} : { defaultRoleSlot }),
+		...(avatarMediaId === undefined ? {} : { avatarMediaId }),
+		...(injectPosition === undefined ? {} : { injectPosition }),
+		...(injectDepth === undefined ? {} : { injectDepth }),
+		...(injectRole === undefined ? {} : { injectRole }),
+		...(defaultCardId === undefined ? {} : { defaultCardId }),
+	};
 }
 
 function parseDuplicateStrategy(value: unknown): PersonaDuplicateStrategy {
@@ -407,19 +462,16 @@ export async function handlePersonasRoute(
 			return;
 		}
 		const body = await readObjectBody(req, options.maxJsonBodyBytes);
-		assertKnownKeys(body, ["name", "description", "defaultRoleSlot"]);
+		assertKnownKeys(body, PERSONA_MUTATION_KEYS);
 		const name = requireText(body.name, "name");
 		const description = requireText(body.description, "description");
-		const defaultRoleSlot = parseOptionalNullableSlot(
-			body.defaultRoleSlot,
-			"defaultRoleSlot",
-		);
+		const extra = parsePersonaOptionalFields(body);
 		let created: PersonaDto;
 		try {
 			created = options.store.createPersona({
 				name,
 				description,
-				...(defaultRoleSlot === undefined ? {} : { defaultRoleSlot }),
+				...extra,
 			});
 		} catch (error) {
 			throw toBadRequest(error, "body");
@@ -467,23 +519,20 @@ export async function handlePersonasRoute(
 			throw new HttpError(404, "not_found", `人设不存在：${personaId}`);
 		}
 		const body = await readObjectBody(req, options.maxJsonBodyBytes);
-		assertKnownKeys(body, ["name", "description", "defaultRoleSlot"]);
+		assertKnownKeys(body, PERSONA_MUTATION_KEYS);
 		const name =
 			body.name === undefined ? undefined : requireText(body.name, "name");
 		const description =
 			body.description === undefined
 				? undefined
 				: requireText(body.description, "description");
-		const defaultRoleSlot = parseOptionalNullableSlot(
-			body.defaultRoleSlot,
-			"defaultRoleSlot",
-		);
+		const extra = parsePersonaOptionalFields(body);
 		let updated: PersonaDto;
 		try {
 			updated = options.store.updatePersona(personaId, {
 				...(name === undefined ? {} : { name }),
 				...(description === undefined ? {} : { description }),
-				...(defaultRoleSlot === undefined ? {} : { defaultRoleSlot }),
+				...extra,
 			});
 		} catch (error) {
 			throw toBadRequest(error, "body");

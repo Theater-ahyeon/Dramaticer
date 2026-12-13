@@ -129,6 +129,14 @@ export class BackgroundScheduler {
 		this.#startPump();
 	}
 
+	/** 从后台队列与延迟定时器中移除指定故事（用于永久删除故事前停止待执行任务）。 */
+	unschedule(storyId: string): void {
+		this.#clearDeferredTimer(storyId);
+		const index = this.#queue.indexOf(storyId);
+		if (index !== -1) this.#queue.splice(index, 1);
+		this.#priorities.delete(storyId);
+	}
+
 	/** 暂停后台调度（可选中止当前轮次并等泵退出），供在线备份与原子恢复使用。 */
 	async pause(
 		options: { readonly abortInFlight?: boolean } = {},

@@ -19,8 +19,12 @@ import {
 	isCasConflictError,
 	isPlanWritingMode,
 	readAssistantPrefill,
+	readSceneSegments,
 	regenerateAssistantTurn,
 	resolveTurnMode,
+	translateLedgerDisplayValue,
+	translateLedgerField,
+	translateLedgerSegment,
 } from "@dramaticer/core";
 import {
 	type ActiveTurnAttachView,
@@ -28,8 +32,13 @@ import {
 	type ActiveTurnTakeoverResponse,
 	type ApiErrorBody,
 	type BackgroundReplaySseEventMap,
+	type FloorCost,
+	type FloorMetaView,
+	type FloorNoteView,
+	type NodeAttachmentView,
 	type NodeCorrectSseEventMap,
 	type TurnAbortResultView,
+	type TurnCompletedNode,
 	type WritingMode,
 	toDisplayedBlocks,
 } from "@dramaticer/protocol";
@@ -342,6 +351,42 @@ export interface TurnRequestInputs {
 	readonly oocDirective?: string | null;
 	/** 可选楼层交互类型（`normal` 或纯 OOC `director_cue`）。 */
 	readonly turnKind?: NodeTurnKind;
+	/** 可选随用户楼层一起落盘的媒体附件 blob id 列表（最多 4 个）。 */
+	readonly attachmentMediaIds?: readonly string[];
+}
+
+const MAX_TURN_ATTACHMENTS = 4;
+
+function validateAttachmentMediaIds(
+	store: StoryStore,
+	ids: readonly string[] | undefined,
+): readonly string[] {
+	if (ids === undefined || ids.length === 0) return [];
+	if (ids.length > MAX_TURN_ATTACHMENTS) {
+		throw new HttpError(
+			400,
+			"bad_request",
+			`每轮最多附加 ${MAX_TURN_ATTACHMENTS} 个附件`,
+			{ path: "attachmentMediaIds" },
+		);
+	}
+	const deduped: string[] = [];
+	const seen = new Set<string>();
+	for (const rawId of ids) {
+		const id = typeof rawId === "string" ? rawId.trim() : "";
+		if (id.length === 0) {
+			throw new HttpError(400, "bad_request", "附件媒体 id 必须是非空字符串", {
+				path: "attachmentMediaIds",
+			});
+		}
+		if (seen.has(id)) continue;
+		seen.add(id);
+		if (store.getMediaBlob(id) === null) {
+			throw new HttpError(404, "not_found", `媒体资产不存在：${id}`);
+		}
+		deduped.push(id);
+	}
+	return deduped;
 }
 
 /**
@@ -364,6 +409,10 @@ export async function handleTurnStream(
 		options.store,
 		storyId,
 		turnMode,
+	);
+	const attachmentMediaIds = validateAttachmentMediaIds(
+		options.store,
+		inputs.attachmentMediaIds,
 	);
 	if (inputs.cas !== undefined) {
 		assertHeadCas(options.store, storyId, inputs.cas);
@@ -390,7 +439,6 @@ export async function handleTurnStream(
 		session,
 		options,
 		prepare: async () => {
-			const head = options.store.getHead(storyId);
 			const turnKind = inputs.turnKind ?? "normal";
 			const oocDirective =
 				typeof inputs.oocDirective === "string" &&
@@ -399,30 +447,55 @@ export async function handleTurnStream(
 					: null;
 			const raw =
 				turnKind === "director_cue" ? (oocDirective ?? text.trim()) : text;
-			const userNode = options.store.appendNode({
-				storyId,
-				parentId: head?.id ?? null,
-				role: "user",
-				raw,
-				...(inputs.cas === undefined ? {} : { cas: inputs.cas }),
-				...(turnKind !== "normal" || oocDirective !== null
-					? {
-							metadata: {
-								turnKind,
-								...(oocDirective !== null ? { oocDirective } : {}),
-							},
-						}
-					: {}),
+			const committedUser = options.store.uow.run((ports) => {
+				const head = ports.nodes.getHead(storyId);
+				const userNode = ports.nodes.appendNode({
+					storyId,
+					parentId: head?.id ?? null,
+					role: "user",
+					raw,
+					...(inputs.cas === undefined ? {} : { cas: inputs.cas }),
+					...(turnKind !== "normal" || oocDirective !== null
+						? {
+								metadata: {
+									turnKind,
+									...(oocDirective !== null ? { oocDirective } : {}),
+								},
+							}
+						: {}),
+				});
+				for (const mediaId of attachmentMediaIds) {
+					const blob = options.store.getMediaBlob(mediaId);
+					if (blob === null) {
+						throw new HttpError(404, "not_found", `媒体资产不存在：${mediaId}`);
+					}
+					const kind = blob.mimeType.startsWith("image/")
+						? "image"
+						: blob.mimeType.startsWith("audio/")
+							? "audio"
+							: "file";
+					options.store.addNodeAttachment({
+						storyId,
+						nodeId: userNode.id,
+						mediaId,
+						kind,
+						mimeType: blob.mimeType,
+						filename: blob.filename,
+					});
+				}
+				return {
+					userNode,
+					headState: ports.nodes.getHeadState(storyId),
+				};
 			});
-			userNodeId = userNode.id;
+			userNodeId = committedUser.userNode.id;
 			if (inputs.cas !== undefined) {
-				const headState = options.store.getHeadState(storyId);
 				postUserCas = {
-					expectedHeadId: headState.headNodeId,
-					expectedRevision: headState.headRevision,
+					expectedHeadId: committedUser.headState.headNodeId,
+					expectedRevision: committedUser.headState.headRevision,
 				};
 			}
-			return userNode.id;
+			return committedUser.userNode.id;
 		},
 		run: async (runtime, signal, hooks) => {
 			if (userNodeId === null) {
@@ -763,9 +836,26 @@ async function runDetachedTurn(input: {
 			});
 			return;
 		}
+		const userAttachments = options.store
+			.listNodeAttachments(result.userNode.id)
+			.map(
+				(att): NodeAttachmentView => ({
+					id: att.id,
+					mediaBlobId: att.mediaId,
+					mimeType: att.mimeType,
+					url: `/api/media/blobs/${encodeURIComponent(att.mediaId)}`,
+					...(att.filename ? { filename: att.filename } : {}),
+				}),
+			);
+		const completedUserNode: TurnCompletedNode =
+			userAttachments.length > 0
+				? { ...result.userNode, attachments: userAttachments }
+				: result.userNode;
+		const headRevision = options.store.getHeadState(storyId).headRevision;
+		const floorMeta = buildCompletedFloorMeta(options.store, result);
 		session.emit("turn.completed", {
 			storyId,
-			userNode: result.userNode,
+			userNode: completedUserNode,
 			node: result.node,
 			blocks: toDisplayedBlocks(result.blocks),
 			stateDiffs: result.stateDiffs,
@@ -773,6 +863,8 @@ async function runDetachedTurn(input: {
 			usage: result.trace.llm.usage,
 			trace: result.trace,
 			firstTokenMs: result.trace.timing.firstTokenMs,
+			floorMeta,
+			headRevision,
 		});
 		unregisterRuns();
 		session.finish("completed");
@@ -866,4 +958,159 @@ function toTurnError(error: unknown): ApiErrorBody {
 		return { code: "internal", message: error.message };
 	}
 	return { code: "internal", message: "生成失败" };
+}
+
+function buildCompletedFloorMeta(
+	store: StoryStore,
+	result: ChatTurnResult,
+): FloorMetaView {
+	const fullPath = store.getPathMetaToNode(result.node.id);
+	const no = fullPath.length;
+	const scene = store.getSceneLog(result.node.id);
+	let slate: FloorMetaView["slate"] = null;
+	if (scene !== null) {
+		const lightNodes = fullPath.map((item) => ({ ...item, raw: "" }));
+		const headStub = lightNodes.at(-1) ?? null;
+		let sceneNo = 1;
+		const segments = readSceneSegments(
+			{
+				getNode: (id) => (id === result.node.id ? headStub : null),
+				getPathToNode: () => lightNodes,
+				getSceneLog: (id) => store.getSceneLog(id),
+				listSceneControlKindsOnPath: (id, kind) =>
+					store.listSceneControlKindsOnPath(id, kind),
+				listSceneEndNodeIdsOnPath: (id) => store.listSceneEndNodeIdsOnPath(id),
+			},
+			result.node.id,
+		);
+		const matchedIdx = segments.findIndex(
+			(seg) => seg.startNodeId === result.node.id,
+		);
+		if (matchedIdx >= 0) {
+			sceneNo = matchedIdx + 1;
+			slate = {
+				scene: sceneNo,
+				present: scene.present,
+				change: scene.sceneCard?.change ?? null,
+			};
+		}
+	}
+	const notes: FloorNoteView[] = [];
+	const decision =
+		store.getDirectorDecision(result.node.id) ??
+		store.getDirectorDecision(result.userNode.id);
+	if (decision !== null) {
+		const lineId = decision.signals.lineId;
+		const reason =
+			decision.mechanisms.find((item) => item.triggered)?.reason ??
+			decision.mechanisms[0]?.reason ??
+			"";
+		if (decision.directive === null) {
+			notes.push({
+				tone: "plain",
+				title: "导演 · 不干预",
+				text: reason || "这一轮没有加任何安排",
+			});
+		} else {
+			notes.push({
+				tone: "gold",
+				title: "导演 · 旧的每拍安排",
+				text: reason,
+				...(typeof lineId === "string" ? { undoLineId: lineId } : {}),
+			});
+		}
+	}
+	for (const diff of result.stateDiffs.slice(0, 6)) {
+		const [head = "", ...rest] = diff.path;
+		const translatedHead = translateLedgerSegment(head);
+		const hasKnown = translatedHead !== head;
+		const title = hasKnown ? translatedHead : "状态";
+		const [subject, ...fields] = hasKnown ? rest : diff.path;
+		const field = fields.map((part) => translateLedgerField(part)).join("的");
+		const who =
+			subject === undefined
+				? title
+				: field.length === 0
+					? subject
+					: `${subject}的${field}`;
+		const text =
+			diff.op === "delete"
+				? `${who}：不再记录`
+				: `${who}：${summarizeMetaValue(translateLedgerDisplayValue(diff.value))}`;
+		notes.push({ tone: "plain", title, text });
+	}
+	const trace = result.trace;
+	const cache = trace.cache;
+	const cachedTokensRate =
+		cache?.cachedTokensRate !== undefined
+			? cache.cachedTokensRate
+			: trace.llm.usage.cachedTokens !== null &&
+					trace.llm.usage.promptTokens !== null &&
+					trace.llm.usage.promptTokens > 0
+				? Math.min(
+						1,
+						trace.llm.usage.cachedTokens / trace.llm.usage.promptTokens,
+					)
+				: null;
+	const prefixStabilityRate = cache?.prefixStabilityRate ?? null;
+	const effectiveMode = trace.plan !== undefined ? "plan" : trace.turnMode;
+	const totalMs = trace.deep?.durationMs ?? trace.timing.durationMs;
+	const firstTokenMs = trace.timing.firstTokenMs;
+	const waitMs = effectiveMode === "plan" ? totalMs : (firstTokenMs ?? totalMs);
+	const cost: FloorCost = {
+		input: trace.llm.usage.promptTokens,
+		output: trace.llm.usage.completionTokens,
+		cached: trace.llm.usage.cachedTokens,
+		waitMs,
+		firstTokenMs,
+		totalMs,
+		mode: effectiveMode,
+		...(trace.plan === undefined ? {} : { plan: trace.plan }),
+		prefixStabilityRate,
+		...(cache?.stablePrefixBytes === undefined
+			? {}
+			: { stablePrefixBytes: cache.stablePrefixBytes }),
+		...(cache?.prefixBytes === undefined
+			? {}
+			: { prefixBytes: cache.prefixBytes }),
+		previousPrefixBytes: cache?.previousPrefixBytes ?? null,
+		prefixRebuildReason: cache?.prefixRebuildReason ?? null,
+		cachedTokensRate,
+		cache: cache
+			? {
+					hitTokens: cache.hitTokens,
+					promptTokens: cache.promptTokens,
+					source: cache.source,
+					...(cache.prefixBytes === undefined
+						? {}
+						: { prefixBytes: cache.prefixBytes }),
+					previousPrefixBytes: cache.previousPrefixBytes ?? null,
+					...(cache.stablePrefixBytes === undefined
+						? {}
+						: { stablePrefixBytes: cache.stablePrefixBytes }),
+					prefixStabilityRate,
+					prefixRebuildReason: cache.prefixRebuildReason ?? null,
+					cachedTokensRate,
+					degraded: cache.degraded,
+					degradationReason: cache.degradationReason ?? null,
+					breakFloor: cache.breakFloor ?? null,
+					coldPrefixHash: cache.coldPrefixHash ?? null,
+					zoneTokens: cache.zoneTokens ?? null,
+				}
+			: null,
+	};
+	return {
+		nodeId: result.node.id,
+		role: result.node.role,
+		no,
+		slate,
+		notes,
+		cost,
+	};
+}
+
+function summarizeMetaValue(value: unknown): string {
+	const text = typeof value === "string" ? value : JSON.stringify(value);
+	if (text === undefined) return "";
+	return text.length > 60 ? `${text.slice(0, 60)}…` : text;
 }

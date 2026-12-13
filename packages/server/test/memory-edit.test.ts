@@ -636,4 +636,41 @@ describe("记忆的玩家修改接口", () => {
 		);
 		expect(badUnlock.status).toBe(400);
 	});
+
+	it("GET memory 返回 editRevision，POST memory/state 携带过期 expectedEditRevision 返回 409 CAS_CONFLICT", async () => {
+		const { running } = await startTestServer();
+		seedStory(running);
+
+		const initial = await memory(running.origin);
+		expect(typeof initial.editRevision).toBe("number");
+		const rev0 = initial.editRevision ?? 0;
+
+		const okWrite = await post(running.origin, "/api/stories/s1/memory/state", {
+			path: ["character", "凛", "location"],
+			value: "钟楼",
+			locked: true,
+			expectedEditRevision: rev0,
+		});
+		expect(okWrite.status).toBe(200);
+
+		const staleWrite = await post(
+			running.origin,
+			"/api/stories/s1/memory/state",
+			{
+				path: ["character", "凛", "location"],
+				value: "天台",
+				locked: true,
+				expectedEditRevision: rev0,
+			},
+		);
+		expect(staleWrite.status).toBe(409);
+		const staleBody = await errorBody(staleWrite);
+		expect(staleBody.error.code).toBe("conflict");
+		expect(
+			(staleBody.error.details as { code?: string } | undefined)?.code,
+		).toBe("CAS_CONFLICT");
+
+		const refreshed = await memory(running.origin);
+		expect(refreshed.editRevision).toBeGreaterThan(rev0);
+	});
 });

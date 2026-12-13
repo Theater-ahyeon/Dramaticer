@@ -74,6 +74,7 @@ import {
 	handleNodeTrace,
 	handleProposalDecision,
 	handleProposals,
+	handleRetractNode,
 } from "./routes-nodes.js";
 import {
 	handleBlueprintDeviation,
@@ -313,7 +314,7 @@ export async function handleApiRequest(
 		await handleGlobalPluginsRoute(req, res, method, options);
 		return;
 	}
-	if (await handleDiagnosticsRoute(res, url, method, options, parts)) {
+	if (await handleDiagnosticsRoute(req, res, url, method, options, parts)) {
 		return;
 	}
 	if (handleGlobalSearchRoute(res, url, method, options, parts)) {
@@ -372,7 +373,7 @@ export async function handleApiRequest(
 		}
 		const storyId = second;
 		if (third === undefined) {
-			await handleStory(req, res, method, options, storyId);
+			await handleStory(req, res, method, options, storyId, url);
 			return;
 		}
 		if (third === "turns" && parts.length === 4 && parts[3] === "active") {
@@ -572,6 +573,16 @@ export async function handleApiRequest(
 		if (
 			await handleLedgerBoundsRoute(req, res, method, options, storyId, parts)
 		) {
+			return;
+		}
+		if (
+			third === "nodes" &&
+			parts.length === 5 &&
+			parts[3] !== undefined &&
+			parts[4] === "retract"
+		) {
+			requireMethod(method, ["POST"]);
+			await handleRetractNode(req, res, options, storyId, parts[3]);
 			return;
 		}
 		if (third === "correct" && parts.length === 4 && parts[3] === "active") {

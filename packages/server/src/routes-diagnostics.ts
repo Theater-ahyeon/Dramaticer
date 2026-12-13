@@ -1,6 +1,6 @@
-// server 路由：全局 30 天用量统计与 I2 严格脱敏诊断包。
+// server 路由：全局 30 天用量统计、I2 严格脱敏诊断包与故事级三层兼容诊断。
 import { readFile } from "node:fs/promises";
-import type { ServerResponse } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import os from "node:os";
 import {
 	CORDIS_PLUGIN_CATALOG,
@@ -11,6 +11,7 @@ import {
 	parseChannelsConfig,
 	readChannelWarnings,
 	readGlobalPluginSettings,
+	updateStoryPluginScope,
 } from "@dramaticer/core";
 import type {
 	DiagnosticsBundleView,
@@ -19,10 +20,23 @@ import type {
 	DiagnosticsJobErrorCategory,
 	DiagnosticsSandboxRejectionCategory,
 	DiagnosticsTraceSummaryItem,
+	StoryCompatDiagnosticView,
 	UsageStatsView,
 } from "@dramaticer/protocol";
-import { sendJson } from "./http.js";
-import { queryInteger, requireMethod } from "./routes-common.js";
+import {
+	buildStoryCompatDiagnosticView,
+	isStoryCompatProfileId,
+	toCordisProfileId,
+} from "./diagnostics-compat-tier.js";
+import { HttpError, sendJson } from "./http.js";
+import {
+	assertKnownKeys,
+	fieldError,
+	queryInteger,
+	readObjectBody,
+	requireMethod,
+	requireStory,
+} from "./routes-common.js";
 import type { ApiRouteOptions } from "./routes.js";
 
 const DEFAULT_USAGE_DAYS = 30;
@@ -144,18 +158,19 @@ async function readSanitizedChannelsSummary(
 	const emptyRoles = Object.fromEntries(
 		LLM_MODEL_ROLE_NAMES.map((role) => [role, null]),
 	);
-	if (options.channelsPath === null) {
-		return {
-			configured: false,
-			configError: null,
-			channelCount: 0,
-			modelCount: 0,
-			embeddingCount: 0,
-			channels: [],
-			roles: emptyRoles,
-			warningsCount: 0,
-		};
-	}
+	const emptySummary = (
+		configError: string | null = null,
+	): DiagnosticsChannelsSummary => ({
+		configured: false,
+		configError,
+		channelCount: 0,
+		modelCount: 0,
+		embeddingCount: 0,
+		channels: [],
+		roles: emptyRoles,
+		warningsCount: 0,
+	});
+	if (options.channelsPath === null) return emptySummary();
 	let text: string;
 	try {
 		text = await readFile(options.channelsPath, "utf8");
@@ -164,44 +179,14 @@ async function readSanitizedChannelsSummary(
 			error instanceof Error && "code" in error
 				? (error as NodeJS.ErrnoException).code
 				: undefined;
-		if (code === "ENOENT") {
-			return {
-				configured: false,
-				configError: null,
-				channelCount: 0,
-				modelCount: 0,
-				embeddingCount: 0,
-				channels: [],
-				roles: emptyRoles,
-				warningsCount: 0,
-			};
-		}
-		return {
-			configured: false,
-			configError: sanitizeDiagnosticsText(
+		if (code === "ENOENT") return emptySummary();
+		return emptySummary(
+			sanitizeDiagnosticsText(
 				error instanceof Error ? error.message : String(error),
 			),
-			channelCount: 0,
-			modelCount: 0,
-			embeddingCount: 0,
-			channels: [],
-			roles: emptyRoles,
-			warningsCount: 0,
-		};
+		);
 	}
-
-	if (text.trim().length === 0) {
-		return {
-			configured: false,
-			configError: null,
-			channelCount: 0,
-			modelCount: 0,
-			embeddingCount: 0,
-			channels: [],
-			roles: emptyRoles,
-			warningsCount: 0,
-		};
-	}
+	if (text.trim().length === 0) return emptySummary();
 
 	try {
 		// 使用脱敏文件名标签解析，防止异常文本携带宿主机绝对路径。
@@ -237,18 +222,11 @@ async function readSanitizedChannelsSummary(
 			warningsCount: readChannelWarnings(config).length,
 		};
 	} catch (error) {
-		return {
-			configured: false,
-			configError: sanitizeDiagnosticsText(
+		return emptySummary(
+			sanitizeDiagnosticsText(
 				error instanceof Error ? error.message : String(error),
 			),
-			channelCount: 0,
-			modelCount: 0,
-			embeddingCount: 0,
-			channels: [],
-			roles: emptyRoles,
-			warningsCount: 0,
-		};
+		);
 	}
 }
 
@@ -413,29 +391,16 @@ export async function buildDiagnosticsBundle(
 		)
 		.all() as { readonly trace: string; readonly created_at: string }[];
 	const recentTraceSummaries: DiagnosticsTraceSummaryItem[] = [];
+	const asRec = (v: unknown): Record<string, unknown> | null =>
+		typeof v === "object" && v !== null ? (v as Record<string, unknown>) : null;
 	for (const row of recentTraceRows) {
 		try {
 			const parsed = JSON.parse(row.trace) as Record<string, unknown>;
-			const context =
-				typeof parsed.context === "object" && parsed.context !== null
-					? (parsed.context as Record<string, unknown>)
-					: null;
-			const llm =
-				typeof parsed.llm === "object" && parsed.llm !== null
-					? (parsed.llm as Record<string, unknown>)
-					: null;
-			const usage =
-				llm !== null && typeof llm.usage === "object" && llm.usage !== null
-					? (llm.usage as Record<string, unknown>)
-					: null;
-			const timing =
-				typeof parsed.timing === "object" && parsed.timing !== null
-					? (parsed.timing as Record<string, unknown>)
-					: null;
-			const cache =
-				typeof parsed.cache === "object" && parsed.cache !== null
-					? (parsed.cache as Record<string, unknown>)
-					: null;
+			const context = asRec(parsed.context);
+			const llm = asRec(parsed.llm);
+			const usage = llm ? asRec(llm.usage) : null;
+			const timing = asRec(parsed.timing);
+			const cache = asRec(parsed.cache);
 			recentTraceSummaries.push({
 				createdAt: row.created_at,
 				turnMode:
@@ -513,18 +478,76 @@ export async function buildDiagnosticsBundle(
 }
 
 /**
- * 挂载统计与脱敏诊断路由：
+ * 挂载统计、脱敏诊断与故事级三层兼容诊断路由：
  * - `GET /api/stats/usage?days=30`
  * - `GET /api/diagnostics/bundle`
+ * - `GET /api/stories/:id/diagnostics`
+ * - `PUT /api/stories/:id/diagnostics/profile`
+ */
+async function sendStoryCompatView(
+	res: ServerResponse,
+	options: ApiRouteOptions,
+	storyId: string,
+): Promise<void> {
+	const ch = await readSanitizedChannelsSummary(options);
+	const nowMs = options.now?.() ?? Date.now();
+	const view: StoryCompatDiagnosticView = buildStoryCompatDiagnosticView({
+		store: options.store,
+		extensions: options.extensions,
+		storyId,
+		channelsConfigured: ch.configured && ch.modelCount > 0,
+		nowIso: new Date(nowMs).toISOString(),
+	});
+	sendJson(res, 200, view);
+}
+
+/**
+ * 挂载统计、脱敏诊断与故事级三层兼容诊断路由：
+ * - `GET /api/stats/usage?days=30`
+ * - `GET /api/diagnostics/bundle`
+ * - `GET /api/stories/:id/diagnostics`
+ * - `PUT /api/stories/:id/diagnostics/profile`
  */
 export async function handleDiagnosticsRoute(
+	req: IncomingMessage,
 	res: ServerResponse,
 	url: URL,
 	method: string,
 	options: ApiRouteOptions,
 	parts: readonly string[],
 ): Promise<boolean> {
-	const [first, second] = parts;
+	const [first, second, third, fourth] = parts;
+	if (first === "stories" && second !== undefined && third === "diagnostics") {
+		if (parts.length === 3) {
+			requireMethod(method, ["GET"]);
+			requireStory(options.store, second);
+			await sendStoryCompatView(res, options, second);
+			return true;
+		}
+		if (parts.length === 4 && fourth === "profile") {
+			requireMethod(method, ["PUT"]);
+			requireStory(options.store, second);
+			const body = await readObjectBody(req, options.maxJsonBodyBytes);
+			assertKnownKeys(body, ["profileId"]);
+			if (!isStoryCompatProfileId(body.profileId)) {
+				throw fieldError("profileId", "profileId 必须是有效的兼容档位");
+			}
+			const switched = updateStoryPluginScope(options.store, second, {
+				profileId: toCordisProfileId(body.profileId),
+			});
+			if (!switched.ok) {
+				throw new HttpError(409, "conflict", "运行档位切换发生插件冲突");
+			}
+			await options.scopeManager?.disposeStory(second);
+			await options.runtime?.disposeStory(second);
+			options.eventHub?.publish("story.updated", {
+				storyId: second,
+				detail: { reason: "plugins", profileId: body.profileId },
+			});
+			await sendStoryCompatView(res, options, second);
+			return true;
+		}
+	}
 	if (first === "stats" && second === "usage" && parts.length === 2) {
 		requireMethod(method, ["GET"]);
 		const days =
