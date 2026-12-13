@@ -1,34 +1,35 @@
 # Direction & outline
 
-Direction & outline lets a user inspect a story's planned plot beats (`剧情走向` / wants) and open threads (`开放伏笔与因果线` / opens) inside the read-only unified Workbench `导演` tab (`next-workbench-panel-director`), inspect up to 3 selectable push directions (`next-push-directions-tail`) at the end of the prose stream, and verify synchronization with `/api/stories/<storyId>/direction` and `POST /api/stories/<storyId>/direction/edit`.
+Direction & outline lets a user inspect a story's planned plot beats (`剧情走向` / wants) and open threads (`开放伏笔与因果线` / opens) inside the Workbench `导演` tab (`next-workbench-panel-director`), interact with up to 3 selectable push directions (`next-push-directions-tail`) at the end of the prose stream, synchronize with `/api/stories/<storyId>/direction` and `POST /api/stories/<storyId>/direction/edit`, and (when `native.living-world` is enabled) manage offscreen living-world proposals and multi-card group chat directly inside the `导演` tab.
 
 ## Sub-features
 
-- `direction-workbench-tab` opens the `导演` tab via `next-workbench-tab-director` (`Alt+2`) or direct deep link `/stories/<storyId>/outline`.
-- `direction-wants-opens-and-push` renders `剧情走向` (`wants`), `开放伏笔与因果线` (`opens`), and `next-push-directions-tail` (`next-push-direction-0..2`).
-- `direction-api-sync` reflects direction mutations committed via `POST /api/stories/<storyId>/direction/edit` inside `next-workbench-panel-director` after reloading `/stories/<storyId>/outline`.
+- `direction-workbench-tab` opens the `导演` tab via `next-workbench-tab-director` (`Alt+2`), Command Palette (`next-palette-item-wb-director`), or deep link `/stories/<storyId>/outline`.
+- `direction-wants-opens-and-push` renders `剧情走向` (`wants`, including 3 premise slots unless hidden), `开放伏笔与因果线` (`opens`), and `next-push-directions-tail` (`next-push-direction-0..2`, hidden while streaming, `data-faded="true"` when composer draft is non-empty).
+- `direction-api-sync` reflects mutations committed via `POST /api/stories/<storyId>/direction/edit` inside `next-workbench-panel-director` after reloading `/stories/<storyId>/outline`.
+- `living-world-and-group-chat` (on-demand `native.living-world`, default OFF with zero DOM/network overhead) exposes `next-workbench-living-world-toggle` inside `next-workbench-panel-director`, lazily mounting `next-living-world-panel` with `幕后提案` (`next-living-world-tab-proposals`) and `多卡群聊` (`next-living-world-tab-group-chat`).
 
 ## How to get to it (user POV)
 
-- On `/stories/<storyId>/play`, open `工作台` (`next-workbench-toggle`) or `世界` (`next-composer-world-btn`) and choose the `导演` tab (`next-workbench-tab-director`), or press `Alt+2`.
-- Or navigate directly to `/stories/<storyId>/outline`, which renders `NextPlayView` with `next-workbench` pre-opened on `director` (including across reload).
-- At the bottom of the floor stream, click a `next-push-direction-<idx>` card to send it as a turn, or press bare keys `1` / `2` / `3` outside inputs to fill `next-composer-textarea` without sending.
+- On `/stories/<storyId>/play`, open `工作台` (`next-workbench-toggle`), `世界` (`next-composer-world-btn`), or `Ctrl+K` (`next-palette-item-wb-director`), and choose `导演` (`next-workbench-tab-director`, `Alt+2`), or visit `/stories/<storyId>/outline`.
+- Click a `next-push-direction-<idx>` card below the floor stream to send it as a turn, or press bare keys `1` / `2` / `3` outside inputs to fill `next-composer-textarea` without sending (I9).
+- To use Living World & Group Chat, enable `native.living-world` in `/settings` (`next-settings-module-toggle-native.living-world`) or story `pluginOverrides.switches["native.living-world"]`, then click `next-workbench-living-world-toggle` inside `导演`.
 
 ## Driving it with control-dramaticer
 
 Preconditions:
 
-- An isolated instance is running (`--run <runId>`) and logged in, with a story `<storyId>` that has at least 1 floor (e.g., the 6-floor demo story《雾钟戏院 · 失窃的铜钥匙》so `canAdd: true`).
+- An isolated instance is running (`--run <runId>`) and logged in, with a story `<storyId>` that has at least 1 floor (e.g., demo story so `canAdd: true`).
 - `node .agents/skills/verify-dramaticer/scripts/control-dramaticer.mjs doctor --run <runId>` reports `"ok": true`.
 
-- **Open Director tab via `/outline` deep link.** Navigate with `browser goto /stories/<storyId>/outline --run <runId>` and wait for `browser wait --run <runId> --testid "next-workbench-panel-director" --has-text "剧情走向"` and `browser wait --run <runId> --testid "next-push-directions-tail"`.
-- **Inspect API baseline.** Read `api GET /api/stories/<storyId>/direction --run <runId> --out direction-and-outline/before.api.json` and confirm `canAdd: true` and that `wants` and `opens` match what renders in `next-workbench-panel-director`.
-- **Commit a direction item & verify reload sync on `/outline`.** Seed a new want line through the real API (`api POST /api/stories/<storyId>/direction/edit --run <runId> --json '{"op":"add-want","text":"在配电廊查清零三号铜钥匙的下落"}' --out direction-and-outline/edit.api.json`), reload while staying on `/stories/<storyId>/outline` (`browser reload --run <runId>`), and confirm `browser wait --run <runId> --testid "next-workbench-panel-director" --has-text "在配电廊查清零三号铜钥匙的下落"`.
-- **Proof.** Check `browser state --run <runId>` (`overflowPx: 0`) and save `browser screenshot --run <runId> --out direction-and-outline/director-tab.png`, `browser aria --run <runId> --selector '[data-testid="next-workbench"]' --out direction-and-outline/director-tab.aria.txt`, and `browser console --run <runId> --out direction-and-outline/console.json`.
+- **Open `/outline` & verify push-direction key fill.** Navigate `browser goto /stories/<storyId>/outline --run <runId>`, wait for `next-workbench-panel-director --has-text "剧情走向"` and `next-push-directions-tail`. Press key `1` (`browser press --key 1`) and verify `[data-testid="next-push-directions-tail"][data-faded="true"]`.
+- **Commit a direction edit & verify reload sync.** Call `api POST /api/stories/<storyId>/direction/edit --run <runId> --json '{"op":"add-want","text":"在配电廊查清零三号铜钥匙的下落"}' --out direction-and-outline/edit.api.json`, run `browser reload --run <runId>`, and wait for `next-workbench-panel-director --has-text "在配电廊查清零三号铜钥匙的下落"`.
+- **Verify on-demand Living World & Group Chat.** On `/settings`, toggle `next-settings-module-toggle-native.living-world` ON. Return to `/stories/<storyId>/outline`, click `next-workbench-living-world-toggle`, wait for `next-living-world-panel`, click `next-living-world-tab-group-chat`, and wait for `next-group-chat-strategy-select`.
+- **Proof.** Check `browser state` (`overflowPx: 0`) and save `direction-and-outline/director.png`, `direction-and-outline/living-world-group-chat.png`, and `final/console.json`.
 
 ## Gotchas
 
-- `shellStore` keeps `workbenchOpen` in memory only (reset to `false` on reload). Always test reload persistence on `/stories/<storyId>/outline` (whose `initialWorkbenchTab="director"` re-opens the tab on mount), not on `/play`.
-- The Workbench `director` tab is read-only and hydrated solely from `GET /api/stories/<storyId>/bootstrap` (`boot.direction`), not refetched on tab switch—which is why a reload is required after calling `POST /api/stories/<storyId>/direction/edit`.
+- `shellStore` keeps `workbenchOpen` in memory only; always test reload sync on `/stories/<storyId>/outline` (not `/play`).
+- `剧情走向` and `开放伏笔与因果线` are read-only and hydrated solely from `GET /api/stories/<storyId>/bootstrap` (`boot.direction`), requiring reload after API edits; only the on-demand `LivingWorldPanel` slot inside `director` is interactive.
 - `POST /api/stories/<storyId>/direction/edit` strictly validates unknown keys and rejects empty stories with HTTP `400` (`canAdd: false` when `head === null`).
-- Director suggestions are advisory (I9); clicking a `next-push-direction-<idx>` item triggers an immediate turn stream, whereas pressing `1`/`2`/`3` only populates `next-composer-textarea`.
+- Do not confuse `next-push-directions-tail` (director suggestions, I9) with `next-quick-reply-bar` (composer slash/quick-reply sets configured in Workbench `lore` tab and `/assets/quick-replies`).

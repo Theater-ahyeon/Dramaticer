@@ -1,23 +1,25 @@
 # Library shelf & authentication
 
-Library shelf & authentication lets a user unlock a password-protected Dramaticer server, explore the zero-LLM R4 Floor-0 onboarding preview card across 3 presets, start immediately with the 0-LLM demo story or a new blank story, run form-submitted cross-story search, and switch between the Stories and Canon tabs.
+Library shelf & authentication lets a user unlock a password-protected Dramaticer server, complete first-run model setup via the onboarding wizard, start stories with persisted Floor-0 opening prose, a 0-LLM demo story, blank creation, or multi-format drag-and-drop import (`.png`/`.json`/`.charx`/`.jsonl`/`.dramaticer.zip`/`.zip`/`.tar.gz`/`.epub`/`.txt`), manage story lifecycles (cover, rename, pin, archive/restore, permanent purge, card/pack export), run cross-story search, and recover via `?safe_mode=1`.
 
 ## Sub-features
 
 - `auth-reject` blocks unauthenticated API access (`401`) and rejects wrong passwords on `/login`.
-- `auth-login` signs in with the configured password and lands on the NextShell shelf (`/`).
-- `shelf-onboarding` renders the zero-LLM R4 Floor-0 local preview card (`next-onboarding-preview-card`) with 3 switchable presets (`rainy-teahouse`, `frontier-relay`, `starlit-archive`).
-- `shelf-demo` creates the 0-LLM 6-floor demo story《雾钟戏院 · 失窃的铜钥匙》via `next-shelf-demo-btn`.
-- `shelf-create-blank` creates a titled blank story from `next-shelf-new-title` + `next-shelf-new-submit`.
-- `shelf-search` submits a cross-story search query (`next-shelf-search-input` + `检索`) and displays matching hits (`next-shelf-search-results`).
-- `shelf-canon-tab` switches to the Canon library tab (`next-shelf-tab-canon` → `next-shelf-canon-list`).
+- `auth-login` signs in with the configured password (or optional LAN pairing code) and lands on `/`.
+- `shelf-onboarding-wizard` opens the 3-step `next-onboarding-wizard-dialog` automatically when no usable channels exist (or manually from `/settings` via `next-channels-open-wizard`).
+- `shelf-floor-zero` previews 3 zero-LLM opening presets (`rainy-teahouse`, `frontier-relay`, `starlit-archive`) and persists `selectedPreset.floorZero` as Floor 0 (`openingText`) via `next-onboarding-start-btn`.
+- `shelf-demo-and-blank` creates the 0-LLM 6-floor demo story《雾钟戏院 · 失窃的铜钥匙》(`next-shelf-demo-btn`) or a blank titled story (`next-shelf-new-title` + `next-shelf-new-submit`).
+- `shelf-dropzone-import` imports ST cards (`.png`/`.json`/`.charx`), chats (`.jsonl`), story packs (`.dramaticer.zip`), ST archives (`.zip`/`.tar.gz` with dry-run preview `next-shelf-archive-preview`), or prompts to enable Canon on `.epub`/`.txt` via `next-shelf-dropzone` / `next-shelf-import-input`.
+- `shelf-card-lifecycle` supports cover thumbnails (`next-shelf-story-cover-<id>`), inline rename, pin/unpin, export menu (`.png`/`.charx`/`.dramaticer.zip`), active/archived filter (`next-shelf-filter-{active,archived}`), archive/restore, and ADR-0179 permanent purge confirmation modal (`next-shelf-purge-modal`).
+- `shelf-search` submits a cross-story search (`next-shelf-search-input` + `检索`) and renders matching hits (`next-shelf-search-results`).
+- `shell-safe-mode` displays `next-safe-mode-banner` on `?safe_mode=1` with plugin/CSS reset and exit controls.
 
 ## How to get to it (user POV)
 
 - Open `/login` and submit the password form (`访问密码` + `登录`; optional `一次性配对码（可选）` appears when LAN pairing is active).
-- On `/`, preview any of the 3 zero-LLM Floor-0 opening presets (`next-onboarding-preset-*`) or click `一键体验示例故事` (`next-shelf-demo-btn`).
-- Enter a title in `next-shelf-new-title` and choose `新建空白故事` (`next-shelf-new-submit`) or `开始这个故事` (`next-onboarding-start-btn`, which uses the input title or selected preset title without seeding `floorZero` prose).
-- Type a query into `next-shelf-search-input` (placeholder `跨故事检索正文、人物或设定`) and click `检索` (or press `Enter`), or switch between the `故事 (N)` (`next-shelf-tab-stories`) and `原著库 (N)` (`next-shelf-tab-canon`) tabs.
+- On `/`, drag files onto `next-shelf-dropzone` (or pick files via `next-shelf-import-picker-btn` / hidden `next-shelf-import-input`), preview and start any Floor-0 preset (`next-onboarding-start-btn`), launch `一键体验示例故事` (`next-shelf-demo-btn`), or create a blank story (`next-shelf-new-title` + `next-shelf-new-submit`).
+- On each story card (`next-shelf-story-<id>`), click `继续` (`next-shelf-story-open-<id>`), rename (`next-shelf-story-rename-btn-<id>`), pin (`next-shelf-story-pin-btn-<id>`), export (`next-shelf-story-export-btn-<id>`), archive (`next-shelf-story-archive-btn-<id>`), or switch to `已归档` (`next-shelf-filter-archived`) to restore or permanently purge (`next-shelf-purge-btn-<id>` → `next-shelf-purge-confirm-btn`).
+- Submit cross-story search via `next-shelf-search-input` + `检索`. (For the on-demand Canon tab, see [`canon-engine.md`](./canon-engine.md).)
 
 ## Driving it with control-dramaticer
 
@@ -26,18 +28,17 @@ Preconditions:
 - An isolated instance is running (`--run <runId>`) with password authentication enabled (`verify-dramaticer-pass`) and an empty database.
 - `node .agents/skills/verify-dramaticer/scripts/control-dramaticer.mjs doctor --run <runId>` reports `"ok": true`.
 
-- **Verify unauthenticated gate.** Request stories without cookies: `node .agents/skills/verify-dramaticer/scripts/control-dramaticer.mjs api GET /api/stories --run <runId> --no-auth --out library-and-auth/unauth.json`. Response status is `401`.
-- **Reject wrong password.** Open `/login`, confirm `next-nav-bar` is hidden, and submit a bad password: `browser goto /login --run <runId>`, `browser wait --run <runId> --testid "next-nav-bar" --state hidden`, `browser fill --run <runId> --label "访问密码" --value "wrong-password"`, `browser click --run <runId> --role button --name "登录"`, and `browser wait --run <runId> --selector ".error-notice" --has-text "密码错误"`.
-- **Sign in & verify R4 Floor-0 preset switch.** Enter the valid password: `browser fill --run <runId> --label "访问密码" --value "verify-dramaticer-pass"`, `browser click --run <runId> --role button --name "登录"`, `browser wait --run <runId> --testid "next-shelf-view"`, `browser wait --run <runId> --testid "next-nav-bar"`, `browser wait --run <runId> --testid "next-onboarding-preview-card"`, `browser click --run <runId> --testid "next-onboarding-preset-frontier-relay"`, and `browser wait --run <runId> --testid "next-onboarding-floor-zero" --has-text "雾港电报站"`.
-- **Launch 0-LLM demo story.** Click `browser click --run <runId> --testid "next-shelf-demo-btn"`, wait for `browser wait-url --run <runId> --match "re:/stories/[^/]+/play$"`, and wait for `browser wait --run <runId> --testid "next-play-view"`.
-- **Create a blank story.** Return to `/` (`browser click --run <runId> --testid "next-nav-shelf"`), wait for `next-shelf-view`, fill `browser fill --run <runId> --testid "next-shelf-new-title" --value "雾港手记"`, and submit `browser click --run <runId> --testid "next-shelf-new-submit"`. Browser navigates to `/stories/<id>/play`.
-- **Search across stories & check Canon tab.** Return to `/` (`browser click --run <runId> --testid "next-nav-shelf"`), fill `browser fill --run <runId> --testid "next-shelf-search-input" --value "铜钥匙"`, submit via `browser click --run <runId> --role button --name "检索"`, and confirm `browser wait --run <runId> --testid "next-shelf-search-results" --has-text "雾钟戏院"`. Switch to Canon via `browser click --run <runId> --testid "next-shelf-tab-canon"` and wait for `next-shelf-canon-list`.
-- **Proof.** Check `browser state --run <runId>` (`overflowPx: 0`) and save `browser screenshot --run <runId> --out library-and-auth/shelf.png`, `browser aria --run <runId> --out library-and-auth/shelf.aria.txt`, `browser console --run <runId> --out library-and-auth/console.json`, and `db --run <runId> --sql "SELECT id, title, archived_at FROM stories ORDER BY created_at" --out library-and-auth/stories.db.json`.
+- **Verify auth gate & login.** Run `api GET /api/stories --run <runId> --no-auth --out library-and-auth/unauth.json` (expect `401`). Navigate `/login`, confirm `next-nav-bar` is hidden, test wrong password (`密码错误`), then sign in with `verify-dramaticer-pass` and wait for `next-shelf-view`, `next-shelf-dropzone`, and `next-shelf-tab-canon --state hidden` (Wave 3 Canon off by default).
+- **Verify persisted Floor-0 creation, demo & blank stories.** Click `next-onboarding-preset-frontier-relay`, wait for `next-onboarding-floor-zero --has-text "雾港电报站"`, click `next-onboarding-start-btn`, and confirm `/stories/<id>/play` renders `next-floor-list --has-text "雾笛响了第三遍"`. Return to `/`, launch `next-shelf-demo-btn`, and create blank story `"雾港手记"` via `next-shelf-new-title` + `next-shelf-new-submit`.
+- **Verify dropzone ST card import.** Return to `/` and upload a synthetic card fixture: `browser upload --run <runId> --testid "next-shelf-import-input" --file "packages/st-compat/test/fixtures/top30/card-28.json"`. Wait for navigation to `/stories/<id>/play` and `next-play-view`.
+- **Verify card lifecycle (cover, rename, pin, archive/restore, permanent purge) & search.** Return to `/`, read story IDs from `api GET /api/stories --run <runId> --out library-and-auth/stories-active.json` (`.response.body`). On `<blankId>`, verify `next-shelf-story-cover-<blankId>`, rename to `"雾港手记·修订"`, pin, archive, switch to `next-shelf-filter-archived`, restore, re-archive, open `next-shelf-purge-btn-<blankId>` → `next-shelf-purge-modal` → `next-shelf-purge-confirm-btn`, and confirm `--testid "next-shelf-story-<blankId>" --count 0`. Switch back to `next-shelf-filter-active`, search `"铜钥匙"`, and wait for `next-shelf-search-results --has-text "雾钟戏院"`.
+- **Verify `?safe_mode=1` banner.** Visit `/settings?safe_mode=1`, wait for `next-safe-mode-banner`, and click `next-safe-mode-exit`.
+- **Proof.** Verify `browser state --run <runId>` (`overflowPx: 0`), save `library-and-auth/shelf.png`, `library-and-auth/stories.db.json` (`SELECT id, title, archived_at FROM stories ORDER BY created_at`), and `library-and-auth/console.json`.
 
 ## Gotchas
 
-- `next-nav-bar` visibility depends only on `pathname !== "/login"` (not auth state). Visiting `/` while unauthenticated renders `next-nav-bar` and displays a `401` `"需要先登录"` `ErrorNotice` without auto-redirecting to `/login`.
-- `NextLoginView` has no `data-testid` attributes; drive it via `--label "访问密码"` and `--role button --name "登录"`.
-- Cross-story search is strictly form-submitted (not live on input change): click `--role button --name "检索"` or press `Enter`, and note `next-shelf-search-results` mounts only when at least one hit is returned.
-- Tab accessible names include counts (`故事 (N)` and `原著库 (N)`); target them via `--testid "next-shelf-tab-stories"` / `--testid "next-shelf-tab-canon"`. Navigating directly to `/canon` still opens on the `stories` tab until `next-shelf-tab-canon` is clicked.
-- NextShell does not currently expose UI buttons for logout, archiving/restoring, pinning, or renaming stories (those operations remain API-only). Submitting the intentional wrong-password probe produces Chromium's expected `401` resource log entry; assert `pageErrors` is empty.
+- `next-nav-bar` visibility depends only on `pathname !== "/login"`; visiting `/` unauthenticated renders `next-nav-bar` with a `401` `ErrorNotice` without auto-redirecting.
+- `NextLoginView` has no `data-testid`; drive it via `--label "访问密码"` and `--role button --name "登录"`.
+- `NextOnboardingWizard` does not auto-open when the default fake HTTP channel supplies usable channels; test it via `--no-fake-channel` or by clicking `next-channels-open-wizard` on `/settings`.
+- `next-shelf-tab-canon` (`原著库`, no count) is hidden by default until `native.canon` is enabled (`canon-engine.md`).
+- `POST /api/logout` remains API-only; rename, pin, export, archive/restore, and permanent purge are all live UI actions. Use `--file` (singular) with `browser upload`.

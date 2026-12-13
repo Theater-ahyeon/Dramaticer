@@ -616,11 +616,17 @@ async function cmdDoctor(flags) {
 		);
 	}
 
-	const userRealDb = path.resolve(REPO_ROOT, "data", "dramaticer.db");
+	const normFsPath = (p) =>
+		process.platform === "win32"
+			? path.resolve(p).toLowerCase()
+			: path.resolve(p);
+	const userRealDb = normFsPath(path.join(REPO_ROOT, "data", "dramaticer.db"));
+	const resolvedDb = normFsPath(state.dbPath);
+	const resolvedRunsRoot = normFsPath(RUNS_ROOT);
 	const dbIsolated =
 		existsSync(state.dbPath) &&
-		path.resolve(state.dbPath) !== userRealDb &&
-		path.resolve(state.dbPath).startsWith(path.resolve(RUNS_ROOT));
+		resolvedDb !== userRealDb &&
+		resolvedDb.startsWith(resolvedRunsRoot);
 	let sqliteOk = false;
 	let sqliteDetail = "missing";
 	if (dbIsolated) {

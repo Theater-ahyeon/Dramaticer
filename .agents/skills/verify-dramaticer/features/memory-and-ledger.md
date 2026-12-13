@@ -1,36 +1,38 @@
 # Memory, ledger & player locks
 
-Memory, ledger & player locks lets a user inspect structured story facts (`状态与事实`, top 20) and secrets (`秘密` with `知情者`, top 8) inside the unified Workbench `记忆` tab (`next-workbench-panel-memory`), toggle player locks (I12) via `POST /api/stories/<storyId>/memory/state`—non-blocking even during active streaming—and confirm persistence across reload and SQLite.
+Memory, ledger & player locks lets a user inspect and edit structured story facts (`状态与事实`, top 30) and secrets (`秘密`, top 8) inside the Workbench `记忆与状态` tab (`next-workbench-panel-memory`), enforce player locks (I12) and `expectedEditRevision` optimistic CAS via `POST /api/stories/<storyId>/memory/state`, monitor the declarative `native.stage-panel` HUD (`next-stage-panel-hud`), and inspect entity relations, secrets, and false beliefs inline via the Codex epistemic quick card (`next-entity-quick-card`).
 
 ## Sub-features
 
-- `memory-workbench-tab` opens the `记忆` tab via `next-workbench-tab-memory` or direct deep link `/stories/<storyId>/memory`.
-- `memory-state-and-secrets` renders structured ledger items (`状态与事实`) and character-scoped secrets (`秘密` with `知情者`).
-- `memory-lock-toggle` toggles `锁定` / `解锁` on a state item via `POST /api/stories/<storyId>/memory/state`, pushing an undo entry and appending immutable rows to SQLite `player_edits` (I12).
-- `memory-reload-persistence` preserves the locked state after reloading `/stories/<storyId>/memory` and grows `player_edits` beyond the pre-seeded baseline.
+- `memory-writable-ledger-and-locks` renders `next-ledger-panel` (`修订 #<editRevision>`), supports adding valid-schema state items (`next-ledger-add-*`), inline editing (`修改` → `保存并锁定`), and non-blocking lock toggling (`锁定`/`解锁`) with SQLite `player_edits` persistence.
+- `memory-cas-409-recovery` catches stale `expectedEditRevision` (`HTTP 409 CAS_CONFLICT`) on inline edit/add, displays `next-ledger-cas-alert`, and reconciles latest state via `刷新台账` (`next-ledger-cas-refresh`).
+- `memory-stage-panel-hud` renders the zero-JS declarative `next-stage-panel-hud` below the topbar (enabled by default in native/hybrid profiles) and toggles expanded widgets (`next-stage-panel-hud-toggle` → `next-stage-panel-hud-body`).
+- `memory-codex-epistemic-card` opens `next-entity-quick-card` from prose entity clicks (or `.next-entity-mark` when `next-entity-underline-toggle` is enabled), showing profile, `人物关系网`, `TA 知道的秘密`, and `TA 此刻信以为真的错误认知` (`next-entity-quick-card-false-beliefs`).
 
 ## How to get to it (user POV)
 
-- On `/stories/<storyId>/play`, open `工作台` (`next-workbench-toggle`) or `世界` (`next-composer-world-btn`) and choose the `记忆` tab (`next-workbench-tab-memory`), or press `Alt+1`.
-- Or navigate directly to `/stories/<storyId>/memory`, which renders `NextPlayView` with `next-workbench` pre-opened on `memory` (including across reload).
-- Click `锁定` or `解锁` on any state card inside `next-workbench-panel-memory`.
+- Open `工作台` → `记忆与状态` (`next-workbench-tab-memory`, `Alt+1`) or navigate directly to `/stories/<storyId>/memory`.
+- Expand or collapse `next-stage-panel-hud` directly below the story topbar (`next-stage-panel-hud-toggle`).
+- Toggle entity underlines in `排版` (`next-typography-btn` → `next-entity-underline-toggle`) and click any highlighted `.next-entity-mark` in prose (or click an entity name directly in prose) to open `next-entity-quick-card`.
 
 ## Driving it with control-dramaticer
 
 Preconditions:
 
-- An isolated instance is running (`--run <runId>`) and logged in, with the demo story《雾钟戏院 · 失窃的铜钥匙》(`storyId = <storyId>`) created so structured ledger state and secrets exist.
+- An isolated instance is running (`--run <runId>`) and logged in, with the demo story `<storyId>` created.
 - `node .agents/skills/verify-dramaticer/scripts/control-dramaticer.mjs doctor --run <runId>` reports `"ok": true`.
 
-- **Open Memory tab via `/memory` deep link.** Navigate with `browser goto /stories/<storyId>/memory --run <runId>` and wait for `browser wait --run <runId> --testid "next-workbench-panel-memory" --has-text "状态与事实"` and `--has-text "秘密"`.
-- **Record SQLite baseline before locking.** Query `db --run <runId> --sql "SELECT id, kind, target, locked FROM player_edits WHERE story_id = '<storyId>' ORDER BY id DESC" --out memory-and-ledger/pe-before.db.json` (the demo story pre-seeds 1 locked `item` row hidden past the UI's 20-item slice).
-- **Toggle a player lock.** Click the first `锁定` button inside `next-workbench-panel-memory`: `browser click --run <runId> --within '[data-testid="next-workbench-panel-memory"]' --role button --name "锁定" --first`. Confirm the card transitions to `已锁定` / `解锁` (via `POST /api/stories/<storyId>/memory/state`, showing toast `已锁定为事实`).
-- **Confirm persistence across reload & SQLite diff.** Reload (`browser reload --run <runId>` — stays on `/memory` so the tab re-opens automatically), wait for `next-workbench-panel-memory` `--has-text "已锁定"`, and re-query `db --run <runId> --sql "SELECT id, kind, target, locked FROM player_edits WHERE story_id = '<storyId>' ORDER BY id DESC" --out memory-and-ledger/pe-after.db.json`. Confirm row count grew strictly above `pe-before.db.json` and the latest row has `kind = 'state'`, `locked = 1`, and a target distinct from the pre-seeded `["item","零三号铜钥匙","holder"]`.
-- **Proof.** Check `browser state --run <runId>` (`overflowPx: 0`) and save `browser screenshot --run <runId> --out memory-and-ledger/memory-tab.png`, `browser aria --run <runId> --selector '[data-testid="next-workbench"]' --out memory-and-ledger/memory-tab.aria.txt`, and `browser console --run <runId> --out memory-and-ledger/console.json`.
+- **Open `/memory` & verify Stage Panel HUD.** Navigate `browser goto /stories/<storyId>/memory --run <runId>`, wait for `next-ledger-panel --has-text "状态与事实"` and `next-stage-panel-hud`. Click `next-stage-panel-hud-toggle`, wait for `next-stage-panel-hud-body`, then click `next-stage-panel-hud-toggle` again to collapse it.
+- **Add & inline-edit a valid-schema locked state item.** Select `next-ledger-add-ns` = `character`, fill `next-ledger-add-path` = `"A核验.status"`, fill `next-ledger-add-value` = `"核验态一"`, click `next-ledger-add-submit`, and wait for `next-ledger-panel --has-text "核验态一"`. Click the first `修改` button inside `next-ledger-panel`, fill `input[aria-label^="修改"]` with `"核验态二"`, click `保存并锁定`, and wait for `next-ledger-panel --has-text "核验态二"`.
+- **Prove CAS 409 conflict & refresh recovery.** Open inline edit on that row again (`修改`), advance `editRevision` externally via `api POST /api/stories/<storyId>/memory/state --json '{"path":["character","A核验","status"],"value":"外部更新态","locked":true}'`, then click `保存并锁定` in the stale UI. Wait for `next-ledger-cas-alert`, click `next-ledger-cas-refresh`, and wait for `next-ledger-panel --has-text "外部更新态"`.
+- **Verify reload & SQLite persistence.** Reload (`browser reload --run <runId>`), confirm `next-ledger-panel --has-text "外部更新态"`, and query `db --run <runId> --sql "SELECT id, kind, target, locked FROM player_edits WHERE story_id = '<storyId>' ORDER BY id DESC LIMIT 10" --out memory-and-ledger/pe-after.db.json`.
+- **Verify inline Codex epistemic quick card.** Click `next-typography-btn`, click `next-entity-underline-toggle`, press `Escape`, click `.next-entity-mark --last`, and wait for `next-entity-quick-card` and `next-entity-quick-card-false-beliefs`. Capture `memory-and-ledger/memory-and-codex.png`, then close via `next-entity-quick-card-close`.
+- **Proof.** Confirm `browser state` has `overflowPx: 0` and `pageErrors: []` (note intentional CAS 409 adds one `409` console resource entry).
 
 ## Gotchas
 
-- State locks write to `POST /api/stories/<storyId>/memory/state` (NOT `/memory/edit`, which only handles `secret`, `wiki`, and `summary`).
-- The demo story already pre-seeds 1 locked `player_edits` row (`["item","零三号铜钥匙","holder"]`, sorted past the UI's top-20 `memory.state.slice(0, 20)` window); always compare `player_edits` before vs after clicking `锁定` rather than checking `COUNT >= 1`.
-- Unlocking via the UI appends 2 immutable `player_edits` rows (`editState` + `savePlayerEdit` with `locked = 0, source = 'restore'`). Post-toggle toasts are `已锁定为事实`, `已解除锁定`, or `锁定已更新（本轮落定后生效）` during streaming (when `next-workbench-lock-notice` is shown). Active background replay staging blocks lock writes with HTTP `409` (`ReplayConflictError`).
-- Both `next-workbench-toggle` and `next-composer-world-btn` render at all widths; `next-workbench` switches from `data-layout="panel"` to `data-layout="drawer"` below `1200px`. Use `/stories/<storyId>/memory` (not `/play`) when testing persistence across `browser reload`, because `shellStore` keeps `workbenchOpen` in memory only.
+- The settlement gateway (I12/G5) validates ledger field schemas: under `character`, use known fields like `status`, `mood`, `location`, `identity`, `tier` (arbitrary field names return HTTP `400`).
+- `NextLedgerPanel` displays the first **30** state items sorted alphabetically by namespace (`character` → `clue` → `item` → `scene` → `time`). On a 40+ item story, adding a `scene` row sorts past index 30; use `character` (e.g., `A核验.status`) to assert immediate visibility in the top-30 window.
+- Collapse `next-stage-panel-hud` and click `.next-entity-mark --last` (not `--first` at Floor 1) so the sticky topbar/HUD does not intercept pointer events.
+- `NextLedgerPanel` provides add, edit, and lock/unlock (no delete button). Inline edit/add pass `expectedEditRevision` CAS and trigger `next-ledger-cas-alert` on 409; lock toggles delegate to `toggleMemoryStateLockAction` and push reverse-edit undo entries.
+- State writes go to `POST /api/stories/<storyId>/memory/state` (not `/memory/edit`). Active background replay staging also returns HTTP `409` (`ReplayConflictError`).

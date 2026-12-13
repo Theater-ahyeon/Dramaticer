@@ -85,7 +85,7 @@ Read [`features/README.md`](./features/README.md) first, then follow the matchin
 
 Prefer stable handles in this priority order:
 1. Centralized NextShell `data-testid` handles from `packages/web/src/shell/testids.ts` (`NEXT_TESTIDS`): `--testid "next-shelf-view"`, `--testid "next-play-view"`, `--testid "next-workbench-toggle"`, `--testid "next-workbench-tab-inspector"`.
-2. ARIA roles, accessible names, and labels: `--role button --name "登录"`, `--label "访问密码"`, `--role tab --name "记忆"`. Use `re:<pattern>` for dynamic accessible names.
+2. ARIA roles, accessible names, and labels: `--role button --name "登录"`, `--label "访问密码"`, `--role tab --name "记忆与状态"`. Use `re:<pattern>` for dynamic accessible names.
 3. Semantic data attributes when ARIA names or testids are absent: `--selector '.error-notice'`, `--selector '[data-layout="drawer"]'`.
 
 Common driving patterns:
@@ -114,9 +114,10 @@ node .agents/skills/verify-dramaticer/scripts/control-dramaticer.mjs db --run ve
 
 **NextShell (3+1 Nav & Unified Workbench) gotchas:**
 - Primary navigation (`next-nav-bar`) exposes exactly 4 top-level routes: `书架` (`next-nav-shelf` → `/`), `故事` (`next-nav-story` → `/stories/:id/play`), `资产库` (`next-nav-assets` → `/assets`), and `设置` (`next-nav-settings` → `/settings`), plus `命令 Ctrl+K` (`next-palette-trigger`). Login (`/login`) and Zen mode hide `next-nav-bar`.
-- On `/stories/:id/play`, the unified Workbench (`next-workbench`, 6 tabs: `memory` / `director` / `timeline` / `settings` / `inspector` / `assistant`) starts **collapsed** by default to preserve a clean Paper & Ink reading column. Open it on desktop via `--testid "next-workbench-toggle"` (or shortcuts `Alt+1..4` / `Control+.`), and on mobile (`390×844`) via the composer's 44px `世界` button (`--testid "next-composer-world-btn"`), which opens the same component as a bottom drawer (`data-layout="drawer"`).
-- Deep links `/stories/:id/memory`, `/stories/:id/outline`, and `/stories/:id/lore` render `NextPlayView` with `next-workbench` pre-opened on `memory`, `director`, and `settings` respectively.
-- Technical terms (`Context` / `Token` / `Trace` / `Cache` / `Sandbox Rejections`) live exclusively inside the `检视器` workbench tab (`next-workbench-tab-inspector`).
+- On `/stories/:id/play`, the unified Workbench (`next-workbench`, 5 tabs: `memory` / `director` / `timeline` / `lore` / `inspector`) starts **collapsed** by default to preserve a clean Paper & Ink reading column. Open it on desktop via `--testid "next-workbench-toggle"` (or shortcuts `Alt+1..4` / `Alt+I` for inspector), and on mobile (`390×844`) via the composer's 44px `世界` button (`--testid "next-composer-world-btn"`), which opens the same component as a bottom drawer (`data-layout="drawer"`). The writing assistant is a standalone lazy drawer (`aside.assistant-drawer[role="dialog"]`, opened via `next-topbar-assistant-btn`, `next-workbench-open-assistant-btn`, or `Ctrl+Shift+A`).
+- Deep links `/stories/:id/memory`, `/stories/:id/outline`, and `/stories/:id/lore` render `NextPlayView` with `next-workbench` pre-opened on `memory`, `director`, and `lore` respectively.
+- Technical terms (`Context` / `Token` / `Trace` / `Cache` / `Sandbox Rejections` / `Import Diagnostics`) live exclusively inside the `检视器` workbench tab (`next-workbench-tab-inspector`).
+- First-run `NextOnboardingWizard` (`next-onboarding-wizard-dialog`) auto-opens on `/` and `/stories/*` when no usable channel/API key is configured (e.g., `--no-fake-channel` with empty channels). The 4 Wave-3 on-demand story modules (`native.canon`, `native.visual-stage`, `native.living-world`, `native.mcp`) default to **OFF** (zero first-paint/Play UI overhead) and must be enabled in `/settings` (`next-settings-modules`) before driving their UIs.
 
 ## Evidence
 
@@ -154,8 +155,12 @@ All helper files live in `.agents/skills/verify-dramaticer/scripts/`:
 
 Start with [`features/README.md`](./features/README.md) to pick the journey matching what you changed:
 
-- [`features/library-and-auth.md`](./features/library-and-auth.md) — password auth gate, R4 Floor-0 local onboarding preview, 0-LLM demo story, blank story creation, cross-story search, and Canon tab.
-- [`features/play-and-turns.md`](./features/play-and-turns.md) — Book/Theater/Zen stage toggles, live SSE turn streaming, branch dropdown, unified 6-tab Workbench (desktop panel & mobile bottom drawer), and `dramaticer explain` CLI.
-- [`features/memory-and-ledger.md`](./features/memory-and-ledger.md) — Workbench `记忆` tab (`next-workbench-panel-memory`), state & secret inspection, one-click player lock toggle, and SQLite persistence.
-- [`features/direction-and-outline.md`](./features/direction-and-outline.md) — Workbench `导演` tab (`next-workbench-panel-director`), `/stories/:id/outline` deep link, wants/opens visibility, and API sync.
-- [`features/lore-and-settings.md`](./features/lore-and-settings.md) — Workbench `设定与写作` tab (`next-workbench-panel-settings`), `/assets` 6-tab Asset Studio, and 3-group `/settings` (models, asset jumps, dual-track appearance, light backup & diagnostics).
+- [`features/library-and-auth.md`](./features/library-and-auth.md) — password auth gate, first-run onboarding wizard, Floor-0 persisted onboarding preview, 0-LLM demo story, blank story, multi-format dropzone import, story card lifecycle (cover/rename/pin/archive/restore/permanent purge/export), cross-story search, and `?safe_mode=1` banner.
+- [`features/play-and-turns.md`](./features/play-and-turns.md) — Book/Theater/Zen stage toggles, Topbar config capsule & cache micro-badge, live SSE turns with rich Markdown/thinking/attachments, inline 3-part swipe & version drawer, immutable floor editing (I4) + Retract + 15-step CAS Undo, unified 5-tab Workbench + PromptInspector + Cordis diagnostics + standalone `AssistantDrawer`, >80-floor virtual window, mobile `<=4`-button topbar/bottom drawer, and `dramaticer explain` CLI.
+- [`features/memory-and-ledger.md`](./features/memory-and-ledger.md) — Workbench `记忆与状态` tab (`next-workbench-panel-memory`), writable ledger CRUD + `expectedEditRevision` CAS 409 recovery, player lock persistence in SQLite, `native.stage-panel` HUD, and inline Codex epistemic quick card.
+- [`features/direction-and-outline.md`](./features/direction-and-outline.md) — Workbench `导演` tab (`next-workbench-panel-director`), `/stories/:id/outline` deep link, wants/opens & `next-push-directions-tail` visibility, API sync, and on-demand `native.living-world` (offscreen proposals & multi-card group chat).
+- [`features/lore-and-settings.md`](./features/lore-and-settings.md) — Workbench `设定与写作` tab (`next-workbench-panel-lore`), 6-tab Assets Studio (`/assets` + `StoryBindBar`), and `/settings` (Channels CRUD + Onboarding Wizard, 4 Reading Theme Packs, dual-track appearance & `?safe_css=1`, On-Demand Modules switches, LAN Pairing, backups & diagnostics).
+- [`features/branch-dag-and-replay.md`](./features/branch-dag-and-replay.md) — interactive SVG Branch DAG drawer (`next-branch-dag-drawer`), inline/modal `BranchComparePanel`, and node-level background replay (`llm` / `deterministic`) + abort.
+- [`features/sync-and-mcp.md`](./features/sync-and-mcp.md) — E2E encrypted delta sync (`next-sync-panel`, AES-256-GCM export/file-upload apply/409 conflict) and on-demand `native.mcp` server management (`next-mcp-servers-panel`).
+- [`features/canon-engine.md`](./features/canon-engine.md) — on-demand `native.canon` library (`CanonShelfPanel` EPUB/TXT import, chapter preview, cut-in story creation) and Play `CanonCursorBar` (anti-spoiler & butterfly deviation).
+- [`features/visual-stage-and-sandbox.md`](./features/visual-stage-and-sandbox.md) — on-demand `native.visual-stage` (`VisualStageWorkbench` 4 tabs & `CompanionStage`) and ST card-frontend `StorySandboxHost` (`story-sandbox-host`).
