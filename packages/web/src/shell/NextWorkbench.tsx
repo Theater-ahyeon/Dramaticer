@@ -1,4 +1,5 @@
 import type {
+	DirectionEditRequest,
 	DirectionView,
 	SandboxRejectionsView,
 	StoryLoreView,
@@ -12,10 +13,11 @@ import { api } from "../api";
 import { useOverlay } from "../lib/overlay-stack";
 import type { WorkbenchTab } from "../lib/shell-store";
 import { useToast } from "../lib/toast";
+import { NextEpistemicMatrix } from "./NextEpistemicMatrix";
+import { NextLedgerPanel } from "./NextLedgerPanel";
 import {
 	NextWorkbenchDiagnosticsSlot,
 	NextWorkbenchInspectorSlot,
-	NextWorkbenchLedgerSlot,
 	NextWorkbenchLivingWorldSlot,
 	NextWorkbenchLoreTab,
 	NextWorkbenchTimelineActions,
@@ -64,10 +66,10 @@ export interface NextWorkbenchProps {
 }
 
 /**
- * 统一工作台（U5）：
+ * 统一工作台（U5 + Stage 2 去截断与全可编辑升级）：
  * - 桌面端（>=1200px）为右栏面板，移动端（<1200px）为底屉，始终为同一个组件；
  * - 5 签（GLOSSARY.md）：记忆与状态 / 导演 / 时空 / 设定与写作 / 检视器；
- * - 助手抽屉由顶栏/工作台按钮/Ctrl+Shift+A 懒加载呼出；
+ * - 记忆签接入二维台账矩阵与秘密知情边界矩阵，导演/设定签全量展示并支持直连后端写接口；
  * - 技术术语（Trace / Context / Token / Cache / Sandbox）仅允许出现在「检视器」签内。
  */
 export const NextWorkbench = memo(function NextWorkbench({
@@ -94,12 +96,21 @@ export const NextWorkbench = memo(function NextWorkbench({
 	const toast = useToast();
 
 	const [memory, setMemory] = useState<StoryMemoryView | null>(null);
+	const [directionState, setDirectionState] = useState<DirectionView | null>(
+		direction,
+	);
+	const [wantDraft, setWantDraft] = useState("");
+	const [directorBusy, setDirectorBusy] = useState(false);
 	const [tree, setTree] = useState<StoryTree | null>(null);
 	const [lore, setLore] = useState<StoryLoreView | null>(null);
 	const [rejections, setRejections] = useState<SandboxRejectionsView | null>(
 		null,
 	);
 	const [loadingTab, setLoadingTab] = useState(false);
+
+	useEffect(() => {
+		setDirectionState(direction);
+	}, [direction]);
 
 	// 移动端底屉登记到 OverlayStack，Esc 优先关闭顶层抽屉。
 	useOverlay({
@@ -138,7 +149,53 @@ export const NextWorkbench = memo(function NextWorkbench({
 		void loadActiveTab();
 	}, [loadActiveTab]);
 
+	const handleJumpToFloor = useCallback(
+		(nodeId: string, floorNo: number) => {
+			if (typeof document !== "undefined") {
+				const target = document.querySelector(
+					`[data-testid="${NEXT_TESTIDS.floorItemPrefix}${nodeId}"]`,
+				);
+				if (target && typeof target.scrollIntoView === "function") {
+					target.scrollIntoView({ behavior: "smooth", block: "center" });
+					toast(`已定位至第 ${floorNo} 楼`);
+					return;
+				}
+			}
+			onSwitchHead(nodeId);
+			toast(`已切换至出处第 ${floorNo} 楼`);
+		},
+		[onSwitchHead, toast],
+	);
+
+	const runDirectionEdit = useCallback(
+		async (req: DirectionEditRequest, successMsg: string) => {
+			if (!storyId || directorBusy) return;
+			setDirectorBusy(true);
+			try {
+				const res = await api.editDirection(storyId, req);
+				setDirectionState(res.view);
+				toast(successMsg);
+			} catch (err) {
+				toast(err instanceof Error ? err.message : "更新剧情走向失败");
+			} finally {
+				setDirectorBusy(false);
+			}
+		},
+		[directorBusy, storyId, toast],
+	);
+
+	const handleAddWant = () => {
+		const clean = wantDraft.trim();
+		if (!clean) return;
+		void runDirectionEdit(
+			{ op: "add-want", text: clean },
+			"已新增想发生的剧情线",
+		).then(() => setWantDraft(""));
+	};
+
 	if (!open) return null;
+
+	const currentDirection = directionState ?? direction;
 
 	const content = (
 		<aside
@@ -196,63 +253,150 @@ export const NextWorkbench = memo(function NextWorkbench({
 
 				{activeTab === "memory" ? (
 					<div className="next-stack">
-						<NextWorkbenchLedgerSlot
+						<div data-testid={NEXT_TESTIDS.workbenchLedgerSlot}>
+							<NextLedgerPanel
+								key={storyId}
+								storyId={storyId}
+								memory={memory}
+								isStreaming={isStreaming}
+								onRefreshMemory={loadActiveTab}
+								onJumpToFloor={handleJumpToFloor}
+								onToggleStateLock={onToggleStateLock}
+							/>
+						</div>
+
+						<NextEpistemicMatrix
 							storyId={storyId}
 							memory={memory}
-							isStreaming={isStreaming}
 							onRefreshMemory={loadActiveTab}
-							onToggleStateLock={onToggleStateLock}
+							onJumpToFloor={handleJumpToFloor}
 						/>
-
-						<strong>秘密（{memory?.secrets.length ?? 0}）</strong>
-						{memory && memory.secrets.length > 0 ? (
-							memory.secrets.slice(0, 8).map((sec) => (
-								<div
-									key={sec.id}
-									className="next-card"
-									style={{ padding: "8px 10px" }}
-								>
-									<div>{sec.text}</div>
-									<div className="next-muted">
-										知情者：{sec.knowers.join("、") || "无人"}
-									</div>
-								</div>
-							))
-						) : (
-							<p className="next-muted">暂无秘密条目</p>
-						)}
 					</div>
 				) : null}
 
 				{activeTab === "director" ? (
 					<div className="next-stack">
-						<strong>剧情走向</strong>
-						{direction && direction.wants.length > 0 ? (
-							direction.wants.map((line) => (
+						<strong>剧情走向（{currentDirection?.wants.length ?? 0}）</strong>
+						<div className="next-row">
+							<input
+								type="text"
+								className="next-input"
+								style={{ flex: 1 }}
+								aria-label="新增想发生的剧情线"
+								placeholder="写下想发生的剧情线…"
+								disabled={directorBusy}
+								value={wantDraft}
+								data-testid={NEXT_TESTIDS.wbDirectorAddWantInput}
+								onChange={(e) => setWantDraft(e.target.value)}
+								onKeyDown={(e) => {
+									if (e.key === "Enter") handleAddWant();
+								}}
+							/>
+							<button
+								type="button"
+								className="next-btn next-btn-primary"
+								disabled={directorBusy || !wantDraft.trim()}
+								data-testid={NEXT_TESTIDS.wbDirectorAddWantBtn}
+								onClick={handleAddWant}
+							>
+								新增
+							</button>
+						</div>
+						{currentDirection && currentDirection.wants.length > 0 ? (
+							currentDirection.wants.map((line) => (
 								<div
 									key={line.id}
-									className="next-card"
-									style={{ padding: "8px 10px" }}
+									className="next-card next-row"
+									style={{
+										padding: "8px 10px",
+										justifyContent: "space-between",
+										gap: "8px",
+									}}
 								>
-									<div>{line.text}</div>
-									<div className="next-muted">
-										{line.label} · {line.done ? "已达成" : "进行中"}
+									<div style={{ minWidth: 0, flex: 1 }}>
+										<div>{line.text}</div>
+										<div className="next-muted">
+											{line.label} · {line.done ? "已达成" : "进行中"}
+											{line.locked ? " · 已锁定" : ""}
+										</div>
+									</div>
+									<div
+										className="next-row"
+										style={{ flexShrink: 0, gap: "4px" }}
+									>
+										<button
+											type="button"
+											className={
+												line.locked ? "next-btn next-btn-primary" : "next-btn"
+											}
+											disabled={directorBusy}
+											data-testid={`${NEXT_TESTIDS.wbDirectorLockWantPrefix}${line.id}`}
+											onClick={() =>
+												void runDirectionEdit(
+													{
+														op: "lock-want",
+														id: line.id,
+														locked: !line.locked,
+													},
+													line.locked ? "已解除剧情线锁定" : "已锁定该剧情线",
+												)
+											}
+										>
+											{line.locked ? "解锁" : "锁定"}
+										</button>
+										<button
+											type="button"
+											className="next-btn next-btn-ghost"
+											disabled={directorBusy}
+											data-testid={`${NEXT_TESTIDS.wbDirectorDeleteWantPrefix}${line.id}`}
+											onClick={() =>
+												void runDirectionEdit(
+													{ op: "delete-want", id: line.id },
+													"已移除该剧情线",
+												)
+											}
+										>
+											移除
+										</button>
 									</div>
 								</div>
 							))
 						) : (
 							<p className="next-muted">暂无想发生的剧情线</p>
 						)}
-						<strong>开放伏笔与因果线</strong>
-						{direction && direction.opens.length > 0 ? (
-							direction.opens.map((line) => (
+
+						<strong>
+							开放伏笔与因果线（{currentDirection?.opens.length ?? 0}）
+						</strong>
+						{currentDirection && currentDirection.opens.length > 0 ? (
+							currentDirection.opens.map((line) => (
 								<div
 									key={line.id}
-									className="next-card"
-									style={{ padding: "8px 10px" }}
+									className="next-card next-row"
+									style={{
+										padding: "8px 10px",
+										justifyContent: "space-between",
+										gap: "8px",
+									}}
 								>
-									<div>{line.text}</div>
-									<div className="next-muted">{line.label}</div>
+									<div style={{ minWidth: 0, flex: 1 }}>
+										<div>{line.text}</div>
+										<div className="next-muted">{line.label}</div>
+									</div>
+									<button
+										type="button"
+										className="next-btn"
+										disabled={directorBusy}
+										data-testid={`${NEXT_TESTIDS.wbDirectorCloseOpenPrefix}${line.id}`}
+										onClick={() =>
+											void runDirectionEdit(
+												{ op: "close-open", id: line.id },
+												"已收束该伏笔",
+											)
+										}
+									>
+										收束
+									</button>
 								</div>
 							))
 						) : (
@@ -275,7 +419,7 @@ export const NextWorkbench = memo(function NextWorkbench({
 							onOpenDag={onOpenDag}
 						/>
 						{tree && tree.nodes.length > 0 ? (
-							tree.nodes.slice(-24).map((node) => (
+							tree.nodes.map((node) => (
 								<button
 									key={node.id}
 									type="button"
@@ -308,6 +452,7 @@ export const NextWorkbench = memo(function NextWorkbench({
 						onChangeMode={onChangeMode}
 						onSettingsUpdated={onSettingsUpdated}
 						onQuickRepliesMutated={onQuickRepliesMutated}
+						onRefreshLore={loadActiveTab}
 					/>
 				) : null}
 
@@ -322,11 +467,15 @@ export const NextWorkbench = memo(function NextWorkbench({
 						<NextWorkbenchInspectorSlot
 							storyId={storyId}
 							headNodeId={headNodeId}
+							onRerolled={onSwitchHead}
 						/>
 
-						<strong>沙箱拒绝（Sandbox Rejections）</strong>
+						<strong>
+							沙箱拒绝（Sandbox Rejections ·{" "}
+							{rejections?.rejections.length ?? 0}）
+						</strong>
 						{rejections && rejections.rejections.length > 0 ? (
-							rejections.rejections.slice(0, 10).map((rej) => (
+							rejections.rejections.map((rej) => (
 								<div
 									key={rej.id}
 									className="next-card"
