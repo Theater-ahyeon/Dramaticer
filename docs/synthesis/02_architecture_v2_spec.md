@@ -91,6 +91,8 @@ flowchart TB
 | **L2 领域深模块层** | 允许依赖 `L0 + L1`；采用**分组偏序 DAG**：核心主链 `blocks → structured → edits → ledger → memory → canon(暂留) → direction → context`；独立无边同级子域 `preferences`、`explain`、`serial`、`images(暂留)` 不硬排伪先后，严禁任何环 | `blocks`、`structured`、`edits`（玩家锁唯一权威）、`preferences`、`ledger`、`memory`、`direction`、`context`、`explain`、`serial`；**过渡合并/迁出**：`director`/`blueprint`/`opening` → **已于 `P1-b/01` 合并进 `direction`**；`world-model` → 已并入 `memory` 删除；`canon` → `P2` 整包迁出为 `packages/canon`（豁免拆分 `repos/canon.ts`）；`images` → `P1-b/01` 清出设定主页冻结，`P2` 迁出为 `packages/visual-stage` | `G1=0` 已实现；`blocks`/`context` 消费 L0 契约由 L3 注入 |
 | **L3 编排与宿主层** | `plugins → tools → background → chat → assistant → cli` | `plugins`（5 点核心扩展宿主 + 声明式 `stage_panel`）、`tools`、`background`（间隙调度 + I11 硬预算 + 重放）、`chat`（双轨回合执行）、`assistant`（助手运行时，应用层 `worldsmith` 承载）、`cli` | 负责开 `UnitOfWork` 事务、注册后台任务、分发扩展点 |
 
+WS-K1 已批准的目标归属（ADR-0180–ADR-0190，尚未实施）：L1 的 `store` 与 `retrieval` 合并为 `storage`，由 `CoreDb` 组合根、同步 `UnitOfWork` 与七个域仓储承接；V1 核心表固定 24 张，派生表不占核心表名额；`chat` 在 WS-K1 保留，WS-K5 按 ADR-0188 分入 `domain/llm/world/director/compiler/runtime`。实现提交必须同步更新本节归属表与门禁路径。
+
 ### 1.2 `UnitOfWork` 跨域单事务契约（防窄端口撕裂 ACID 与防 `async` 锁库）
 
 L1 `store` 统一暴露同步 `UnitOfWork` 端口，内部开启单 SQLite `BEGIN IMMEDIATE` 事务并发放事务作用域窄端口集合（`nodes` / `ledger` / `memory` / `direction` / `edits` / `canon` 等）：
@@ -258,7 +260,7 @@ L1 `store` 统一暴露同步 `UnitOfWork` 端口，内部开启单 SQLite `BEGI
 |---|---|---|
 | **G1（文件+子域双层无环自动棘轮）** | 确定性 AST 依赖扫描（含 `import type`、穿透 barrel `index.ts` re-export、覆盖 §1.1 全量归属表） | ① 未登记归属的新子域直接失败；② 校验 L0→L3 与层内全序（`index.ts` 为 L3 之上 Facade）；③ CI 断言 `currentCycles ⊆ mergeBaseCycles`；④ 禁新增同子域内文件级环（`P1-a` 已锁死 **G1 = 0**） |
 | **G2（Store 零反引）** | 同上静态扫描 | `store/` 对 L2/L3 依赖集合断言 `⊆ mergeBase`（`P1-a` 已清零并锁死 **= ∅**） |
-| **G3（目录总量 + 文件复杂度 + 类型逃逸）** | 静态扫描 + `scripts/gate-baseline.json` 快照棘轮 | 新建非测试文件 >600 告警 / >800 失败；禁止无内聚命名（`*-part2.ts`/`*-misc.ts`）；叠加目录总行数与 `as any`/`as unknown` 快照棘轮（合法增长须 `--write-baseline` 同 commit 锁死） |
+| **G3（目录总量 + 文件复杂度 + 类型逃逸）** | 静态扫描 + `scripts/gate-baseline.json` 快照棘轮 | 新建非测试文件 ≤600 行；core 新路径立即硬执行，现有超限文件按 ADR-0187 独立冻结且不得增长，重命名按新路径检查；禁止无内聚命名（`*-part2.ts`/`*-misc.ts`）；叠加目录总行数与 `as any`/`as unknown` 快照棘轮 |
 | **G4（`CompiledTurnIR` 三层缓存与唯一出口）** | 品牌冻结类型 + AST + 合成契约测试 | `CompiledTurnIR` 只读品牌冻结；AST 禁组装器外构造 `LlmMessage`；原样布局变体强制标 `cache-degraded`；**`[v4.0 扩展]`** 断言内联 `SceneAnchorBlock` 跨场追加对前序历史 **0 字节破坏**、原生模式 `hotSuffix` 遵循 ≤ 800 token 预算、`codex_revision`/`lore_revision`/`writing_revision` 变更 O(1) 失效 `context_pack` |
 | **G5（写域、玩家锁、CAS 与 `UnitOfWork` ACID）** | 公共端口行为契约测试（重构存活） | ① `compat.st-mvu` 只写 `mvu.*`；② 锁 `outfit` 不锁 `injuries` → `outfit` 0 覆盖、Trace 记拒收；③ 过期 `expectedHeadId` 返 `409`；④ `UnitOfWork` 跨域写入中途抛错整体回滚 |
 | **G6（数据库级 I4 + I16/I17 + 沙箱边界）** | SQLite Trigger + `sqlite_master` 存续断言 + 端口签名 + 静态扫描 | 断言 `nodes_immutable` 与无条件 `nodes_no_delete` 双 Trigger 全迁移链存续 + `NodesPort` 无改 `raw`/删除签名 + 禁 `INSERT OR REPLACE`；插件热路径超时跳过写 Trace；**`[v4.0 扩展]`** 段落级局部重写、IC/OOC 锚点与头楼沙箱 `setChatMessages` 100% 过双 Trigger（非头不截断后代）且全仓静态扫描严禁沙箱 `allow-same-origin` |

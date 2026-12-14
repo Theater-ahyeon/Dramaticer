@@ -312,13 +312,13 @@ rg -n 'from .*store/' packages/core/src --glob '!store/**'
 | 对象 | 现在是什么 | 变成什么 |
 |---|---|---|
 | 存储目录 | `store/` `84` 文件、`32,790` 行；`retrieval/` `4` 文件、`1,464` 行；`storage/` 不存在 | `packages/core/src/storage/` 吸收两者；`store/` 与 `retrieval/` 消失 |
-| 数据库入口 | `StoryStore` 组合根，935 行，负责打开数据库、迁移、事务、仓储装配、备份与委托 | `CoreDb` + 同步防 `async` 的 `UnitOfWork` + `7` 个域仓储；`CoreDb` 的文件名与公开方法未定义 |
+| 数据库入口 | `StoryStore` 组合根，935 行，负责打开数据库、迁移、事务、仓储装配、备份与委托 | `CoreDb` + 同步防 `async` 的 `UnitOfWork` + `7` 个域仓储；接口见 ADR-0182 |
 | 事务 | `SqliteUnitOfWork` 已实现 `BEGIN IMMEDIATE`、嵌套 `SAVEPOINT`、Promise/Thenable 同步回滚，见 `packages/core/src/store/uow.ts:417-468` | 实现迁入 `storage/uow.ts`，保留现有同步防护与跨域原子提交语义 |
-| 仓储 | `Repos` 有 `32` 个槽位，见 `packages/core/src/store/story-store-types.ts:40-73` | 收敛为 `7` 个域仓储；七个名称、接口、文件路径及旧槽位映射未定义 |
+| 仓储 | `Repos` 有 `32` 个槽位，见 `packages/core/src/store/story-store-types.ts:40-73` | 收敛为 `7` 个域仓储；名称、路径与 32 槽位映射见 ADR-0181 |
 | 代理 | `story-store.ts`、`story-store-delegates.ts`、`story-store-types.ts` 共 `1,844` 行 | 三文件与 `StoryStore` 符号归零；根出口改为导出 `CoreDb` 与窄端口 |
-| 内核迁移 | `10` 个迁移文件、`109` 个顺序版本、`4,154` 行 | 内核迁移数量为 `1`；该指标按文件数还是版本数计算未定义 |
-| 核心表 | 分类清单 `128` 张；原始 DDL 唯一表名 `132` 个 | V1 基线 `24` 张，终态验收上限 `26` 张；`24` 张表名单与计数排除规则未定义 |
-| 旧库迁移 | `StoryStore.open()` 内联执行前向迁移，见 `packages/core/src/store/story-store.ts:338-418` | 独立离线工具 `scripts/migrate-legacy-v109.ts`；输入、输出、目标版本与失败处理未定义 |
+| 内核迁移 | `10` 个迁移文件、`109` 个顺序版本、`4,154` 行 | 一个运行时迁移文件、一个版本，新库 `user_version=1`（ADR-0183） |
+| 核心表 | 分类清单 `128` 张；原始 DDL 唯一表名 `132` 个 | V1 基线 `24` 张，终态验收上限 `26` 张；名单、字段与排除规则见 ADR-0180 |
+| 旧库迁移 | `StoryStore.open()` 内联执行前向迁移，见 `packages/core/src/store/story-store.ts:338-418` | 独立离线工具 `scripts/migrate-legacy-v109.ts`；只写新文件，目标 V1，失败清理（ADR-0189） |
 | 检索 | `retrieval/` 独立 L1 目录 | 迁入 `storage/`，保留 trigram、CJK bigram、`sqlite-vec`/Float32 三轨检索 |
 | `chat/` | `40` 文件、`12,964` 行，仍被根出口、assistant、context 与门禁引用 | 终态废除；按总案 DAG 属于 WS-K5 合龙范围。WS-K1 只更新存储导入路径，不提前删除 `chat/` |
 | 内核行数 | `126,430` 行 | 终态 `≤45,000` 行。仅删除三文件代理的上限估计为 `124,586` 行，尚未计入 `CoreDb` 与新仓储；WS-K1 无法单独达到该指标 |
@@ -342,6 +342,8 @@ WS-0 的正式命令清单在现有仓库与终态资料中未定义。以下冻
 
 ### 3.2 `packages/core/src/storage/{schema,uow}.ts`
 
+以下接口自 ADR-0180–ADR-0190 起已有决定；WS-0 据此冻结完整类型与 DDL。
+
 这两个文件当前不存在。WS-0 必须冻结：
 
 - `24` 张核心表的名称、字段、索引、触发器、外键、严格表属性与分类。
@@ -355,7 +357,9 @@ WS-0 的正式命令清单在现有仓库与终态资料中未定义。以下冻
 
 ### 3.3 `packages/protocol/src/`
 
-总案点名的文件中，`blocks.ts` 与 `rp-actions.ts` 已存在；`sandbox-surface.ts`、`mcp-capabilities.ts`、`sync-engine.ts` 不存在。现有相近文件为 `sandbox.ts`、`mcp.ts`、`sync.ts`，但是否承接目标接口未定义。
+三个目标文件由现有 `sandbox.ts`、`mcp.ts`、`sync.ts` 重命名承接，包根导出名保持不变（ADR-0186）。
+
+总案点名的文件中，`blocks.ts` 与 `rp-actions.ts` 已存在；`sandbox-surface.ts`、`mcp-capabilities.ts`、`sync-engine.ts` 将由现有 `sandbox.ts`、`mcp.ts`、`sync.ts` 重命名产生（ADR-0186）。
 
 冻结内容：
 
@@ -389,9 +393,9 @@ WS-0 的正式命令清单在现有仓库与终态资料中未定义。以下冻
 ### 3.6 补充冻结项
 
 - `StoryStore` 替换为 `CoreDb` 后的公共导出清单；当前跨包 `@dramaticer/core` 引用为 `540` 行、`498` 个文件，不能只统计直接路径导入。
-- `chat/` 符号向七个终态模块的归属；该映射未定义，且属于 WS-K5 的输入。
-- DoD#2 的三个合成旧库版本、数据矩阵、字节级比较对象、参考输出与规范化规则。
-- 旧库迁移是否允许原地改写；若允许，必须定义备份与失败恢复；若禁止，必须定义输出路径与源库保护。
+- `chat/` 符号向七个终态模块的归属见 ADR-0188，属于 WS-K5 的输入。
+- DoD#2 的三个合成旧库版本、数据矩阵、字节级比较对象、参考输出与规范化规则见 ADR-0184、ADR-0185。
+- 旧库迁移只写新文件，源库保护与失败清理见 ADR-0189。
 
 ### 3.7 冻结验证
 
@@ -415,7 +419,7 @@ pnpm exec vitest run --project unit packages/core/test/legacy-migration-g7.test.
 
 **文件集**
 
-- 新增 `packages/core/src/storage/schema.ts`、`packages/core/src/storage/uow.ts`、`CoreDb` 所在文件、`7` 个域仓储文件；后两类文件名未定义。
+- 新增 `packages/core/src/storage/schema.ts`、`packages/core/src/storage/uow.ts`、`packages/core/src/storage/core-db.ts`、`7` 个域仓储文件；路径见 ADR-0181、ADR-0182。
 - 将 `packages/core/src/retrieval/` 的 `4` 个文件迁入 `packages/core/src/storage/`。
 - 删除 `packages/core/src/store/` 的 `84` 个文件与 `packages/core/src/retrieval/` 目录。
 - 修改 `143` 个直接导入 `store/` 的 core 源码文件、`4` 个直接导入 `retrieval/` 的源码文件、`packages/core/src/index.ts`。
@@ -463,8 +467,8 @@ DRAMATICER_SQLITE_DRIVER=node pnpm exec vitest run --project unit packages/core/
 **文件集**
 
 - 新增 `scripts/migrate-legacy-v109.ts`。
-- 新增迁移等价测试；建议文件名为 `packages/core/test/terminal-migration.test.ts`，最终名称需人类确认。
-- 新增三个合成旧库的固定夹具或确定性生成器；当前仓库两种都没有。采用固定二进制夹具还是确定性生成器未定义。
+- 新增迁移等价测试 `packages/core/test/terminal-migration.test.ts`（ADR-0184）。
+- 新增 v1、v60、v109 三个合成旧库的确定性生成器与预期哈希，不提交二进制夹具（ADR-0184）。
 - 如需要新的指标脚本，只允许新增独立脚本，不改 K1-A 已冻结的存储接口。
 
 **执行顺序**
@@ -487,7 +491,7 @@ pnpm run typecheck
 
 **独立恢复**
 
-代码可以独立恢复。离线迁移应写新文件并保留源库；是否允许原地迁移需人类拍板。若允许原地迁移，恢复必须依赖迁移前备份。
+代码可以独立恢复。旧库迁移只写新文件并保留源库，失败清理临时输出且不生成备份（ADR-0189）。
 
 ### K1-C：文档、归属表与验收记录
 
@@ -532,14 +536,14 @@ WS-0 是 K1 的前置提交，不计入 K1 步骤。WS-0 会创建或冻结 `sto
 
 | 指标 | 当前实测 | 目标 | 测量方式 |
 |---|---:|---:|---|
-| `core/src` 行数 | 126,430 | ≤45,000 | `find packages/core/src -type f \( -name '*.ts' -o -name '*.tsx' \) -print0 \| xargs -0 cat \| wc -l` |
+| `core/src` 行数 | 126,430 | K1 记录当前值；WS-K5 终验 ≤45,000 | `find packages/core/src -type f \( -name '*.ts' -o -name '*.tsx' \) -print0 \| xargs -0 cat \| wc -l` |
 | `core/src` 文件数 | 434 | 未定义 | `find packages/core/src -type f \( -name '*.ts' -o -name '*.tsx' \) \| wc -l` |
-| 核心表 | 分类清单 128；原始 DDL 唯一名 132 | ≤26 | 先冻结统计口径，再对新建空库执行 `SELECT name FROM sqlite_master WHERE type='table' ORDER BY name`；排除规则未定义 |
-| 内核迁移 | 10 个文件、109 个顺序版本 | 1 | 文件数与版本数分别统计；目标采用哪一种未定义 |
+| 核心表 | 分类清单 128；原始 DDL 唯一名 132 | V1 24；终态 ≤26 | 按 ADR-0180 分类后对新建空库执行 `SELECT name FROM sqlite_master WHERE type='table' ORDER BY name` |
+| 内核迁移 | 10 个文件、109 个顺序版本 | 1 文件、1 版本 | 运行时注册入口与版本数分别统计，均必须为 1（ADR-0183） |
 | `StoryStore` 代理 | 三文件 1,844 行；源码符号 662 行、167 文件 | 0 | `test ! -e packages/core/src/store/story-store.ts` 等三文件检查；`rg -n '\bStoryStore\b' packages/core/src` 必须无输出 |
-| 单文件行数 | core 当前 39 个文件超过 600 行 | 新文件 ≤600 | `find packages/core/src -type f -name '*.ts' -print0 \| xargs -0 wc -l \| awk '$1>600 && $2!="total"'`；门禁需在 WS-0 补齐 core 新文件硬上限 |
+| 单文件行数 | core 当前 39 个文件超过 600 行 | 新文件 ≤600；旧文件不得增长；WS-K5 全部 ≤600 | `find packages/core/src -type f -name '*.ts' -print0 \| xargs -0 wc -l \| awk '$1>600 && $2!="total"'`；门禁规则见 ADR-0187 |
 
-`core/src ≤45k` 是终态总指标。K1-A 完成后仍需 WS-K2 至 WS-K5 处理 `chat/`、LLM、world、director、compiler、runtime 等模块，不能把 K1 完成误报为 DoD#1 完成。
+`core/src ≤45k` 是终态总指标。K1-A 完成后仍需 WS-K2 至 WS-K5 处理 `chat/`、LLM、world、director、compiler、runtime 等模块；分阶段验收口径见 ADR-0190，不能把 K1 完成误报为 DoD#1 完成。
 
 ### 5.2 DoD#2 三个合成旧库字节级等价
 
@@ -558,13 +562,13 @@ WS-0 是 K1 的前置提交，不计入 K1 步骤。WS-0 会创建或冻结 `sto
 4. 数据库文件、规范化导出、逐表行序列化或媒体文件之间的等价规则。
 5. 双驱动下的预期哈希与反例测试。
 
-DoD#2 的“字节级等价”当前**未定义**。总案只给出结果要求，没有定义比较对象、参考实现、SQLite 页面规范化、FTS 影子表处理或媒体目录范围。WS-0 必须冻结以下内容后才能实现 K1-B：
+DoD#2 的“字节级等价”按 ADR-0185 比较确定性规范化 JSONL 字节，物理 SQLite 页面差异不参与。WS-0 按以下冻结内容实现 K1-B：
 
-- 三个旧库的版本与数据矩阵。
-- 参考结果由旧 v109 迁移路径还是预先批准的预期产物生成。
-- 比较整个 `.sqlite` 文件字节，还是比较确定性导出的字节。
-- SQLite 版本、页面大小、`auto_vacuum`、WAL、FTS、向量扩展与媒体文件的处理规则。
-- 源库保护、输出路径、失败清理与备份策略。
+- 三个旧库固定为 v1、v60、v109，数据矩阵与生成参数见 ADR-0184。
+- 参考结果由 K1-A 切换前的 `StoryStore.open()` 导出并冻结 SHA-256。
+- 比较规范化 JSONL 字节；结构、FTS 查询、float32 位模式与媒体哈希另行断言。
+- 生成库固定页面大小 4096、`auto_vacuum=INCREMENTAL`、`journal_mode=DELETE`；比较排除 WAL 与页面元数据。
+- 源库只读、输出必须不存在、失败清理临时文件、不生成备份（ADR-0189）。
 
 ## 6. 风险与红线
 
@@ -581,16 +585,18 @@ DoD#2 的“字节级等价”当前**未定义**。总案只给出结果要求�
 | `chat/` 提前删除 | K1-A | K1 只应改存储导入路径；提前删除 `chat/` 会使 WS-K2 至 WS-K5 缺少执行入口，并破坏活线门禁。 |
 | 根入口兼容性 | K1-A | 跨包 `540` 行、`498` 个文件引用 `@dramaticer/core`，直接路径统计会漏掉这些调用方。必须使用类型检查与跨包测试覆盖。 |
 
-## 7. 待人类拍板
+## 7. 设计决策（ADR 草案）
 
-1. `24` 张 V1 核心表的准确名单、字段与分类；`≤26` 的统计排除规则。
-2. `7` 个域仓储的名称、接口、文件路径，以及当前 `32` 个 `Repos` 槽位的归属。
-3. `CoreDb` 的文件名、公开 API、构造方式与 `StoryStore.open()` 的替代方式。
-4. “内核迁移 = 1”按文件数还是版本数计算；新结构版本号与 v109 旧库边界。
-5. 三个合成旧库的版本、数据矩阵、固定夹具或确定性生成器策略。
-6. “字节级等价”的比较对象、参考结果与 SQLite/媒体规范化规则。
-7. `sandbox-surface.ts`、`mcp-capabilities.ts`、`sync-engine.ts` 是新建，还是由现有 `sandbox.ts`、`mcp.ts`、`sync.ts` 承接。
-8. core 新文件 `≤600` 行的门禁加强方式；当前实现只对部分包强制执行。
-9. `chat/` 向七个终态模块的归属与根出口兼容策略；该工作属于 WS-K5。
-10. 旧库迁移是否允许原地改写，以及失败恢复和备份保留期限。
-11. DoD#1 的 `core/src ≤45k` 在 WS-K5 完成后统一验收；K1 完成时只验收存储、表、迁移与代理指标。
+以下 11 项已由 ADR-0180 至 ADR-0190 给出可执行决定；ADR 尚未实施，WS-0 与 K1 按这些决定冻结接口。表名单与新存储结构属于本计划新增设计，现有代码未提供 24 表定义。
+
+1. **核心表**：V1 固定 24 张 `fact|diagnostic` 表，新增 `story_payloads` 承接未单列的故事级事实；`derived`、FTS 影子表、SQLite 内部表、临时表与已登记扩展包表不占名额（ADR-0180）。
+2. **七个域仓储**：`StoryRepository`、`NarrativeRepository`、`DirectionRepository`、`KnowledgeRepository`、`RuntimeRepository`、`AssistantRepository`、`AuthoringLibraryRepository`，完整承接 32 槽位（ADR-0181）。
+3. **CoreDb**：`storage/core-db.ts` 提供同步 `open()`、`repos`、`uow`、窄端口与关闭/保洁接口；v109 旧库由离线工具升级（ADR-0182）。
+4. **迁移计数**：运行时只有一个迁移文件、一个版本，新库 `user_version=1`；v1–v109 历史链仅供离线迁移（ADR-0183）。
+5. **合成旧库**：确定性生成 v1、v60、v109 三库，提交生成器与源库/导出 SHA-256，不提交二进制夹具（ADR-0184）。
+6. **字节级等价**：比较排序与类型规范化后的 UTF-8 JSONL 字节，并单独比较结构指纹、FTS 查询、float32 位模式与媒体 SHA-256（ADR-0185）。
+7. **三个协议文件**：由 `sandbox.ts`、`mcp.ts`、`sync.ts` 重命名为 `sandbox-surface.ts`、`mcp-capabilities.ts`、`sync-engine.ts`，保留包根 DTO 名称（ADR-0186）。
+8. **600 行门禁**：core 新路径立即硬执行，现有 39 个超限文件单独冻结且不得增长，重命名按新路径处理（ADR-0187）。
+9. **chat 归属**：40 文件按 ADR-0188 分入 domain/llm/world/director/compiler/runtime，包根符号保持兼容；WS-K1 只改存储依赖，WS-K5 删除 `chat/`。
+10. **旧库迁移**：只写新文件，源库只读；同目录临时库成功后原子重命名，失败清理且不生成备份（ADR-0189）。
+11. **DoD#1**：WS-0、K1-A、K1-B、K1-C 分阶段验收；`core/src ≤45,000` 与全部文件 `≤600` 在 WS-K5 完成后终验（ADR-0190）。

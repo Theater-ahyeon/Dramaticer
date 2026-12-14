@@ -2758,3 +2758,99 @@
 - **背景**：I4/G6 禁止单楼原文被修改或删除，但玩家需要能彻底物理清除已归档的整本故事（含媒体、向量与增量同步日志）以及无损撤回尾楼。
 - **决定**：① 新增 `story_purge_guard` 临时守卫与 v109 受控删除触发器，仅允许 `packages/core/src/store/repos/story-purge.ts` 在原子 `BEGIN IMMEDIATE` 整本清除事务内执行 `DELETE FROM nodes WHERE story_id = ?`，并同步清理 `sync_oplog`、`story-media` 与孤儿 `media_blobs`（`NodesPort`/`SqliteNodesPort` 与 `nodes_immutable` 保持 100% 不可变，单行 `DELETE FROM nodes WHERE id = ?` 仍抛 I4 异常）；② 服务端 `DELETE /api/stories/:id?permanent=true` 先生成 `"purge"` 安全快照并释放活跃运行时后物理删除；③ 单楼撤回通过 `POST /api/stories/:id/nodes/:nodeId/retract` 调用 `retractNodeBranch` 以 CAS 回退 `head_node_id` 并标记 `branchArchived` + `hiddenFromPrompt`。
 - **影响**：严格守住单楼 I4/G6 不可变基线，同时补齐整本物理清理、尾楼撤回与双驱动一致性。
+
+## ADR-0180 WS-K1 V1 核心表固定为 24 张，派生表不占核心表名额（2026-12-13）
+
+- **决定**：V1 核心表为 `app_kv`、`stories`、`story_settings`、`story_kv`、`nodes`、`node_metadata`、`state_diffs`、`player_edits`、`ledger_settlements`、`ledger_change_cards`、`entities`、`entity_aliases`、`entity_profiles`、`lore_entries`、`memory_events`、`summaries`、`scene_logs`、`scene_archives`、`director_lines`、`story_blueprints`、`background_jobs`、`sync_oplog`、`story_purge_guard`、`story_payloads`。
+- **字段**：前 23 张沿用 v109 最新 DDL；`ledger_change_cards.assistant_conversation_id` 保留 TEXT 列并移除外键，关联完整性由 `AssistantRepository` 校验；新增 `story_payloads(story_id TEXT NOT NULL REFERENCES stories(id), kind TEXT NOT NULL, record_key TEXT NOT NULL, payload TEXT NOT NULL CHECK(json_valid(payload)), created_at TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY(story_id, kind, record_key)) STRICT`，承接未单列的故事级事实。
+- **分类**：`background_jobs`、`sync_oplog`、`story_purge_guard` 为 `diagnostic`，其余 21 张为 `fact`；`state_snapshots`、`chunks`、FTS、向量及各类缓存为 `derived`，不占 24 张名额，可重建且必须能从事实重新生成。
+- **计数**：只统计新空库 `sqlite_master` 中由 core 拥有的持久 `fact|diagnostic` 表；排除 `derived`、FTS 影子表、`sqlite_*` 内部表、连接级 `temp.*` 表、独立 `ChunkIndex` 数据库的表，以及 canon/visual-stage/eval 等扩展包自有表；扩展包表须在归属清单登记包名，未登记表计入 core。
+- **依据**：计划 §1.5、§3.2、§5.1；现有 128 张登记表与 4 个未登记临时/独立库表名见 `scripts/sqlite-table-classification.json:2-130`、`docs/dev/reports/core-terminal-k1-plan.md:220-228`；24 张名单与 `story_payloads` 是本 ADR 的新设计。
+- **影响**：旧库中未单列的故事级事实按 `kind + record_key` 迁入 `story_payloads`，全局事实写入 `app_kv`；WS-0 必须给出逐表映射与双驱动迁移测试，禁止丢弃旧行。`nodes_immutable`、`nodes_no_delete`、`player_edits` 锁定与台账结算约束原样保留（I4/I12）。
+- **同步**：更新计划 §2、§3.2、§5.1、§7，K1-A 同步表分类 JSON 与门禁；本决定不改变 I1/I15/G1/G2/G9。
+
+## ADR-0181 WS-K1 收敛为七个域仓储并完整承接 32 个槽位（2026-12-13）
+
+- **决定**：新建 `StoryRepository`、`NarrativeRepository`、`DirectionRepository`、`KnowledgeRepository`、`RuntimeRepository`、`AssistantRepository`、`AuthoringLibraryRepository`，实现位于 `packages/core/src/storage/repos/{story,narrative,direction,knowledge,runtime,assistant,authoring-library}.ts`。
+- **接口**：每个仓储公开其承接槽位的现有方法并集，方法签名以 `StoryStore` 当前委托清单为基线；领域窄端口留在 `domain/`，仓储组合类型由 `CoreDb.repos` 暴露，`SqliteExtensionPort` 只归 `CoreDb` 与 `UnitOfWork`。
+- **映射**：`StoryRepository={stories,storyCastMembers,mediaBlobs}`；`NarrativeRepository={nodesPort,nodes,ledgerDiffsPort,playerEditsPort,ledger,nodeFlags,nodeAttachments}`；`DirectionRepository={scenes,director-lines,outline,openings,director-plan}`；`KnowledgeRepository={entities,memory,lore,worldCodex,loreLibraries}`；`RuntimeRepository={turns,background,replay,sandbox,storyPurge,syncOplog,usage}`；`AssistantRepository={assistant}`；`AuthoringLibraryRepository={personas,characterProfiles,textTransforms,writingPresets}`。
+- **依据**：32 槽位见 `packages/core/src/store/story-store-types.ts:41-72`，装配见 `packages/core/src/store/story-store.ts:286-318`，窄依赖模式见 `packages/core/src/store/repos/base.ts:16-40`。
+- **影响**：跨域 SQL 改为注入窄端口；故事清除由各仓储 `purge*` 端口组合，媒体回收经 `MediaReferenceReader`，记忆向量只报告陈旧项、入队归 Runtime；保持同步 UoW 与延迟回调装配，禁止仓储反引 `CoreDb` 或上层模块（G2）。
+- **同步**：更新计划 §2、§3.2、§4 K1-A、§7；WS-0 冻结逐方法签名并补齐 `NodesPort`、`LedgerDiffsPort` 当前遗漏的公开方法。
+
+## ADR-0182 CoreDb 接管同步打开入口，旧库只由离线工具升级（2026-12-13）
+
+- **决定**：`CoreDb` 位于 `packages/core/src/storage/core-db.ts`，公开 `static open(path: string, options?: CoreDbOpenOptions): CoreDb`、`readonly repos`、`readonly uow`、`get ports()`、`get extensionDb()`、`close()`、`getDatabasePath()`、`isFileBacked()`、`getSchemaVersion()`、`runHousekeeping()`；构造函数不公开。
+- **配置**：`CoreDbOpenOptions` 承接 `embeddingDimensions`、`chunkStrategy`、`mediaDir` 三项；驱动选择、连接 pragma、向量维度校验、缺块回填、安全点与空闲保洁沿用现有实现。
+- **边界**：`CoreDb.open()` 只创建 V1 空库或打开 `user_version=1` 的库；遇到 v109 旧库立即抛出指向 `scripts/migrate-legacy-v109.ts` 的错误，不执行内联迁移、不静默改写源文件。
+- **依据**：现有打开流程见 `packages/core/src/store/story-store.ts:338-448`，配置见 `packages/core/src/store/repos/shared.ts:30-36`，UoW 见 `packages/core/src/store/uow.ts:417-468`。
+- **影响**：`StoryStore.open()` 与三文件代理删除；根出口导出 `CoreDb`、七仓储类型和领域窄端口，读取缓存按仓储显式实现并在写入后失效；跨包调用方全部迁移，不保留兼容别名。
+- **同步**：更新计划 §2、§3.2、§3.6、§4、§7；涉及公开 API 破坏性变化，按规则在 K1-A 实施前确认本 ADR。
+
+## ADR-0183 内核迁移按一个文件、一个版本计数，V1 与 v109 离线边界分离（2026-12-13）
+
+- **决定**：“内核迁移 = 1”同时要求运行时迁移注册入口只有一个文件、一个顺序版本；`packages/core/src/storage/migrations.ts` 注册唯一 `version: 1`，新空库 `user_version=1`。
+- **旧库**：v1–v109 历史链只供离线工具与确定性夹具使用，迁移后目标版本统一为 1；运行时 `CoreDb` 不装载历史链，版本高于 1 的库一律拒绝打开。
+- **依据**：当前 10 个文件、109 个连续版本见 `packages/core/src/store/migrations.ts:35-64`，空库基准与逐版路径见同文件 `:85-119`。
+- **影响**：唯一迁移 DDL 与 `storage/schema.ts` 同源生成，双驱动与 `forceIncremental` 验证结构一致；旧链迁移属于 K1-B，不占内核迁移指标。
+- **同步**：更新计划 §2、§3.2、§5.1、§7；表分类与 ST 词汇门禁随新路径调整。
+
+## ADR-0184 三个合成旧库采用 v1、v60、v109 确定性生成器（2026-12-13）
+
+- **决定**：固定生成 v1、v60、v109 三个合成旧库；使用冻结的 v1–v109 迁移链、固定随机种子、固定 UTC 时间与固定 id，不提交二进制夹具，提交生成器版本、源库 SHA-256 与规范化导出 SHA-256。
+- **矩阵**：每库含两个故事、一条四节点分支、玩家楼层与助手原文；v1 覆盖故事、节点、状态 diff，v60 增加台账、记忆与导演记录，v109 增加助手、后台、沙箱、媒体引用、同步日志、FTS 与 Float32 向量；各版本只写当时存在且允许的列。
+- **依据**：现有合成覆盖 v1/v39/v60/v64/v86 与 v103/v104，见 `packages/core/test/legacy-migration-g7.test.ts:106-125,325-330`、`packages/core/test/stage1a-v104-migration.test.ts:13-103`；计划 §5.2 指出现有夹具与哈希缺失。
+- **影响**：生成器在 K1-A 删除旧链前冻结于 `scripts/legacy-v109/`；每库在 better-sqlite3 与 node 驱动下生成，页面大小 4096、`auto_vacuum=INCREMENTAL`、`journal_mode=DELETE`，生成后关闭连接再哈希。
+- **同步**：更新计划 §3.6、§4 K1-B、§5.2、§7；测试名固定 `packages/core/test/terminal-migration.test.ts`。
+
+## ADR-0185 字节级等价比较确定性规范化导出，不比较 SQLite 文件字节（2026-12-13）
+
+- **决定**：比较 UTF-8 编码的规范化 JSONL 字节；参考结果由 K1-A 切换前 `StoryStore.open()` 打开旧库副本后导出并冻结 SHA-256，候选结果由离线工具迁移后经 `CoreDb` 导出，两者必须逐字节相同。
+- **规范化**：对象键按 Unicode 码点排序，记录按 `表名 + 主键字典序` 排序；保留字符串、UTC 时间与整数原值，REAL 转为 IEEE-754 十六进制，BLOB 转 base64；JSON 数组保留业务顺序；SQLite 页面、空闲页、change counter、WAL 与驱动差异不参与比较。
+- **结构**：另比较目标 `user_version=1`、24 表集合、列/索引/触发器/外键规范化指纹；FTS 影子表不比较字节，改为比较重建后的查询结果；vec0 与 Float32 表统一按 `chunk_id` 与 float32 小端位模式比较。
+- **媒体**：比较相对路径排序后的 `路径 + NUL + SHA-256(文件字节)` 清单，路径绝对前缀不参与；源库与输出库旁媒体目录均纳入。
+- **依据**：计划 §5.2 明确当前未定义比较对象；现有结构比较见 `packages/core/test/wave-c2-sqlite-health.test.ts:217-266`。
+- **影响**：比较器对数据、触发器、FTS 查询或媒体字节的故意修改必须判红；旧库到 V1 的表映射变化通过逻辑导出适配，不把物理 schema 差异误判为数据差异。
+- **同步**：更新计划 §3.6、§4 K1-B、§5.2、§7。
+
+## ADR-0186 三个目标协议文件由现有 DTO 文件重命名承接（2026-12-13）
+
+- **决定**：`packages/protocol/src/sandbox.ts` 重命名为 `sandbox-surface.ts`，`mcp.ts` 重命名为 `mcp-capabilities.ts`，`sync.ts` 重命名为 `sync-engine.ts`；保留现有全部 DTO 与包根导出名，不新建平行定义。
+- **依据**：现有沙箱 DTO 见 `packages/protocol/src/sandbox.ts:9-421`，MCP 见 `packages/protocol/src/mcp.ts:5-280`，同步见 `packages/protocol/src/sync.ts:5-278`；包根出口见 `packages/protocol/src/index.ts:19,30,40`。
+- **影响**：只改协议包内部路径与出口，server/web 继续从 `@dramaticer/protocol` 导入；`sandbox-surface.ts` 对 core 仅允许类型导入，跨端 DTO 仍由 protocol 单独拥有（G9）。
+- **同步**：更新计划 §3.3、§7；WS-0 冻结文件路径，K1 后续协议工作单执行重命名。
+
+## ADR-0187 core 新文件立即执行 600 行硬上限，旧大文件单独冻结且不得增长（2026-12-13）
+
+- **决定**：G3 对 `packages/core/src/**/*.ts` 与 `*.tsx` 新路径实施 `≤600` 行硬门禁；现有 39 个超限文件建立独立 `coreLegacyFiles` 清单，记录路径与当前行数，只允许 `currentLines ≤ baselineLines`。
+- **迁移规则**：旧路径重命名或迁入 `storage/` 后按新路径检查，必须按职责重新划分；禁止通过刷新整个 `gate-baseline.json` 豁免新文件，既有纯数据/纯类型豁免不扩大。
+- **依据**：当前 core 新文件 601–800 行警告、超过 800 行失败，见 `scripts/check-invariants.mjs:1390-1409`；600 行硬门禁只覆盖 server/web/st-compat，见同文件 `:135-144`。
+- **影响**：WS-0 增加 601 行新文件判红与旧文件增长判红测试；WS-K5 完成后清空旧文件清单，core 全部源码统一执行 600 行上限。
+- **同步**：更新计划 §3.5、§5.1、§7及架构总案 G3 说明；不改变其他 G3 门禁。
+
+## ADR-0188 chat 四十文件归属七个终态模块，包根符号保持兼容（2026-12-13）
+
+- **决定**：`domain` 承接 `mode/profile/draft/notes`；`llm` 承接 `tool-protocol`；`world` 承接 `clone-subtree/clone-world/fork-story/demo-story/demo-story-script/group-chat/group-chat-epistemic/lore-providers/lore-simulate/world-providers`；`director` 承接 `director-undo/plan-turn`。
+- **决定**：`compiler` 承接 `builtin-plugins/context-window/history-provider/ledger-providers/providers/slot-plugins/story-assembler/summary-provider/template/text-transform-pipeline/turn-cache/turn-compiler`；`runtime` 承接 `correction/deep-turn/executor-tools/executor-types/executor/guidance/impersonate/turn-lifecycle/turn-types/turn`；`storage` 不承接 chat 文件；`chat/index.ts` 在 WS-K5 删除。
+- **兼容**：保留 `@dramaticer/core` 包根现有符号导出，新模块 `index.ts` 显式导出原 `chat/index.ts` 的 24 项；当前未开放 `./chat` 子路径，不新增兼容子路径。
+- **依据**：40 文件与引用见 `docs/dev/reports/core-terminal-k1-plan.md:239-299`；根出口见 `packages/core/src/index.ts:4-5`；包 exports 见 `packages/core/package.json:7-27`。
+- **影响**：WS-K1 只切换这些文件的存储依赖，保留 `chat/`；目录迁移、测试路径与活线门禁前缀在 WS-K5 一次完成，不提前删除。
+- **同步**：更新计划 §2、§3.6、§7；WS-K5 同步架构归属表、活线门禁与根出口。
+
+## ADR-0189 旧库迁移只写新文件，源库只读且失败不残留半成品（2026-12-13）
+
+- **决定**：`scripts/migrate-legacy-v109.ts` 必须提供 `--input` 与 `--output`，禁止原地改写；输入以 SQLite readonly 打开，输出必须不存在，源库与输出不得是同一路径或同一文件硬链接。
+- **失败处理**：在输出同目录写临时库，全部迁移、校验与规范化导出成功后关闭连接并原子重命名；任何失败删除临时库与临时媒体副本，退出码非零，源库保持不变。
+- **备份**：工具不生成迁移前备份、不定义保留期限，因为源库始终不改写；玩家需要副本时自行保存输入文件，运行前后均记录并校验源库 SHA-256。
+- **依据**：现有内联迁移失败恢复见 `packages/core/src/store/story-store.ts:366-418`；计划 §3.6、§4 K1-B、§7 将原地迁移列为未决项。
+- **影响**：旧库升级从打开路径移出，恢复代码不影响已迁移数据；K1-B 测试覆盖输出已存在、迁移失败、媒体复制失败与源库哈希不变。
+- **同步**：更新计划 §2、§3.6、§4 K1-B、§7。
+
+## ADR-0190 DoD#1 按存储阶段与终态阶段分别验收（2026-12-13）
+
+- **决定**：WS-0 验收决策冻结、24 表口径、七仓储签名、CoreDb API、core 新文件 600 行门禁及旧文件清单；K1-A 验收 `storage/` 存在、`store/` 与 `retrieval/` 消失、`StoryStore` 与三文件归零、唯一 V1 迁移、24 表及 G1/G2/G3/G6/I1/I15。
+- **决定**：K1-B 单独验收三个旧库、双驱动规范化字节等价、源库保护与失败清理，不计入 DoD#1 完成状态；K1-C 只验收文档、归属表与指标记录一致。
+- **终态**：WS-K2 至 WS-K5 完成后统一验收 `core/src ≤45,000` 行、核心表 `≤26`、全部 core 源码 `≤600` 行且旧文件清单为空；任何阶段均不得把存储阶段完成报告成终态完成。
+- **依据**：计划 §5.1 明确 K1-A 无法单独达到 45,000 行，同节列出存储指标与终态指标。
+- **影响**：每阶段记录实测命令、退出码与未验证项；K1 完成条件不包含 `chat/` 删除或 45,000 行指标。
+- **同步**：更新计划 §5.1、§7；K1-C 重写 `docs/dev/HANDOFF.md` 并记录分阶段结果。
