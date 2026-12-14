@@ -33,7 +33,8 @@
 		"package:desktop": "node scripts/package-desktop.mjs",
 		"package:android": "node scripts/package-android.mjs",
 		"package:all": "node scripts/package-all.mjs",
-		"check": "pnpm run invariants && pnpm run typecheck && pnpm run lint && pnpm run test"
+		"commits": "node scripts/check-commit-discipline.mjs",
+		"check": "pnpm run invariants && pnpm run typecheck && pnpm run lint && pnpm run test && pnpm run commits"
 	},
 	"devDependencies": {
 		"@biomejs/biome": "^1.9.4",

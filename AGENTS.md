@@ -72,6 +72,13 @@ Dramaticer 是新一代 AI 角色扮演（AIRP）的叙事运行时：把故事�
 | Web 测试统一复用 `helpers/mini-dom.ts`（`miniDomDupes = 0`），测试 `rmSync` 必带 `maxRetries` | 架构 + `AGY` |
 | 前端零新增静默 `.catch(() => {})`、移动端长按配对 `onTouchCancel`、ST prompt 正则角色穷尽与附件保留 | `AGY` |
 | `HANDOFF.md ≤ 40 行`、禁 `git add -A/.`、CI 完整历史与体积预算 | `AGY` + `.github/workflows/check.yml` + `packages/web/scripts/budget.mjs` |
+| 提交纪律：每条提交披露 `验证:` 与 `未验证:`，`fix` 提交附 `红相:`，改 `src`/`apps` 必伴随测试或写 `无测试改动: <原因>` | `scripts/check-commit-discipline.mjs`（`pnpm run commits`，已并入 `pnpm check`） |
+
+## 改动纪律（机器优先）
+
+- **提交披露**（`pnpm run commits` 机器强制）：每条提交信息必须含 `验证:`（实际跑过的命令）与 `未验证:`（没有就写 `无`）；`fix` 类提交必须含 `红相:`（在旧代码上失败的那条测试）；改动 `packages/*/src/**` 或 `apps/**` 必须伴随测试改动，或写 `无测试改动: <原因>`。
+- **先复现再修**：用户报的问题先按原样复现（真实入口 + 真实输入），确认现象与根因后再动代码；复现不了就先说明，不要凭猜测改。
+- **每晚复盘**：复盘当天提交与返工原因；结论优先落成类型 / Lint / 测试，只有机器判不了的才写进 `docs/dev/RULES.md`，且改代码前先读该文件。
 
 ## 设计变更与本文件维护
 
