@@ -41,7 +41,6 @@ import type {
 	StoryRegexTestRequest,
 	StoryRegexTestResponse,
 	StorySettings,
-	StorySettingsUpdate,
 	StoryStagePanelsResponse,
 	StoryView,
 	TextTransformDto,
@@ -79,17 +78,6 @@ export function createAssetsApi(http: HttpTransport) {
 
 		async getStorySettings(storyId: string): Promise<StorySettings> {
 			return http.json<StorySettings>("GET", `${storyPath(storyId)}/settings`);
-		},
-
-		async updateStorySettings(
-			storyId: string,
-			update: StorySettingsUpdate,
-		): Promise<StorySettings> {
-			return http.json<StorySettings>(
-				"PUT",
-				`${storyPath(storyId)}/settings`,
-				update,
-			);
 		},
 
 		async applyStoryPreset(

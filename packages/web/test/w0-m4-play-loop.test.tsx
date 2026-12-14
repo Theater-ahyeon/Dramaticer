@@ -524,8 +524,7 @@ describe("W0-M4: 富文本楼层、思考流、多模态图片、真实 Swipe/�
 			"blob-img-1",
 		);
 
-		// Now verify addFloorCandidateAction uses streamRegenerate (not swipeNode)
-		const swipeSpy = vi.spyOn(api, "swipeNode");
+		// 新增版本走流式重新生成。
 		const regenSpy = vi
 			.spyOn(api, "streamRegenerate")
 			.mockImplementation(async function* () {
@@ -576,7 +575,6 @@ describe("W0-M4: 富文本楼层、思考流、多模态图片、真实 Swipe/�
 			streamingStore,
 		};
 		await addFloorCandidateAction(ctx, assistantNode1);
-		expect(swipeSpy).not.toHaveBeenCalled();
 		expect(regenSpy).toHaveBeenCalledWith(
 			"n-a1",
 			expect.objectContaining({ expectedHeadId: "n-a1" }),

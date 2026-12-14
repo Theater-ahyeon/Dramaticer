@@ -8,6 +8,7 @@ import {
 	useSyncExternalStore,
 } from "react";
 import { useParams } from "react-router-dom";
+import { api } from "../api";
 import { ErrorNotice } from "../components/ErrorNotice";
 import { compileEntityMatcher } from "../lib/entity-matcher";
 import {
@@ -259,6 +260,15 @@ export function NextPlayView({
 		(text: string) => void session.runTurnStream({ text }),
 		[session.runTurnStream],
 	);
+	const handleChooseOption = useCallback(
+		(nodeId: string, text: string) => {
+			void api.recordChoice(nodeId, { text }).catch((err: unknown) => {
+				toast(err instanceof Error ? err.message : "记录选项失败");
+			});
+			void session.runTurnStream({ text });
+		},
+		[session.runTurnStream, toast],
+	);
 	const handleFloorsMutated = useCallback(
 		() => void session.paginator.reload(),
 		[session.paginator],
@@ -434,6 +444,7 @@ export function NextPlayView({
 							onSwitchCandidate={handleSwitchCandidate}
 							onOpenDagAtNode={cockpit.handleOpenDagAtNode}
 							onSendMessage={handleDirectPushDirection}
+							onChooseOption={handleChooseOption}
 							onFillInput={(text) => composerStore.setText(text)}
 							onFloorsMutated={handleFloorsMutated}
 							onRerollLast={(n, r, c) => void rp.handleRerollLast(n, r, c)}

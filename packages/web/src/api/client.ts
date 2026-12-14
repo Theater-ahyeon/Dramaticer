@@ -852,17 +852,6 @@ export class ApiClient {
 		);
 	}
 
-	async swipeNode(
-		nodeId: string,
-		request: NodeTextRequest,
-	): Promise<NodeActionResult> {
-		return this.http.json<NodeActionResult>(
-			"POST",
-			`${nodePath(nodeId)}/swipe`,
-			request,
-		);
-	}
-
 	async getNodeCandidates(
 		nodeId: string,
 		options: NodeCandidatesOptions = {},
@@ -881,17 +870,6 @@ export class ApiClient {
 		);
 	}
 
-	async editNode(
-		nodeId: string,
-		request: NodeTextRequest,
-	): Promise<NodeActionResult> {
-		return this.http.json<NodeActionResult>(
-			"POST",
-			`${nodePath(nodeId)}/edit`,
-			request,
-		);
-	}
-
 	async recordChoice(
 		nodeId: string,
 		request: NodeChoiceRequest,
@@ -899,6 +877,17 @@ export class ApiClient {
 		return this.http.json<NodeChoiceResult>(
 			"POST",
 			`${nodePath(nodeId)}/choice`,
+			request,
+		);
+	}
+
+	async editNode(
+		nodeId: string,
+		request: NodeTextRequest,
+	): Promise<NodeActionResult> {
+		return this.http.json<NodeActionResult>(
+			"POST",
+			`${nodePath(nodeId)}/edit`,
 			request,
 		);
 	}

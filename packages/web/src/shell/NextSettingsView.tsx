@@ -42,6 +42,7 @@ import { NextSettingsBackupSection } from "./NextSettingsBackupSection";
 import { NextSettingsChannelsSection } from "./NextSettingsChannelsSection";
 import { NextSettingsLanCard } from "./NextSettingsLanCard";
 import { NextSettingsModulesSection } from "./NextSettingsModulesSection";
+import { NextSettingsRenderersSection } from "./NextSettingsRenderersSection";
 import { NextSyncPanel } from "./NextSyncPanel";
 import { isSafeCssMode, readFileAsDataUrl } from "./appearance";
 import { useNextShell } from "./next-context";
@@ -60,7 +61,8 @@ export function NextSettingsView() {
 	const navigate = useNavigate();
 	const location = useLocation();
 	const toast = useToast();
-	const { appearance, updateAppearance, setActiveStoryId } = useNextShell();
+	const { appearance, updateAppearance, setActiveStoryId, activeStoryId } =
+		useNextShell();
 	const safeCss = isSafeCssMode(location.search);
 
 	const [channels, setChannels] = useState<ChannelsView | null>(null);
@@ -434,6 +436,10 @@ export function NextSettingsView() {
 					onError={setError}
 				/>
 			</section>
+
+			{activeStoryId ? (
+				<NextSettingsRenderersSection storyId={activeStoryId} />
+			) : null}
 
 			<NextSettingsModulesSection
 				onSwitchesChange={handleModuleSwitchesChange}

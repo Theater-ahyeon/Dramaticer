@@ -144,9 +144,7 @@ export const CORE_LIVE_ASSET_TABLES = Object.freeze([
  * 既有保留项被接入消费或删除时允许自然减少，绝不误报。
  */
 export const FROZEN_UNCONSUMED_WRITE_API_BASELINE = Object.freeze([
-	"packages/web/src/api/assets.ts::restoreBackup",
 	"packages/web/src/api/assets.ts::testStoryRegex",
-	"packages/web/src/api/assets.ts::updateStorySettings",
 	"packages/web/src/api/auth-api.ts::logoutSession",
 	"packages/web/src/api/canon.ts::advanceCanon",
 	"packages/web/src/api/canon.ts::compileCanonBook",
@@ -163,10 +161,8 @@ export const FROZEN_UNCONSUMED_WRITE_API_BASELINE = Object.freeze([
 	"packages/web/src/api/client.ts::convertImportAuditMemory",
 	"packages/web/src/api/client.ts::importCard",
 	"packages/web/src/api/client.ts::rebuildEmbeddings",
-	"packages/web/src/api/client.ts::recordChoice",
 	"packages/web/src/api/client.ts::sceneControl",
 	"packages/web/src/api/client.ts::streamCorrectNode",
-	"packages/web/src/api/client.ts::swipeNode",
 	"packages/web/src/api/client.ts::updateImportAuditEntry",
 	"packages/web/src/api/client.ts::updateImportAuditEntryMemory",
 	"packages/web/src/api/codex.ts::createCodexAxiom",
@@ -208,11 +204,9 @@ export const FROZEN_UNCONSUMED_WRITE_API_BASELINE = Object.freeze([
 	"packages/web/src/api/settings.ts::createTemplate",
 	"packages/web/src/api/settings.ts::deleteTemplate",
 	"packages/web/src/api/settings.ts::generateOpenings",
-	"packages/web/src/api/settings.ts::installFloorRenderer",
 	"packages/web/src/api/settings.ts::migrateStoryLore",
 	"packages/web/src/api/settings.ts::pickOpening",
 	"packages/web/src/api/settings.ts::probeReranker",
-	"packages/web/src/api/settings.ts::setFloorRendererEnabled",
 	"packages/web/src/api/settings.ts::updateSessionZero",
 	"packages/web/src/api/settings.ts::updateTemplate",
 	"packages/web/src/api/settings.ts::updateWritingExemplars",
