@@ -17,6 +17,7 @@ import { type RunningServer, startServer } from "../src/index.js";
 import {
 	S3SyncTransport,
 	SyncEngine,
+	type SyncTransport,
 	WebDavSyncTransport,
 } from "../src/sync/index.js";
 
@@ -30,6 +31,20 @@ function tempDir(prefix: string): string {
 
 function sha256Hex(data: string | Uint8Array): string {
 	return createHash("sha256").update(data).digest("hex");
+}
+
+function observeNextPull(transport: SyncTransport): Promise<void> {
+	const listed = Promise.withResolvers<void>();
+	const listSegments = transport.listSegments.bind(transport);
+	transport.listSegments = async (signal) => {
+		transport.listSegments = listSegments;
+		try {
+			return await listSegments(signal);
+		} finally {
+			listed.resolve();
+		}
+	};
+	return listed.promise;
 }
 
 function escapeXml(value: string): string {
@@ -612,13 +627,15 @@ describe("Stage 1 · Stream D：SyncEngine 自动加密同步（WebDAV / S3 / LA
 		expect(engineB.getStatus().pendingConflictCount).toBeGreaterThanOrEqual(1);
 		expect(engineB.getStatus().conflictRetryCount).toBeGreaterThanOrEqual(1);
 
-		// 结束重放窗口，等待自动退避重试排空队列
+		// 结束重放窗口，等待自动退避重试实际发起并排空队列
+		const retryListed = observeNextPull(transportB);
 		storeB.failReplayRun({
 			runId: replayRun.id,
 			failedNodeId: rootFloor.id,
 			error: "aborted",
 		});
-		await new Promise((r) => setTimeout(r, 220));
+		await retryListed;
+		await engineB.syncNow();
 		expect(engineB.getStatus().pendingConflictCount).toBe(0);
 
 		// 4. 双方再做一次完整收尾同步，验证双端 100% 收敛
@@ -713,6 +730,7 @@ describe("Stage 1 · Stream D：SyncEngine 自动加密同步（WebDAV / S3 / LA
 			await engineB.close();
 		});
 
+		const automaticPullListed = observeNextPull(transportA);
 		const story = storeA.createStory({ title: "防抖与懒同步" });
 		const f1 = storeA.appendNode({
 			storyId: story.id,
@@ -737,7 +755,8 @@ describe("Stage 1 · Stream D：SyncEngine 自动加密同步（WebDAV / S3 / LA
 		});
 		engineA.notifyLocalChange();
 
-		await new Promise((r) => setTimeout(r, 220));
+		await automaticPullListed;
+		await engineA.syncNow();
 		// 连续 3 次 notifyLocalChange 合并为 1 次分段推送
 		expect(engineA.getStatus().pushedSegments).toBe(1);
 		expect(engineA.getStatus().pushedBlobs).toBe(1);
