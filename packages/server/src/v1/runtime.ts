@@ -23,6 +23,7 @@ import {
 } from "../observability/telemetry.js";
 import { LocalObjectStore, type ObjectStore } from "../storage/object-store.js";
 import { S3ObjectStore } from "../storage/s3-object-store.js";
+import { createPostgresIdempotencyStore } from "./idempotency-pg.js";
 import {
 	type IdempotencyStore,
 	InMemoryIdempotencyStore,
@@ -181,7 +182,13 @@ export function createV1Runtime(options: V1RuntimeOptions): V1Runtime {
 			now,
 		});
 	const idempotency =
-		options.idempotency ?? new InMemoryIdempotencyStore({ now });
+		options.idempotency ??
+		(pool === null
+			? new InMemoryIdempotencyStore({ now })
+			: createPostgresIdempotencyStore(
+					createPostgresControlPlaneDatabase(pool),
+					{ now },
+				));
 	const loginLimiter = options.loginLimiter ?? createLoginRateLimiter({ now });
 	const version = options.version ?? env.DRAMATICER_VERSION ?? "0.1.0";
 	const startedAt = now();

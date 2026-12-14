@@ -148,6 +148,13 @@ describe("pg 连接池接入控制面", () => {
 			"runtime@example.com",
 		);
 		expect((await runtime.ready()).status).toBe("ready");
+		await expect(
+			runtime.idempotency.begin("scope", "key-1", "hash-1"),
+		).resolves.toEqual({ kind: "new" });
+		await runtime.idempotency.complete("scope", "key-1", 201, { ok: true });
+		await expect(
+			runtime.idempotency.begin("scope", "key-1", "hash-1"),
+		).resolves.toMatchObject({ kind: "replay" });
 		await runtime.close();
 		expect(ended).toBe(1);
 	});
