@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { URL } from "node:url";
 import {
 	V1CreateMemberRequestSchema,
+	V1CreateStoryRequestSchema,
 	type V1Error,
 	V1HealthSchema,
 	V1LoginRequestSchema,
@@ -10,6 +11,7 @@ import {
 	type V1Role,
 	V1UpdateMemberRequestSchema,
 	V1UpdateOrgRequestSchema,
+	V1UpdateStoryRequestSchema,
 	type V1User,
 } from "@dramaticer/protocol";
 import type { z } from "zod";
@@ -434,6 +436,170 @@ async function handleMember(
 	rejectMethod(ctx.method, ["PATCH", "DELETE"]);
 }
 
+interface PublicStory {
+	readonly id: string;
+	readonly title: string;
+	readonly createdAt: string;
+	readonly cardId?: string;
+}
+
+function publicStory(story: PublicStory): PublicStory {
+	return {
+		id: story.id,
+		title: story.title,
+		createdAt: story.createdAt,
+		...(story.cardId === undefined ? {} : { cardId: story.cardId }),
+	};
+}
+
+async function handleStories(ctx: RouteContext, orgId: string): Promise<void> {
+	if (methodIs(ctx.method, ["GET"])) {
+		await requireOrg(ctx, orgId, "story:read");
+		const limit = parseLimit(ctx.url, 50, 200);
+		const cursor = parseCursor(ctx.url);
+		const all = await ctx.runtime.stories.list(orgId);
+		const filtered = all.filter((story) =>
+			isAfterCursor({ createdAt: story.createdAt, id: story.id }, cursor),
+		);
+		const page = filtered.slice(0, limit);
+		const last = page[page.length - 1];
+		sendV1Json(
+			ctx.res,
+			200,
+			{
+				items: page.map(publicStory),
+				nextCursor:
+					filtered.length > limit && last !== undefined
+						? encodeCursor(last.createdAt, last.id)
+						: null,
+			},
+			ctx.requestId,
+		);
+		return;
+	}
+	if (methodIs(ctx.method, ["POST"])) {
+		const current = await requireOrg(ctx, orgId, "story:write");
+		const body = parseBody(
+			V1CreateStoryRequestSchema,
+			await readBody(ctx.req, ctx.runtime),
+		);
+		try {
+			const story = await ctx.runtime.stories.create(orgId, body.title, {
+				actor: current.auth.user.id,
+				requestId: ctx.requestId,
+			});
+			ctx.runtime.telemetry.log("info", "故事创建", {
+				orgId,
+				storyId: story.id,
+				userId: current.auth.user.id,
+				requestId: ctx.requestId,
+			});
+			ctx.runtime.telemetry.recordCounter("stories_created_total", 1, {
+				orgId,
+			});
+			sendV1Json(ctx.res, 201, publicStory(story), ctx.requestId, {
+				ETag: computeEtag(publicStory(story)),
+				Location: `/api/v1/orgs/${orgId}/stories/${story.id}`,
+			});
+		} catch (error) {
+			throw mapControlPlaneError(error);
+		}
+		return;
+	}
+	rejectMethod(ctx.method, ["GET", "POST"]);
+}
+
+async function handleStory(
+	ctx: RouteContext,
+	orgId: string,
+	storyId: string,
+): Promise<void> {
+	if (methodIs(ctx.method, ["GET"])) {
+		await requireOrg(ctx, orgId, "story:read");
+		try {
+			const story = publicStory(await ctx.runtime.stories.get(orgId, storyId));
+			sendV1Json(ctx.res, 200, story, ctx.requestId, {
+				ETag: computeEtag(story),
+				"Cache-Control": "no-store",
+			});
+		} catch (error) {
+			throw mapControlPlaneError(error);
+		}
+		return;
+	}
+	if (methodIs(ctx.method, ["PATCH"])) {
+		const current = await requireOrg(ctx, orgId, "story:write");
+		try {
+			const existing = publicStory(
+				await ctx.runtime.stories.get(orgId, storyId),
+			);
+			requireIfMatch(ctx.req, computeEtag(existing));
+			const body = parseBody(
+				V1UpdateStoryRequestSchema,
+				await readBody(ctx.req, ctx.runtime),
+			);
+			const story = publicStory(
+				await ctx.runtime.stories.rename(orgId, storyId, body.title, {
+					actor: current.auth.user.id,
+					requestId: ctx.requestId,
+				}),
+			);
+			ctx.runtime.telemetry.log("info", "故事更新", {
+				orgId,
+				storyId,
+				userId: current.auth.user.id,
+				requestId: ctx.requestId,
+			});
+			sendV1Json(ctx.res, 200, story, ctx.requestId, {
+				ETag: computeEtag(story),
+			});
+		} catch (error) {
+			throw mapControlPlaneError(error);
+		}
+		return;
+	}
+	if (methodIs(ctx.method, ["DELETE"])) {
+		const current = await requireOrg(ctx, orgId, "story:write");
+		try {
+			await ctx.runtime.stories.archive(orgId, storyId, {
+				actor: current.auth.user.id,
+				requestId: ctx.requestId,
+			});
+			ctx.runtime.telemetry.log("info", "故事归档", {
+				orgId,
+				storyId,
+				userId: current.auth.user.id,
+				requestId: ctx.requestId,
+			});
+			sendEmpty(ctx.res, 204, { "X-Request-Id": ctx.requestId });
+		} catch (error) {
+			throw mapControlPlaneError(error);
+		}
+		return;
+	}
+	rejectMethod(ctx.method, ["GET", "PATCH", "DELETE"]);
+}
+
+async function handleStoryAudit(
+	ctx: RouteContext,
+	orgId: string,
+	storyId: string,
+): Promise<void> {
+	if (!methodIs(ctx.method, ["GET"])) rejectMethod(ctx.method, ["GET"]);
+	await requireOrg(ctx, orgId, "story:read");
+	const limit = parseLimit(ctx.url, 50, 200);
+	const cursor = parseCursor(ctx.url);
+	try {
+		const all = await ctx.runtime.stories.listAudit(orgId, storyId);
+		const filtered = all.filter((entry) =>
+			isAfterCursor({ createdAt: entry.createdAt, id: entry.id }, cursor),
+		);
+		sendV1Json(ctx.res, 200, toPage(filtered, limit), ctx.requestId);
+	} catch (error) {
+		throw mapControlPlaneError(error);
+	}
+}
+
 async function handleTenant(ctx: RouteContext, orgId: string): Promise<void> {
 	if (!methodIs(ctx.method, ["GET"])) rejectMethod(ctx.method, ["GET"]);
 	await requireOrg(ctx, orgId, "tenant:read");
@@ -589,7 +755,7 @@ async function handleAudit(ctx: RouteContext, orgId: string): Promise<void> {
 }
 
 async function route(ctx: RouteContext): Promise<void> {
-	const [first, second, third, fourth] = ctx.segments;
+	const [first, second, third, fourth, fifth] = ctx.segments;
 	if (first === undefined) {
 		throw new V1HttpError(404, "not_found", "没有这个接口");
 	}
@@ -682,6 +848,20 @@ async function route(ctx: RouteContext): Promise<void> {
 		if (third === "tenant") {
 			await handleTenant(ctx, orgId);
 			return;
+		}
+		if (third === "stories") {
+			if (fourth === undefined) {
+				await handleStories(ctx, orgId);
+				return;
+			}
+			if (fifth === undefined) {
+				await handleStory(ctx, orgId, fourth);
+				return;
+			}
+			if (fifth === "audit") {
+				await handleStoryAudit(ctx, orgId, fourth);
+				return;
+			}
 		}
 		if (third === "usage") {
 			await handleUsage(ctx, orgId);

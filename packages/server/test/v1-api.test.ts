@@ -197,6 +197,8 @@ describe("探针与文档", () => {
 			"/api/v1/orgs/{orgId}",
 			"/api/v1/orgs/{orgId}/members",
 			"/api/v1/orgs/{orgId}/members/{userId}",
+			"/api/v1/orgs/{orgId}/stories",
+			"/api/v1/orgs/{orgId}/stories/{storyId}",
 			"/api/v1/orgs/{orgId}/usage",
 			"/api/v1/orgs/{orgId}/audit",
 		]) {
@@ -567,6 +569,150 @@ describe("成员角色与移除", () => {
 			bearer(owner.token),
 		);
 		expect(demoteSelf.status).toBe(200);
+	});
+});
+
+describe("租户故事数据面", () => {
+	it("创建、分页、ETag 重命名、归档并写故事审计", async () => {
+		const api = client(await startApp());
+		const owner = await register(api, "owner@example.com");
+		const storiesPath = `/api/v1/orgs/${owner.orgId}/stories`;
+
+		const created = await api.post(
+			storiesPath,
+			{ title: "First Story" },
+			bearer(owner.token),
+		);
+		expect(created.status).toBe(201);
+		const story = await bodyOf<{
+			id: string;
+			title: string;
+			createdAt: string;
+		}>(created);
+		expect(story.title).toBe("First Story");
+		expect(created.headers.get("etag")).toBeTruthy();
+		expect(created.headers.get("location")).toBe(`${storiesPath}/${story.id}`);
+
+		const second = await api.post(
+			storiesPath,
+			{ title: "Second Story" },
+			bearer(owner.token),
+		);
+		expect(second.status).toBe(201);
+
+		const firstPage = await api.get(
+			`${storiesPath}?limit=1`,
+			bearer(owner.token),
+		);
+		const page = await bodyOf<{
+			items: { id: string; title: string }[];
+			nextCursor: string | null;
+		}>(firstPage);
+		expect(page.items).toHaveLength(1);
+		expect(page.nextCursor).toBeTruthy();
+		const secondPage = await api.get(
+			`${storiesPath}?limit=1&cursor=${page.nextCursor ?? ""}`,
+			bearer(owner.token),
+		);
+		const page2 = await bodyOf<{
+			items: { id: string }[];
+			nextCursor: string | null;
+		}>(secondPage);
+		expect(page2.items).toHaveLength(1);
+		expect(
+			new Set([...page.items, ...page2.items].map((item) => item.id)).size,
+		).toBe(2);
+
+		const itemPath = `${storiesPath}/${story.id}`;
+		const read = await api.get(itemPath, bearer(owner.token));
+		expect(read.status).toBe(200);
+		const etag = read.headers.get("etag") ?? "";
+
+		const missingIfMatch = await api.patch(
+			itemPath,
+			{ title: "Renamed" },
+			bearer(owner.token),
+		);
+		expect(missingIfMatch.status).toBe(428);
+
+		const stale = await api.patch(
+			itemPath,
+			{ title: "Renamed" },
+			{ ...bearer(owner.token), "If-Match": '"stale"' },
+		);
+		expect(stale.status).toBe(412);
+
+		const renamed = await api.patch(
+			itemPath,
+			{ title: "Renamed" },
+			{ ...bearer(owner.token), "If-Match": etag },
+		);
+		expect(renamed.status).toBe(200);
+		expect(await bodyOf<{ title: string }>(renamed)).toMatchObject({
+			title: "Renamed",
+		});
+		expect(renamed.headers.get("etag")).not.toBe(etag);
+
+		const archived = await api.del(itemPath, bearer(owner.token));
+		expect(archived.status).toBe(204);
+		expect((await api.get(itemPath, bearer(owner.token))).status).toBe(404);
+
+		const audit = await api.get(`${itemPath}/audit`, bearer(owner.token));
+		expect(audit.status).toBe(200);
+		const auditText = await audit.text();
+		expect(auditText).not.toContain(PASSWORD);
+		const auditPage = JSON.parse(auditText) as {
+			items: {
+				action: string;
+				actor: string;
+				beforeHash: string | null;
+				afterHash: string | null;
+			}[];
+		};
+		expect(auditPage.items.map((event) => event.action).sort()).toEqual([
+			"story.archive",
+			"story.create",
+			"story.update",
+		]);
+		expect(auditPage.items.every((event) => event.actor === owner.userId)).toBe(
+			true,
+		);
+		const update = auditPage.items.find(
+			(event) => event.action === "story.update",
+		);
+		expect(update?.beforeHash).toBeTruthy();
+		expect(update?.afterHash).toBeTruthy();
+		expect(update?.beforeHash).not.toBe(update?.afterHash);
+	});
+
+	it("viewer 只读、跨组织不可见", async () => {
+		const api = client(await startApp());
+		const owner = await register(api, "owner@example.com");
+		const viewer = await register(api, "viewer@example.com", "Viewer Org");
+		const outsider = await register(api, "outsider@example.com", "Other Org");
+		const storiesPath = `/api/v1/orgs/${owner.orgId}/stories`;
+		await api.post(
+			`/api/v1/orgs/${owner.orgId}/members`,
+			{ email: "viewer@example.com", role: "viewer" },
+			bearer(owner.token),
+		);
+		await api.post(storiesPath, { title: "Visible" }, bearer(owner.token));
+
+		const list = await api.get(storiesPath, bearer(viewer.token));
+		expect(list.status).toBe(200);
+		expect(await bodyOf<{ items: { title: string }[] }>(list)).toMatchObject({
+			items: [{ title: "Visible" }],
+		});
+
+		const write = await api.post(
+			storiesPath,
+			{ title: "Nope" },
+			bearer(viewer.token),
+		);
+		expect(write.status).toBe(403);
+
+		const foreign = await api.get(storiesPath, bearer(outsider.token));
+		expect(foreign.status).toBe(403);
 	});
 });
 

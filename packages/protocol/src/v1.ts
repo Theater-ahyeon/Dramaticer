@@ -109,6 +109,33 @@ export const V1UpdateMemberRequestSchema = z.object({
 	role: V1RoleSchema,
 });
 
+export const V1StorySchema = z.object({
+	id: z.string().min(1),
+	title: z.string().min(1),
+	createdAt: z.string().min(1),
+	cardId: z.string().min(1).optional(),
+});
+
+export const V1CreateStoryRequestSchema = z.object({
+	title: z.string().min(1).max(200),
+});
+
+export const V1UpdateStoryRequestSchema = z.object({
+	title: z.string().min(1).max(200),
+});
+
+export const V1StoryAuditEventSchema = z.object({
+	id: z.string().min(1),
+	storyId: z.string().min(1),
+	actor: z.string().min(1),
+	action: z.string().min(1),
+	target: z.string().nullable(),
+	beforeHash: z.string().nullable(),
+	afterHash: z.string().nullable(),
+	requestId: z.string().nullable(),
+	createdAt: z.string().min(1),
+});
+
 export const V1TenantRecordSchema = z.object({
 	orgId: z.string().min(1),
 	region: z.string().min(1),
@@ -175,6 +202,10 @@ export const V1CursorPageMetaSchema = z.object({
 export const V1UsagePageSchema = v1CursorPageSchema(V1UsageEventSchema);
 export const V1AuditPageSchema = v1CursorPageSchema(V1AuditEventSchema);
 export const V1MemberPageSchema = v1CursorPageSchema(V1MembershipSchema);
+export const V1StoryPageSchema = v1CursorPageSchema(V1StorySchema);
+export const V1StoryAuditPageSchema = v1CursorPageSchema(
+	V1StoryAuditEventSchema,
+);
 
 export const V1UpdateOrgRequestSchema = z
 	.object({
@@ -199,6 +230,12 @@ export type V1LoginRequest = z.infer<typeof V1LoginRequestSchema>;
 export type V1AuthToken = z.infer<typeof V1AuthTokenSchema>;
 export type V1CreateMemberRequest = z.infer<typeof V1CreateMemberRequestSchema>;
 export type V1UpdateMemberRequest = z.infer<typeof V1UpdateMemberRequestSchema>;
+export type V1Story = z.infer<typeof V1StorySchema>;
+export type V1CreateStoryRequest = z.infer<typeof V1CreateStoryRequestSchema>;
+export type V1UpdateStoryRequest = z.infer<typeof V1UpdateStoryRequestSchema>;
+export type V1StoryAuditEvent = z.infer<typeof V1StoryAuditEventSchema>;
+export type V1StoryPage = z.infer<typeof V1StoryPageSchema>;
+export type V1StoryAuditPage = z.infer<typeof V1StoryAuditPageSchema>;
 export type V1TenantRecord = z.infer<typeof V1TenantRecordSchema>;
 export type V1UsageEvent = z.infer<typeof V1UsageEventSchema>;
 export type V1RecordUsageRequest = z.infer<typeof V1RecordUsageRequestSchema>;
