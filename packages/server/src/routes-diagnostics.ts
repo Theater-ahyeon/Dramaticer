@@ -11,7 +11,6 @@ import {
 	parseChannelsConfig,
 	readChannelWarnings,
 	readGlobalPluginSettings,
-	updateStoryPluginScope,
 } from "@dramaticer/core";
 import type {
 	DiagnosticsBundleView,
@@ -38,6 +37,7 @@ import {
 	requireStory,
 } from "./routes-common.js";
 import type { ApiRouteOptions } from "./routes.js";
+import { updateStoryPluginScopeWithSafeMode } from "./story-plugin-scope.js";
 
 const DEFAULT_USAGE_DAYS = 30;
 const MAX_USAGE_DAYS = 365;
@@ -532,9 +532,12 @@ export async function handleDiagnosticsRoute(
 			if (!isStoryCompatProfileId(body.profileId)) {
 				throw fieldError("profileId", "profileId 必须是有效的兼容档位");
 			}
-			const switched = updateStoryPluginScope(options.store, second, {
-				profileId: toCordisProfileId(body.profileId),
-			});
+			const switched = updateStoryPluginScopeWithSafeMode(
+				options.store,
+				second,
+				{ profileId: toCordisProfileId(body.profileId) },
+				options.log,
+			);
 			if (!switched.ok) {
 				throw new HttpError(409, "conflict", "运行档位切换发生插件冲突");
 			}

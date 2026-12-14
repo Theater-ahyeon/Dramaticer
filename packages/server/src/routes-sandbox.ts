@@ -35,7 +35,6 @@ import {
 	setStorySandboxCapabilityGranted,
 	setStorySandboxDynamicEval,
 	storySandboxRendererSummaries,
-	updateStoryPluginScope,
 } from "@dramaticer/core";
 import type {
 	SandboxDomainSuggestionView,
@@ -81,6 +80,7 @@ import {
 } from "./routes-sandbox-storage.js";
 import type { ApiRouteOptions } from "./routes.js";
 import { ensureSandboxAsset } from "./sandbox-assets.js";
+import { updateStoryPluginScopeWithSafeMode } from "./story-plugin-scope.js";
 
 export const MAX_RENDER_NODES = 200;
 
@@ -324,9 +324,12 @@ export async function handleStorySandboxRoute(
 		}
 		let sandboxEnabled = isCardSandboxEnabled(options.store, storyId);
 		if (request.enableSandbox !== false) {
-			const updated = updateStoryPluginScope(options.store, storyId, {
-				switches: { "compat.st-card-sandbox": true },
-			});
+			const updated = updateStoryPluginScopeWithSafeMode(
+				options.store,
+				storyId,
+				{ switches: { "compat.st-card-sandbox": true } },
+				options.log,
+			);
 			if (!updated.ok) {
 				throw new HttpError(409, "conflict", "无法启用原卡前端插件");
 			}

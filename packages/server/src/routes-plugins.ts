@@ -20,7 +20,6 @@ import {
 	readStorySkills,
 	setStorySkillEnabled,
 	updateGlobalPluginSettings,
-	updateStoryPluginScope,
 } from "@dramaticer/core";
 import type {
 	DeleteStorySkillResponse,
@@ -41,6 +40,7 @@ import {
 	requireStory,
 } from "./routes-common.js";
 import type { ApiRouteOptions } from "./routes.js";
+import { updateStoryPluginScopeWithSafeMode } from "./story-plugin-scope.js";
 
 export function buildStoryPluginsView(
 	options: ApiRouteOptions,
@@ -150,11 +150,16 @@ export async function handlePluginsRoute(
 		}
 		const switches = parseSwitchesInput(body.switches);
 		const pluginOptions = parseOptionsInput(body.options);
-		const result = updateStoryPluginScope(options.store, storyId, {
-			...(profileId === undefined ? {} : { profileId }),
-			...(switches === undefined ? {} : { switches }),
-			...(pluginOptions === undefined ? {} : { options: pluginOptions }),
-		});
+		const result = updateStoryPluginScopeWithSafeMode(
+			options.store,
+			storyId,
+			{
+				...(profileId === undefined ? {} : { profileId }),
+				...(switches === undefined ? {} : { switches }),
+				...(pluginOptions === undefined ? {} : { options: pluginOptions }),
+			},
+			options.log,
+		);
 		if (!result.ok) {
 			const message =
 				result.resolved.conflicts[0]?.message ?? "插件组合存在互斥或依赖冲突";
