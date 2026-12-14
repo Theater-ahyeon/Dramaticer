@@ -13,6 +13,8 @@ export interface OutboxEvent {
 	readonly nextAttemptAt: string | null;
 	readonly createdAt: string;
 	readonly deliveredAt: string | null;
+	readonly deadLetteredAt: string | null;
+	readonly lastError: string | null;
 }
 
 export interface ObjectRef {
@@ -73,6 +75,11 @@ function mapOutboxEvent(row: unknown): OutboxEvent {
 		),
 		createdAt: asString(record.created_at, "outbox.created_at"),
 		deliveredAt: asNullableString(record.delivered_at, "outbox.delivered_at"),
+		deadLetteredAt: asNullableString(
+			record.dead_lettered_at,
+			"outbox.dead_lettered_at",
+		),
+		lastError: asNullableString(record.last_error, "outbox.last_error"),
 	};
 }
 
@@ -260,6 +267,7 @@ export function listPendingOutboxEvents(
 		.prepare(
 			`SELECT * FROM outbox_events
 			 WHERE delivered_at IS NULL
+			   AND dead_lettered_at IS NULL
 			   AND (next_attempt_at IS NULL OR next_attempt_at <= ?)
 			 ORDER BY created_at ASC
 			 LIMIT ?`,
@@ -281,19 +289,54 @@ export function markOutboxDelivered(
 		.run(deliveredAt, id);
 }
 
-/** 投递失败后增加尝试次数并安排下一次。 */
+/** 占用一条到期事件直到租约结束；返回 false 表示已被其他消费者占用。 */
+export function claimOutboxEvent(
+	port: SqliteExtensionPort,
+	id: string,
+	leaseUntil: string,
+	now: string = new Date().toISOString(),
+): boolean {
+	const result = port
+		.prepare(
+			`UPDATE outbox_events
+			 SET next_attempt_at = ?
+			 WHERE id = ? AND delivered_at IS NULL AND dead_lettered_at IS NULL
+			   AND (next_attempt_at IS NULL OR next_attempt_at <= ?)`,
+		)
+		.run(leaseUntil, id, now);
+	return result.changes > 0;
+}
+
+/** 投递失败后增加尝试次数并安排下一次；同时记录最后错误。 */
 export function rescheduleOutboxEvent(
 	port: SqliteExtensionPort,
 	id: string,
 	nextAttemptAt: string,
+	lastError: string | null = null,
 ): void {
 	port
 		.prepare(
 			`UPDATE outbox_events
-			 SET attempts = attempts + 1, next_attempt_at = ?
-			 WHERE id = ? AND delivered_at IS NULL`,
+			 SET attempts = attempts + 1, next_attempt_at = ?, last_error = ?
+			 WHERE id = ? AND delivered_at IS NULL AND dead_lettered_at IS NULL`,
 		)
-		.run(nextAttemptAt, id);
+		.run(nextAttemptAt, lastError, id);
+}
+
+/** 超过重试上限后转入死信：停止重试并保留最后的错误原因。 */
+export function markOutboxDeadLettered(
+	port: SqliteExtensionPort,
+	id: string,
+	lastError: string,
+	deadLetteredAt: string = new Date().toISOString(),
+): void {
+	port
+		.prepare(
+			`UPDATE outbox_events
+			 SET dead_lettered_at = ?, last_error = ?
+			 WHERE id = ? AND delivered_at IS NULL AND dead_lettered_at IS NULL`,
+		)
+		.run(deadLetteredAt, lastError, id);
 }
 
 /** 追加故事级审计；审计只追加，触发器拒绝修改。 */

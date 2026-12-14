@@ -6,10 +6,12 @@ import {
 	StoryStore,
 	appendOutboxEvent,
 	appendStoryAudit,
+	claimOutboxEvent,
 	findObjectRefBySha,
 	listPendingOutboxEvents,
 	listStoryAudit,
 	listTenantMeta,
+	markOutboxDeadLettered,
 	markOutboxDelivered,
 	readTenantMeta,
 	rescheduleOutboxEvent,
@@ -35,7 +37,7 @@ function openStore(version = "v110") {
 }
 
 describe("v110 租户平台表", () => {
-	it("从 v109 增量迁移到 v110 且新库直接包含全部表", () => {
+	it("从 v109 增量迁移到最新版本且新库直接包含全部表", () => {
 		const dir = tempDir();
 		const dbPath = join(dir, "migrate.sqlite");
 		const migrations = buildMigrations(1024, { vec0Available: false });
@@ -44,7 +46,9 @@ describe("v110 租户平台表", () => {
 			applyMigrations(db, migrations.slice(0, 109));
 			expect(db.pragma("user_version", { simple: true })).toBe(109);
 			applyMigrations(db, migrations);
-			expect(db.pragma("user_version", { simple: true })).toBe(110);
+			expect(db.pragma("user_version", { simple: true })).toBe(
+				migrations[migrations.length - 1]?.version,
+			);
 			const tables = (
 				db
 					.prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
@@ -57,6 +61,14 @@ describe("v110 租户平台表", () => {
 					"outbox_events",
 					"story_audit",
 				]),
+			);
+			const outboxColumns = (
+				db.prepare("PRAGMA table_info(outbox_events)").all() as {
+					name: string;
+				}[]
+			).map((row) => row.name);
+			expect(outboxColumns).toEqual(
+				expect.arrayContaining(["dead_lettered_at", "last_error"]),
 			);
 		} finally {
 			db.close();
@@ -155,6 +167,75 @@ describe("v110 租户平台表", () => {
 					now: "2026-01-05T00:00:00.000Z",
 				}),
 			).toHaveLength(0);
+		});
+	});
+
+	it("outbox 租约抢占、失败记录与死信终止重试", () => {
+		const { store } = openStore();
+		store.uow.run((ports) => {
+			const event = appendOutboxEvent(ports.sqlite, {
+				kind: "webhook",
+				payload: "{}",
+				idempotencyKey: "webhook:1",
+				id: "event-lease",
+				createdAt: "2026-01-01T00:00:00.000Z",
+			});
+			expect(event.deadLetteredAt).toBeNull();
+			expect(event.lastError).toBeNull();
+
+			expect(
+				claimOutboxEvent(
+					ports.sqlite,
+					"event-lease",
+					"2026-01-01T00:01:00.000Z",
+					"2026-01-01T00:00:00.000Z",
+				),
+			).toBe(true);
+			expect(
+				claimOutboxEvent(
+					ports.sqlite,
+					"event-lease",
+					"2026-01-01T00:02:00.000Z",
+					"2026-01-01T00:00:30.000Z",
+				),
+			).toBe(false);
+			expect(
+				listPendingOutboxEvents(ports.sqlite, {
+					now: "2026-01-01T00:00:30.000Z",
+				}),
+			).toHaveLength(0);
+
+			rescheduleOutboxEvent(
+				ports.sqlite,
+				"event-lease",
+				"2026-01-01T00:03:00.000Z",
+				"webhook 不可达",
+			);
+			const retried = listPendingOutboxEvents(ports.sqlite, {
+				now: "2026-01-01T00:04:00.000Z",
+			});
+			expect(retried[0]?.attempts).toBe(1);
+			expect(retried[0]?.lastError).toBe("webhook 不可达");
+
+			markOutboxDeadLettered(
+				ports.sqlite,
+				"event-lease",
+				"超过重试上限",
+				"2026-01-01T00:05:00.000Z",
+			);
+			expect(
+				listPendingOutboxEvents(ports.sqlite, {
+					now: "2026-01-02T00:00:00.000Z",
+				}),
+			).toHaveLength(0);
+			expect(
+				claimOutboxEvent(
+					ports.sqlite,
+					"event-lease",
+					"2026-01-02T00:10:00.000Z",
+					"2026-01-02T00:00:00.000Z",
+				),
+			).toBe(false);
 		});
 	});
 
