@@ -90,6 +90,7 @@ const OWNERSHIP = {
 	"run-log.ts": { layer: "L1", rank: 0 },
 	llm: { layer: "L1", rank: 1 },
 	store: { layer: "L1", rank: 2 },
+	storage: { layer: "L1", rank: 2.5 },
 	settings: { layer: "L1", rank: 3 },
 	sandbox: { layer: "L1", rank: 3 },
 	retrieval: { layer: "L1", rank: 4 },
