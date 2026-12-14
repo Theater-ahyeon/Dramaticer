@@ -933,6 +933,11 @@ async function route(ctx: RouteContext): Promise<void> {
 		ctx.res.end(ctx.runtime.telemetry.metricsText());
 		return;
 	}
+	try {
+		await ctx.runtime.initialize();
+	} catch {
+		throw new V1HttpError(503, "internal", "控制面数据库暂不可用");
+	}
 	if (first === "auth") {
 		if (second === "register") {
 			await handleAuthRegister(ctx);

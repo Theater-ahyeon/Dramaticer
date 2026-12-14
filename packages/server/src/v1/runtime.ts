@@ -7,7 +7,12 @@ import {
 	ControlPlaneAuth,
 	type ControlPlaneStore,
 	ControlPlaneTenantResolver,
+	type PgPoolLike,
+	applyControlPlaneMigrations,
 	createInMemoryControlPlaneStore,
+	createPgPoolFromEnv,
+	createPostgresControlPlaneDatabase,
+	createPostgresControlPlaneStore,
 	createTokenSigner,
 } from "../control-plane/index.js";
 import { TenantStoryService } from "../data-plane/story-service.js";
@@ -26,6 +31,8 @@ import {
 export interface V1RuntimeOptions {
 	readonly dataDir: string;
 	readonly store?: ControlPlaneStore;
+	/** 测试或宿主自建的连接池；缺省时按 `DRAMATICER_DATABASE_URL` 创建。 */
+	readonly databasePool?: PgPoolLike;
 	readonly tokenSecret?: string;
 	readonly telemetry?: Telemetry;
 	readonly objectStore?: ObjectStore;
@@ -56,6 +63,8 @@ export interface V1Runtime {
 	readonly queue: JobQueue;
 	readonly idempotency: IdempotencyStore;
 	readonly loginLimiter: LoginRateLimiter;
+	/** 首次使用时执行控制面迁移并探测连接；内存控制面为无操作。 */
+	initialize(): Promise<void>;
 	ready(): Promise<V1Ready>;
 	close(): Promise<void>;
 }
@@ -107,7 +116,43 @@ export function createV1Runtime(options: V1RuntimeOptions): V1Runtime {
 	const telemetry =
 		options.telemetry ??
 		initTelemetryFromEnv(env, { now, serviceName: "dramaticer" });
-	const store = options.store ?? createInMemoryControlPlaneStore();
+	const pool =
+		options.store === undefined
+			? (options.databasePool ?? createPgPoolFromEnv(env))
+			: null;
+	const controlPlaneStore =
+		options.store ??
+		(pool === null
+			? createInMemoryControlPlaneStore()
+			: createPostgresControlPlaneStore(
+					createPostgresControlPlaneDatabase(pool),
+				));
+	const runMigrations = env.DRAMATICER_DB_MIGRATE !== "off";
+	let databaseReady: Promise<void> | null = null;
+	const initialize = (): Promise<void> => {
+		if (options.store !== undefined || pool === null) return Promise.resolve();
+		if (databaseReady === null) {
+			databaseReady = (async () => {
+				const db = createPostgresControlPlaneDatabase(pool);
+				if (runMigrations) {
+					await applyControlPlaneMigrations(db);
+				} else {
+					await db.query("SELECT 1");
+				}
+				telemetry.log("info", "控制面数据库已就绪", {
+					driver: "postgres",
+					migrations: runMigrations ? "applied" : "skipped",
+				});
+			})().catch((error: unknown) => {
+				databaseReady = null;
+				telemetry.log("error", "控制面数据库初始化失败", {
+					error: error instanceof Error ? error.message : String(error),
+				});
+				throw error;
+			});
+		}
+		return databaseReady;
+	};
 	const tokenSecret = options.tokenSecret ?? env.DRAMATICER_SESSION_SECRET;
 	if (tokenSecret === undefined || tokenSecret.length < 32) {
 		telemetry.log(
@@ -119,8 +164,11 @@ export function createV1Runtime(options: V1RuntimeOptions): V1Runtime {
 		secret: tokenSecret ?? `local-${cryptoRandomSecret()}`,
 		now,
 	});
-	const auth = new ControlPlaneAuth({ store, signer, now });
-	const tenants = new ControlPlaneTenantResolver({ store, dataDir });
+	const auth = new ControlPlaneAuth({ store: controlPlaneStore, signer, now });
+	const tenants = new ControlPlaneTenantResolver({
+		store: controlPlaneStore,
+		dataDir,
+	});
 	const objectKind =
 		options.objectStoreKind ??
 		(env.DRAMATICER_OBJECT_STORE?.toLowerCase() === "s3" ? "s3" : "local");
@@ -145,7 +193,7 @@ export function createV1Runtime(options: V1RuntimeOptions): V1Runtime {
 		maxJsonBodyBytes: options.maxJsonBodyBytes ?? 1_048_576,
 		maxAssetBytes: options.maxAssetBytes ?? 25_000_000,
 		allowRegistration: env.DRAMATICER_ALLOW_REGISTRATION !== "false",
-		store,
+		store: controlPlaneStore,
 		auth,
 		tenants,
 		stories,
@@ -154,10 +202,12 @@ export function createV1Runtime(options: V1RuntimeOptions): V1Runtime {
 		queue,
 		idempotency,
 		loginLimiter,
+		initialize,
 		async ready(): Promise<V1Ready> {
 			const checks: { name: string; ok: boolean; detail?: string }[] = [];
 			try {
-				await store.getOrg("__ready_probe__");
+				await initialize();
+				await controlPlaneStore.getOrg("__ready_probe__");
 				checks.push({ name: "control_plane", ok: true });
 			} catch (error) {
 				checks.push({
@@ -195,6 +245,7 @@ export function createV1Runtime(options: V1RuntimeOptions): V1Runtime {
 			stories.close();
 			await telemetry.close();
 			queue.close();
+			await pool?.end?.();
 		},
 	};
 }
