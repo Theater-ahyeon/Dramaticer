@@ -40,5 +40,6 @@ export * from "./story.js";
 export * from "./sync.js";
 export * from "./text-transforms.js";
 export * from "./turn.js";
+export * from "./v1.js";
 export * from "./world-codex.js";
 export * from "./worldsmith.js";
