@@ -32,21 +32,47 @@ function hmac(key: Buffer | string, data: string): Buffer {
 	return createHmac("sha256", key).update(data).digest();
 }
 
+/** SigV4 要求除 A-Za-z0-9-._~ 之外全部百分号编码；encodeURIComponent 会放过 !'()*。 */
+function strictEncode(value: string): string {
+	return encodeURIComponent(value).replace(
+		/[!'()*]/g,
+		(char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
+	);
+}
+
 function encodePath(path: string): string {
-	return path
-		.split("/")
-		.map((segment) => encodeURIComponent(segment))
-		.join("/");
+	return path.split("/").map(strictEncode).join("/");
 }
 
 function encodeQuery(params: Readonly<Record<string, string>>): string {
 	return Object.entries(params)
-		.sort(([a], [b]) => a.localeCompare(b))
-		.map(
-			([key, value]) =>
-				`${encodeURIComponent(key)}=${encodeURIComponent(value)}`,
-		)
+		.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+		.map(([key, value]) => `${strictEncode(key)}=${strictEncode(value)}`)
 		.join("&");
+}
+
+function decodeXmlEntities(value: string): string {
+	return value
+		.replace(/&lt;/g, "<")
+		.replace(/&gt;/g, ">")
+		.replace(/&quot;/g, '"')
+		.replace(/&apos;/g, "'")
+		.replace(/&amp;/g, "&");
+}
+
+/** 只保留 S3 返回的错误码与消息，避免把整段响应或凭据写进日志。 */
+function describeS3Failure(status: number, body: string): string {
+	const code = body.match(/<Code>([\s\S]*?)<\/Code>/)?.[1];
+	const message = body.match(/<Message>([\s\S]*?)<\/Message>/)?.[1];
+	const detail =
+		code === undefined
+			? body.slice(0, 200)
+			: `${decodeXmlEntities(code)}${
+					message === undefined
+						? ""
+						: ` ${decodeXmlEntities(message).slice(0, 200)}`
+				}`;
+	return `${status} ${detail}`.trim();
 }
 
 function isoDate(date: Date): { amzDate: string; dateStamp: string } {
@@ -155,6 +181,7 @@ export class S3ObjectStore implements ObjectStore {
 		url: URL,
 		body?: Uint8Array,
 		headers: Readonly<Record<string, string>> = {},
+		options: { readonly allowNotFound?: boolean } = {},
 	): Promise<Response> {
 		const payloadHash = sha256Hex(body ?? "");
 		const authorization = this.#sign(method, url, payloadHash, headers);
@@ -173,10 +200,11 @@ export class S3ObjectStore implements ObjectStore {
 				? {}
 				: { body: body as unknown as NonNullable<RequestInit["body"]> }),
 		});
-		if (!response.ok && response.status !== 404) {
+		const allowNotFound = options.allowNotFound ?? true;
+		if (!response.ok && !(allowNotFound && response.status === 404)) {
 			const text = await response.text().catch(() => "");
 			throw new Error(
-				`S3 ${method} ${url.pathname} 失败：${response.status} ${text.slice(0, 200)}`,
+				`S3 ${method} ${url.pathname} 失败：${describeS3Failure(response.status, text)}`,
 			);
 		}
 		return response;
@@ -247,10 +275,16 @@ export class S3ObjectStore implements ObjectStore {
 		if (options.cursor !== null && options.cursor !== undefined) {
 			query["continuation-token"] = options.cursor;
 		}
-		const response = await this.#request("GET", this.#url(null, query));
+		const response = await this.#request(
+			"GET",
+			this.#url(null, query),
+			undefined,
+			{},
+			{ allowNotFound: false },
+		);
 		const xml = await response.text();
-		const keys = [...xml.matchAll(/<Key>([\s\S]*?)<\/Key>/g)].map(
-			(match) => match[1] ?? "",
+		const keys = [...xml.matchAll(/<Key>([\s\S]*?)<\/Key>/g)].map((match) =>
+			decodeXmlEntities(match[1] ?? ""),
 		);
 		const token = xml.match(
 			/<NextContinuationToken>([\s\S]*?)<\/NextContinuationToken>/,
@@ -294,7 +328,8 @@ export class S3ObjectStore implements ObjectStore {
 		const signature = createHmac("sha256", signingKey)
 			.update(stringToSign)
 			.digest("hex");
-		url.searchParams.set("X-Amz-Signature", signature);
+		// 不能再用 searchParams.set：它会重新序列化已编码的 Credential，导致二次编码。
+		url.search = `${url.search.replace(/^\?/, "")}&X-Amz-Signature=${signature}`;
 		return url.toString();
 	}
 }
