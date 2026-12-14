@@ -1,0 +1,232 @@
+{
+	"spec": "chara_card_v2",
+	"spec_version": "2.0",
+	"data": {
+		"name": "雾港密电员",
+		"description": "合成重卡：二十条显示与提示词正则并行，包含捕获组、多次替换和纯提示词规则。",
+		"first_mes": "<raw-token>原始秘密</raw-token>\n<redact>机密姓名</redact>\n<coded>7-13</coded>\n密电本摊在桌上，等待译电。",
+		"extensions": {
+			"regex_scripts": [
+				{
+					"id": "dual",
+					"scriptName": "双向标记",
+					"findRegex": "/<raw-token>([\\s\\S]*?)<\\/raw-token>/g",
+					"replaceString": "<section class=\"heavy-probe\" id=\"regex-probe\">REGEX_DISPLAY：$1</section>",
+					"placement": [1, 2],
+					"disabled": false,
+					"markdownOnly": false,
+					"promptOnly": false
+				},
+				{
+					"id": "redact",
+					"scriptName": "隐去姓名",
+					"findRegex": "/<redact>[\\s\\S]*?<\\/redact>/g",
+					"replaceString": "REGEX_REDACTED",
+					"placement": [2],
+					"disabled": false,
+					"markdownOnly": false,
+					"promptOnly": false
+				},
+				{
+					"id": "coded",
+					"scriptName": "译电",
+					"findRegex": "/<coded>(\\d+)-(\\d+)<\\/coded>/g",
+					"replaceString": "REGEX_CODE=$1:$2",
+					"placement": [2],
+					"disabled": false,
+					"markdownOnly": false,
+					"promptOnly": false
+				},
+				{
+					"id": "prompt-1",
+					"scriptName": "提示词一",
+					"findRegex": "/密电本/g",
+					"replaceString": "REGEX_PROMPT_CODEBOOK",
+					"placement": [1, 2],
+					"disabled": false,
+					"markdownOnly": false,
+					"promptOnly": true
+				},
+				{
+					"id": "prompt-2",
+					"scriptName": "提示词二",
+					"findRegex": "/等待译电/g",
+					"replaceString": "REGEX_PROMPT_WAITING",
+					"placement": [1, 2],
+					"disabled": false,
+					"markdownOnly": false,
+					"promptOnly": true
+				},
+				{
+					"id": "disabled",
+					"scriptName": "禁用规则",
+					"findRegex": "/原始秘密/g",
+					"replaceString": "DISABLED_REGEX_MUST_NOT_APPEAR",
+					"placement": [1, 2],
+					"disabled": true,
+					"markdownOnly": false,
+					"promptOnly": false
+				},
+				{
+					"id": "display-1",
+					"scriptName": "显示一",
+					"findRegex": "/雾港/g",
+					"replaceString": "雾港·东区",
+					"placement": [0, 2],
+					"disabled": false,
+					"markdownOnly": true,
+					"promptOnly": false
+				},
+				{
+					"id": "display-2",
+					"scriptName": "显示二",
+					"findRegex": "/桌上/g",
+					"replaceString": "工作台上",
+					"placement": [2],
+					"disabled": false,
+					"markdownOnly": true,
+					"promptOnly": false
+				},
+				{
+					"id": "display-3",
+					"scriptName": "显示三",
+					"findRegex": "/密电/g",
+					"replaceString": "电报",
+					"placement": [2],
+					"disabled": false,
+					"markdownOnly": true,
+					"promptOnly": false
+				},
+				{
+					"id": "display-4",
+					"scriptName": "显示四",
+					"findRegex": "/译电/g",
+					"replaceString": "解码",
+					"placement": [2],
+					"disabled": false,
+					"markdownOnly": true,
+					"promptOnly": false
+				},
+				{
+					"id": "display-5",
+					"scriptName": "显示五",
+					"findRegex": "/灯塔/g",
+					"replaceString": "信号塔",
+					"placement": [2],
+					"disabled": false,
+					"markdownOnly": true,
+					"promptOnly": false
+				},
+				{
+					"id": "display-6",
+					"scriptName": "显示六",
+					"findRegex": "/铜钥匙/g",
+					"replaceString": "黄铜钥匙",
+					"placement": [2],
+					"disabled": false,
+					"markdownOnly": true,
+					"promptOnly": false
+				},
+				{
+					"id": "display-7",
+					"scriptName": "显示七",
+					"findRegex": "/海图/g",
+					"replaceString": "航图",
+					"placement": [2],
+					"disabled": false,
+					"markdownOnly": true,
+					"promptOnly": false
+				},
+				{
+					"id": "display-8",
+					"scriptName": "显示八",
+					"findRegex": "/档案/g",
+					"replaceString": "卷宗",
+					"placement": [2],
+					"disabled": false,
+					"markdownOnly": true,
+					"promptOnly": false
+				},
+				{
+					"id": "display-9",
+					"scriptName": "显示九",
+					"findRegex": "/守夜人/g",
+					"replaceString": "值班员",
+					"placement": [2],
+					"disabled": false,
+					"markdownOnly": true,
+					"promptOnly": false
+				},
+				{
+					"id": "display-10",
+					"scriptName": "显示十",
+					"findRegex": "/钟楼/g",
+					"replaceString": "钟塔",
+					"placement": [2],
+					"disabled": false,
+					"markdownOnly": true,
+					"promptOnly": false
+				},
+				{
+					"id": "display-11",
+					"scriptName": "显示十一",
+					"findRegex": "/潮汐/g",
+					"replaceString": "潮位",
+					"placement": [2],
+					"disabled": false,
+					"markdownOnly": true,
+					"promptOnly": false
+				},
+				{
+					"id": "display-12",
+					"scriptName": "显示十二",
+					"findRegex": "/码头/g",
+					"replaceString": "港口",
+					"placement": [2],
+					"disabled": false,
+					"markdownOnly": true,
+					"promptOnly": false
+				},
+				{
+					"id": "display-13",
+					"scriptName": "显示十三",
+					"findRegex": "/信箱/g",
+					"replaceString": "信筒",
+					"placement": [2],
+					"disabled": false,
+					"markdownOnly": true,
+					"promptOnly": false
+				},
+				{
+					"id": "display-14",
+					"scriptName": "显示十四",
+					"findRegex": "/北堤/g",
+					"replaceString": "防波堤",
+					"placement": [2],
+					"disabled": false,
+					"markdownOnly": true,
+					"promptOnly": false
+				}
+			]
+		},
+		"character_book": {
+			"name": "密电码本",
+			"entries": [
+				{
+					"id": 1,
+					"keys": ["灯塔"],
+					"comment": "电码",
+					"content": "REGEX_WORLDBOOK：A-01 代表灯塔。",
+					"enabled": true
+				},
+				{
+					"id": 2,
+					"keys": ["档案"],
+					"comment": "电码",
+					"content": "REGEX_WORLDBOOK：B-02 代表档案柜。",
+					"enabled": true
+				}
+			]
+		}
+	}
+}

@@ -1,0 +1,71 @@
+{
+	"spec": "chara_card_v2",
+	"spec_version": "2.0",
+	"data": {
+		"name": "星港脚本书记",
+		"description": "合成重卡：世界书 EJS 与酒馆助手脚本共同维护调查轮次。{{char}}读取模板结果并更新变量。",
+		"first_mes": "<raw-token>原始秘密</raw-token>\nEJS_ASSISTANT_READY",
+		"extensions": {
+			"regex_scripts": [
+				{
+					"id": "ejs-display-prompt",
+					"scriptName": "EJS 标记双向替换",
+					"findRegex": "/<raw-token>([\\s\\S]*?)<\\/raw-token>/g",
+					"replaceString": "<section class=\"heavy-probe\" id=\"ejs-probe\">EJS_DISPLAY：$1</section>",
+					"placement": [1, 2],
+					"disabled": false,
+					"markdownOnly": false,
+					"promptOnly": false
+				}
+			],
+			"tavern_helper": {
+				"scripts": [
+					{
+						"id": "ejs-helper",
+						"name": "EJS 助手初始化",
+						"enabled": true,
+						"type": "script",
+						"info": "",
+						"button": {},
+						"data": {},
+						"content": "insertOrAssignVariables({ assistantRuns: 3, assistantMode: 'offline' });\neventOn('CHAT_COMPLETION_PROMPT_READY', function () { setvar('assistantPromptReady', true); });"
+					}
+				]
+			}
+		},
+		"character_book": {
+			"name": "EJS 模板世界书",
+			"entries": [
+				{
+					"id": 1,
+					"keys": ["灯塔"],
+					"comment": "EJS 灯塔",
+					"content": "EJS_RESULT=<%= 20 + 22 %>；助手=<%- getvar('assistantRuns') %>；模式=<%- getvar('assistantMode') %>。",
+					"enabled": true
+				},
+				{
+					"id": 2,
+					"keys": ["档案"],
+					"comment": "EJS 档案",
+					"content": "EJS_ARCHIVE=<%- include('档案片段', { floor: 7 }) %>",
+					"enabled": true
+				},
+				{
+					"id": 3,
+					"keys": ["档案片段"],
+					"comment": "EJS 片段",
+					"content": "第<%= floor %>层档案已解密",
+					"enabled": false,
+					"extensions": { "hideEntry": true }
+				},
+				{
+					"id": 4,
+					"keys": ["灯塔"],
+					"comment": "EJS 写变量",
+					"content": "<%- setvar('ejsTemplateRuns', 4) %>EJS_WRITE_READY",
+					"enabled": true
+				}
+			]
+		}
+	}
+}

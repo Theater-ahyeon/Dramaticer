@@ -35,8 +35,9 @@
 		"package:all": "node scripts/package-all.mjs",
 		"commits": "node scripts/check-commit-discipline.mjs",
 		"scripts:loadable": "node scripts/check-scripts-loadable.mjs",
+		"check:heavy-cards": "node scripts/check-heavy-cards.mjs",
 		"mutation:selftest": "node scripts/mutation-run.test.mjs",
-		"check": "pnpm run invariants && pnpm run typecheck && pnpm run lint && pnpm run test && pnpm run commits && pnpm run scripts:loadable"
+		"check": "pnpm run invariants && pnpm run typecheck && pnpm run lint && pnpm run test && pnpm run commits && pnpm run scripts:loadable && pnpm run check:heavy-cards"
 	},
 	"devDependencies": {
 		"@biomejs/biome": "^1.9.4",

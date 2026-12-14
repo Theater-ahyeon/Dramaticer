@@ -1,0 +1,66 @@
+{
+	"spec": "chara_card_v2",
+	"spec_version": "2.0",
+	"data": {
+		"name": "雾港交互控制台",
+		"description": "合成重卡：正则生成 Card-UI，助手脚本提供交互、快捷按钮和悬浮入口，离线运行 Pinia 与 Markdown。",
+		"first_mes": "<raw-token>原始秘密</raw-token>\n<panel>气力：3</panel>\n控制台已启动。",
+		"extensions": {
+			"regex_scripts": [
+				{
+					"id": "cardui-display-prompt",
+					"scriptName": "Card-UI 双向标记",
+					"findRegex": "/<raw-token>([\\s\\S]*?)<\\/raw-token>/g",
+					"replaceString": "<section class=\"heavy-probe\" id=\"cardui-probe\">CARD_UI_DISPLAY：$1</section>",
+					"placement": [1, 2],
+					"disabled": false,
+					"markdownOnly": false,
+					"promptOnly": false
+				},
+				{
+					"id": "cardui-panel",
+					"scriptName": "交互状态栏",
+					"findRegex": "/<panel>([\\s\\S]*?)<\\/panel>/g",
+					"replaceString": "<div class=\"heavy-panel\"><span id=\"heavy-energy\">$1</span><button id=\"heavy-action\" type=\"button\" onclick=\"window.__heavyRest()\">休息</button><span id=\"offline-vendor\">checking</span></div>",
+					"placement": [2],
+					"disabled": false,
+					"markdownOnly": false,
+					"promptOnly": false
+				}
+			],
+			"tavern_helper": {
+				"scripts": [
+					{
+						"id": "cardui-helper",
+						"name": "Card-UI 助手",
+						"enabled": true,
+						"type": "script",
+						"info": "",
+						"button": {},
+						"data": {},
+						"content": "window.__heavyRest = function () {\n  var energy = document.getElementById('heavy-energy');\n  var current = Number(String(energy.textContent).replace(/[^0-9]/g, ''));\n  energy.textContent = '气力：' + (current + 1);\n  insertOrAssignVariable('restCount', 1);\n  eventEmit('heavy:rest');\n};\neventOn('heavy:rest', function () { toastr.info('Card-UI 已响应', '系统'); });\nwindow.__barClicks = 0;\neventOnButton('控制台诊断', function () { window.__barClicks += 1; });\nappendInexistentScriptButtons([{ name: '控制台诊断', visible: true }]);\nvar orb = document.createElement('button');\norb.id = 'heavy-orb';\norb.textContent = '控制台';\norb.style.cssText = 'position:fixed;right:12px;bottom:12px;width:48px;height:48px';\norb.addEventListener('click', function () { orb.dataset.clicked = '1'; });\ndocument.body.appendChild(orb);\nwindow.__initVendor = function () {\n  var node = document.getElementById('offline-vendor');\n  if (!node) { setTimeout(window.__initVendor, 30); return; }\n  var pinia = Pinia.createPinia();\n  var store = Pinia.defineStore('probe', { state: function () { return { ready: true }; } })(pinia);\n  node.textContent = [store.ready, new showdown.Converter().makeHtml('**ok**').indexOf('strong') >= 0].join('|');\n};\nwindow.__initVendor();"
+					}
+				]
+			}
+		},
+		"character_book": {
+			"name": "控制台手册",
+			"entries": [
+				{
+					"id": 1,
+					"keys": ["灯塔"],
+					"comment": "控制台",
+					"content": "CARD_UI_WORLDBOOK：控制台可查看灯塔状态。",
+					"enabled": true
+				},
+				{
+					"id": 2,
+					"keys": ["档案"],
+					"comment": "控制台",
+					"content": "CARD_UI_ARCHIVE：档案按钮只发送已授权操作。",
+					"enabled": true
+				}
+			]
+		}
+	}
+}

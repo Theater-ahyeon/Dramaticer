@@ -1,0 +1,50 @@
+{
+	"spec": "chara_card_v2",
+	"spec_version": "2.0",
+	"data": {
+		"name": "雾港变量观测员",
+		"description": "合成重卡：MVU initvar 世界书、开场白补丁、多轮 JSONPatch 与状态栏占位符。",
+		"first_mes": "<raw-token>原始秘密</raw-token>\n<initvar>\n观测:\n  能见度: 低\n  信号: 等待\n</initvar>\n<StatusPlaceHolderImpl/>\n<UpdateVariable><JSONPatch>[{\"op\":\"replace\",\"path\":\"/round\",\"value\":2},{\"op\":\"replace\",\"path\":\"/灯塔/信号\",\"value\":\"已建立\"}]</JSONPatch></UpdateVariable>\n变量观测开始。",
+		"extensions": {
+			"regex_scripts": [
+				{
+					"id": "mvu-display-prompt",
+					"scriptName": "MVU 标记双向替换",
+					"findRegex": "/<raw-token>([\\s\\S]*?)<\\/raw-token>/g",
+					"replaceString": "<section class=\"heavy-probe\" id=\"mvu-probe\">MVU_DISPLAY：$1</section>",
+					"placement": [1, 2],
+					"disabled": false,
+					"markdownOnly": false,
+					"promptOnly": false
+				}
+			]
+		},
+		"character_book": {
+			"name": "MVU 初始化",
+			"entries": [
+				{
+					"id": 1,
+					"keys": ["InitVar"],
+					"comment": "[initvar]变量初始化",
+					"content": "{\"round\":1,\"灯塔\":{\"信号\":\"等待\"},\"背包\":[\"铜钥匙\",\"海图\"],\"同伴\":{\"林雪\":\"守夜人\"}}",
+					"constant": false,
+					"enabled": true
+				},
+				{
+					"id": 2,
+					"keys": ["灯塔"],
+					"comment": "灯塔变量说明",
+					"content": "MVU_LIGHTHOUSE_GUIDE：灯塔信号值只能是等待或已建立。",
+					"enabled": true
+				},
+				{
+					"id": 3,
+					"keys": ["档案"],
+					"comment": "档案变量说明",
+					"content": "MVU_ARCHIVE_GUIDE：round 随每份新档案递增。",
+					"enabled": true
+				}
+			]
+		}
+	}
+}

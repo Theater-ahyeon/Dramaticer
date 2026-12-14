@@ -1,0 +1,196 @@
+{
+	"spec": "chara_card_v2",
+	"spec_version": "2.0",
+	"data": {
+		"name": "雾港编年史家",
+		"description": "合成重卡：维护雾港全部地名、人物与航线档案。{{char}}会从世界书检索事实。",
+		"first_mes": "<raw-token>原始秘密</raw-token>\n雾港档案馆开门了，第一层灯塔档案等待调阅。",
+		"extensions": {
+			"regex_scripts": [
+				{
+					"id": "worldbook-display-prompt",
+					"scriptName": "档案标记双向替换",
+					"findRegex": "/<raw-token>([\\s\\S]*?)<\\/raw-token>/g",
+					"replaceString": "<section class=\"heavy-probe\" id=\"worldbook-probe\">档案已转换：$1</section>",
+					"placement": [1, 2],
+					"disabled": false,
+					"markdownOnly": false,
+					"promptOnly": false
+				}
+			]
+		},
+		"character_book": {
+			"name": "雾港长世界书",
+			"entries": [
+				{
+					"id": 1,
+					"keys": ["灯塔"],
+					"comment": "灯塔",
+					"content": "WORLDBOOK_LIGHTHOUSE：灯塔底层铁箱保存旧航道海图，钥匙由守夜人保管。",
+					"enabled": true
+				},
+				{
+					"id": 2,
+					"keys": ["档案"],
+					"comment": "档案",
+					"content": "WORLDBOOK_ARCHIVE：档案馆只允许持铜钥匙者调阅甲级柜。",
+					"enabled": true
+				},
+				{
+					"id": 3,
+					"keys": ["潮汐"],
+					"comment": "潮汐表",
+					"content": "大潮发生在凌晨三点，届时北堤会被海水淹没。",
+					"enabled": true
+				},
+				{
+					"id": 4,
+					"keys": ["钟楼"],
+					"comment": "钟楼",
+					"content": "钟楼第十三声钟响代表封港。",
+					"enabled": true
+				},
+				{
+					"id": 5,
+					"keys": ["海图"],
+					"comment": "海图",
+					"content": "旧海图用银粉标出暗礁，遇热会显现。",
+					"enabled": true
+				},
+				{
+					"id": 6,
+					"keys": ["铜钥匙"],
+					"comment": "铜钥匙",
+					"content": "K-77 铜钥匙能打开灯塔铁箱与档案馆甲级柜。",
+					"enabled": true
+				},
+				{
+					"id": 7,
+					"keys": ["守夜人"],
+					"comment": "守夜人",
+					"content": "守夜人每夜记录船只灯光，从不离港。",
+					"enabled": true
+				},
+				{
+					"id": 8,
+					"keys": ["码头"],
+					"comment": "码头",
+					"content": "三号码头只装卸没有报关的冷藏货。",
+					"enabled": true
+				},
+				{
+					"id": 9,
+					"keys": ["旅店"],
+					"comment": "旅店",
+					"content": "白鹭旅店二楼七号房长期无人入住。",
+					"enabled": true
+				},
+				{
+					"id": 10,
+					"keys": ["邮差"],
+					"comment": "邮差",
+					"content": "邮差把没有地址的信投入灯塔信箱。",
+					"enabled": true
+				},
+				{
+					"id": 11,
+					"keys": ["灯塔"],
+					"comment": "灯塔规则",
+					"content": "WORLDBOOK_RULE：查阅档案时必须先报出铜钥匙编号。",
+					"enabled": true
+				},
+				{
+					"id": 12,
+					"keys": ["档案"],
+					"comment": "档案规则",
+					"content": "档案内容不得带离档案馆。",
+					"enabled": true
+				},
+				{
+					"id": 13,
+					"keys": ["海鸥"],
+					"comment": "海鸥",
+					"content": "海鸥跟随载有银器的船只。",
+					"enabled": true
+				},
+				{
+					"id": 14,
+					"keys": ["雾笛"],
+					"comment": "雾笛",
+					"content": "雾笛连续短响三次表示发现漂流者。",
+					"enabled": true
+				},
+				{
+					"id": 15,
+					"keys": ["北堤"],
+					"comment": "北堤",
+					"content": "北堤尽头有废弃抽水站。",
+					"enabled": true
+				},
+				{
+					"id": 16,
+					"keys": ["抽水站"],
+					"comment": "抽水站",
+					"content": "抽水站地下二层仍能听见机器运转。",
+					"enabled": true
+				},
+				{
+					"id": 17,
+					"keys": ["灯塔"],
+					"comment": "灯塔历史",
+					"content": "灯塔建于四十年前，第一任守夜人失踪。",
+					"enabled": true
+				},
+				{
+					"id": 18,
+					"keys": ["档案"],
+					"comment": "档案历史",
+					"content": "档案馆由旧海关改建，墙内留有报关暗格。",
+					"enabled": true
+				},
+				{
+					"id": 19,
+					"keys": ["钟楼"],
+					"comment": "钟楼机械",
+					"content": "钟楼机芯缺少一枚黄铜齿轮。",
+					"enabled": true
+				},
+				{
+					"id": 20,
+					"keys": ["码头"],
+					"comment": "码头规则",
+					"content": "午夜后禁止船只离港。",
+					"enabled": true
+				},
+				{
+					"id": 21,
+					"keys": ["灯塔"],
+					"comment": "灯塔禁用条目",
+					"content": "DISABLED_WORLDBOOK_ENTRY",
+					"enabled": false
+				},
+				{
+					"id": 22,
+					"keys": ["潮汐"],
+					"comment": "潮汐附注",
+					"content": "退潮时石阶会露出旧时刻字。",
+					"enabled": true
+				},
+				{
+					"id": 23,
+					"keys": ["信箱"],
+					"comment": "信箱",
+					"content": "灯塔信箱里的信件按收件日期排列。",
+					"enabled": true
+				},
+				{
+					"id": 24,
+					"keys": ["铜钥匙"],
+					"comment": "钥匙附注",
+					"content": "钥匙柄内侧刻着守夜人的姓氏。",
+					"enabled": true
+				}
+			]
+		}
+	}
+}

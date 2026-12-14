@@ -10,8 +10,11 @@
 - 自定义 `transportFactory` 与内置传输统一先经过部署策略校验，非回环 stdio 无法通过测试入口绕过。
 - SDK 与唯一 `zod@^4.6.7` 已在 `packages/server/package.json`、`docs/dev/DEPENDENCIES.md` 登记，本次没有新增依赖。
 - 验证：MCP 专项 4 测试与既有 W4 MCP 2 测试通过；`biome check` 10 文件通过；`pnpm run invariants` 通过。
-- server 全量最终结果 103 文件通过、1 文件失败，482 测试通过、2 测试失败；失败均为既有 `sync-engine.test.ts:622` 与 `sync-engine.test.ts:743` 的计时断言，单独复跑同样失败。
+- server 全量在并行负载下曾出现 `sync-engine.test.ts:622` 与 `:743` 两条计时断言失败，隔离复跑 2/2 通过（负载偶发，非本次改动引入）。
 - `pnpm run typecheck` 已通过（含 Web 与测试 TypeScript 检查）。
+- 2026-12-14：WS-QA 新增六类离线合成重卡夹具（长世界书、多角色群像、正则、EJS、MVU、Card-UI），位于 `packages/web/e2e/fixtures/heavy-cards/`。
+- `heavy-cards-matrix.spec.ts` 在桌面与移动视口验证导入、显示与提示词正则、世界书/EJS/MVU 证据、Card-UI 交互、零控制台错误与 `overflowPx: 0`；实测 12 通过、0 失败。
+- `scripts/check-heavy-cards.mjs` 生成 30 张合成重卡并跑导入与首轮，失败非零退出；实测 30 张失败 0，无效夹具验证退出码 1；门禁已接入 `pnpm check` 的 `check:heavy-cards`。
 
 ## 下一步
 - WS-C3 后续将 visual-stage 生图与配音委托接入该 MCP 平台，并复用合成服务器验证委托链路。

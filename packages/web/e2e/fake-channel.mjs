@@ -256,8 +256,12 @@ const writerAttempts = new Map();
 function writerText(userText) {
 	const attempt = (writerAttempts.get(userText) ?? 0) + 1;
 	writerAttempts.set(userText, attempt);
+	const mvuUpdate = userText.includes("推进变量")
+		? '<UpdateVariable><JSONPatch>[{"op":"replace","path":"/round","value":3},{"op":"replace","path":"/灯塔/信号","value":"已建立"}]</JSONPatch></UpdateVariable>'
+		: "";
 	return [
 		`${userText}——第${attempt}次回应。`,
+		mvuUpdate,
 		"",
 		"<thinking>门后的脚步停顿了一下。</thinking>",
 		"",
