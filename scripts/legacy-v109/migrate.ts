@@ -1,9 +1,12 @@
 import { randomUUID } from "node:crypto";
 import {
-	cpSync,
+	constants,
+	copyFileSync,
 	existsSync,
 	linkSync,
 	mkdirSync,
+	readdirSync,
+	realpathSync,
 	rmSync,
 	statSync,
 	unlinkSync,
@@ -246,6 +249,36 @@ function removeTemporary(path: string): void {
 	}
 }
 
+/**
+ * 显式递归解引用复制媒体目录，避免 Node 22 下 `cpSync(..., { dereference: true })`
+ * 在 Linux 上保留目录符号链接的回归缺陷（nodejs/node#59168）。
+ */
+function copyDereferencedDirectory(
+	sourceDir: string,
+	targetDir: string,
+	ancestors: ReadonlySet<string> = new Set(),
+): void {
+	const realSource = realpathSync(sourceDir);
+	if (ancestors.has(realSource)) {
+		throw new Error(`媒体目录存在符号链接循环：${sourceDir}`);
+	}
+	const nextAncestors = new Set(ancestors);
+	nextAncestors.add(realSource);
+	mkdirSync(targetDir, { recursive: true });
+	for (const name of readdirSync(sourceDir)) {
+		const srcPath = join(sourceDir, name);
+		const dstPath = join(targetDir, name);
+		const st = statSync(srcPath);
+		if (st.isDirectory()) {
+			copyDereferencedDirectory(srcPath, dstPath, nextAncestors);
+		} else if (st.isFile()) {
+			copyFileSync(srcPath, dstPath, constants.COPYFILE_EXCL);
+		} else {
+			throw new Error(`媒体目录包含不支持的条目类型：${srcPath}`);
+		}
+	}
+}
+
 export function migrateLegacyDatabase(
 	input: string,
 	output: string,
@@ -309,12 +342,7 @@ export function migrateLegacyDatabase(
 		if (hasSourceMedia) {
 			mkdirSync(targetMediaDir);
 			mediaCreated = true;
-			cpSync(sourceMediaDir, targetMediaDir, {
-				recursive: true,
-				dereference: true,
-				force: false,
-				errorOnExist: true,
-			});
+			copyDereferencedDirectory(sourceMediaDir, targetMediaDir);
 		}
 		const verification = openSqliteDatabase(targetPath, { readonly: true });
 		try {

@@ -8,7 +8,7 @@
 - `packages/core/src/storage/schema.ts` 仅扩展 V1 `image_workflows.kind` 为 `comfyui/novelai/openai/mcp`，canon 扩展表与其余冻结 DDL 保持不变；旧 v110 链未恢复。
 - `media-workflow-migration.test.ts` 改为验证 V1 新库、四种 kind、非法 kind 拒绝与 `node_images` 外键；`core-db-schema.test.ts` 同步登记该项有意结构差异。
 - H5 使用真实合成 MCP 会话完成视觉 DNA 更新、生图、`media_blobs` 入库、按段配音与三次工具调用 Trace。
-- 修复 `live-wiring-gate.test.ts` 夹具路径以匹配 `packages/media-runtime/src/` 迁移。
+- 修复 `live-wiring-gate.test.ts` 夹具路径以匹配 `packages/media-runtime/src/` 迁移；修复 `scripts/legacy-v109/migrate.ts` 显式递归解引用媒体目录，绕过 Node 22 Linux 下 `cpSync({ dereference: true })` 保留符号链接的回归。
 - 验证：`invariants`、`typecheck`、Biome（1844 文件）、`test`（514 文件 / 3717 用例通过，9 个 `.live.test.ts` 跳过）、`build`、`scripts:loadable`（9 文件）、`check:heavy-cards`（30/30）、`check-visual-stage-budget`（2435/2500）、`repro-findings`（全通过）均退出 0；首屏 JS 122.3/200 KB、CSS 6.0/14 KB、总 CSS 14.4/38 KB、Play 分包 45.6/55 KB、字体 0。
 - 浏览器实测已开启视觉舞台与 MCP 模块，MCP 生图表单和配音服务器/工具选择均正常显示。
 

@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import {
 	copyFileSync,
 	existsSync,
+	lstatSync,
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
@@ -385,6 +386,14 @@ describe("迁移失败与比较器反例", () => {
 			embeddingDimensions: LEGACY_EMBEDDING_DIMENSIONS,
 		});
 		writeFileSync(join(external, "linked.bin"), "after");
+		expect(lstatSync(join(outputDir, "media", "linked")).isSymbolicLink()).toBe(
+			false,
+		);
+		expect(
+			lstatSync(
+				join(outputDir, "media", "linked", "linked.bin"),
+			).isSymbolicLink(),
+		).toBe(false);
 		expect(
 			readFileSync(join(outputDir, "media", "linked", "linked.bin"), "utf8"),
 		).toBe("before");
