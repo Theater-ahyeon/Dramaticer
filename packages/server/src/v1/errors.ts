@@ -8,12 +8,17 @@ export class V1HttpError extends Error {
 	readonly code: ApiErrorCode;
 	readonly details: unknown;
 	readonly retryable: boolean;
+	readonly retryAfterSeconds: number | null;
 
 	constructor(
 		status: number,
 		code: ApiErrorCode,
 		message: string,
-		options: { readonly details?: unknown; readonly retryable?: boolean } = {},
+		options: {
+			readonly details?: unknown;
+			readonly retryable?: boolean;
+			readonly retryAfterSeconds?: number;
+		} = {},
 	) {
 		super(message);
 		this.name = "V1HttpError";
@@ -21,6 +26,7 @@ export class V1HttpError extends Error {
 		this.code = code;
 		this.details = options.details;
 		this.retryable = options.retryable ?? false;
+		this.retryAfterSeconds = options.retryAfterSeconds ?? null;
 	}
 }
 
@@ -51,7 +57,9 @@ export function sendV1Error(
 	};
 	sendJson(res, error.status, body, {
 		"X-Request-Id": requestId,
-		...(error.retryable ? { "Retry-After": "1" } : {}),
+		...(error.retryable
+			? { "Retry-After": String(error.retryAfterSeconds ?? 1) }
+			: {}),
 	});
 }
 

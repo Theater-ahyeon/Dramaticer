@@ -24,6 +24,22 @@ export interface IdempotencyStoreOptions {
 	readonly maxEntries?: number;
 }
 
+/** 幂等存储契约；内存实现同步，Postgres 实现返回 Promise，调用方统一 await。 */
+export interface IdempotencyStore {
+	begin(
+		scope: string,
+		key: string,
+		requestHash: string,
+	): IdempotencyBegin | Promise<IdempotencyBegin>;
+	complete(
+		scope: string,
+		key: string,
+		responseStatus: number,
+		responseBody: unknown,
+	): void | Promise<void>;
+	fail(scope: string, key: string): void | Promise<void>;
+}
+
 const KEY_PATTERN = /^[A-Za-z0-9._:-]{1,200}$/;
 
 export function assertIdempotencyKey(key: string): string {
@@ -61,7 +77,7 @@ export function stableStringify(value: unknown): string {
  * 内存幂等存储：本地与单实例使用；生产以控制面 `idempotency_keys` 表实现同一语义。
  * 同 key 并发请求会得到 409，而不是重复执行写操作。
  */
-export class InMemoryIdempotencyStore {
+export class InMemoryIdempotencyStore implements IdempotencyStore {
 	readonly #records = new Map<string, IdempotencyRecord>();
 	readonly #now: () => number;
 	readonly #ttlMs: number;

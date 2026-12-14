@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { accessSync, constants as fsConstants, mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { V1Ready } from "@dramaticer/protocol";
+import { type LoginRateLimiter, createLoginRateLimiter } from "../auth.js";
 import {
 	ControlPlaneAuth,
 	type ControlPlaneStore,
@@ -16,7 +17,10 @@ import {
 } from "../observability/telemetry.js";
 import { LocalObjectStore, type ObjectStore } from "../storage/object-store.js";
 import { S3ObjectStore } from "../storage/s3-object-store.js";
-import { InMemoryIdempotencyStore } from "./idempotency.js";
+import {
+	type IdempotencyStore,
+	InMemoryIdempotencyStore,
+} from "./idempotency.js";
 
 export interface V1RuntimeOptions {
 	readonly dataDir: string;
@@ -25,7 +29,8 @@ export interface V1RuntimeOptions {
 	readonly telemetry?: Telemetry;
 	readonly objectStore?: ObjectStore;
 	readonly queue?: JobQueue;
-	readonly idempotency?: InMemoryIdempotencyStore;
+	readonly idempotency?: IdempotencyStore;
+	readonly loginLimiter?: LoginRateLimiter;
 	readonly version?: string;
 	readonly now?: () => number;
 	readonly maxJsonBodyBytes?: number;
@@ -45,7 +50,8 @@ export interface V1Runtime {
 	readonly objects: ObjectStore;
 	readonly telemetry: Telemetry;
 	readonly queue: JobQueue;
-	readonly idempotency: InMemoryIdempotencyStore;
+	readonly idempotency: IdempotencyStore;
+	readonly loginLimiter: LoginRateLimiter;
 	ready(): Promise<V1Ready>;
 	close(): Promise<void>;
 }
@@ -123,6 +129,7 @@ export function createV1Runtime(options: V1RuntimeOptions): V1Runtime {
 		});
 	const idempotency =
 		options.idempotency ?? new InMemoryIdempotencyStore({ now });
+	const loginLimiter = options.loginLimiter ?? createLoginRateLimiter({ now });
 	const version = options.version ?? env.DRAMATICER_VERSION ?? "0.1.0";
 	const startedAt = now();
 
@@ -139,6 +146,7 @@ export function createV1Runtime(options: V1RuntimeOptions): V1Runtime {
 		telemetry,
 		queue,
 		idempotency,
+		loginLimiter,
 		async ready(): Promise<V1Ready> {
 			const checks: { name: string; ok: boolean; detail?: string }[] = [];
 			try {
