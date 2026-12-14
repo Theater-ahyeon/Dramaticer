@@ -462,3 +462,45 @@ export function buildOpenApiDocument(
 }
 
 export type V1SchemaName = keyof typeof SCHEMAS;
+
+export interface OpenApiOperationSummary {
+	readonly method: string;
+	readonly path: string;
+	readonly requiresAuth: boolean;
+}
+
+const HTTP_METHODS = new Set([
+	"get",
+	"put",
+	"post",
+	"delete",
+	"patch",
+	"head",
+	"options",
+]);
+
+/** 文档中的所有操作；用于与路由表做一致性测试，避免手写文档漂移。 */
+export function listOpenApiOperations(
+	version = "0.1.0",
+): readonly OpenApiOperationSummary[] {
+	const document = buildOpenApiDocument(version);
+	const operations: OpenApiOperationSummary[] = [];
+	for (const [path, item] of Object.entries(document.paths)) {
+		if (typeof item !== "object" || item === null) continue;
+		for (const [method, operation] of Object.entries(
+			item as Record<string, unknown>,
+		)) {
+			if (!HTTP_METHODS.has(method)) continue;
+			const security =
+				typeof operation === "object" && operation !== null
+					? (operation as { security?: readonly unknown[] }).security
+					: undefined;
+			operations.push({
+				method: method.toUpperCase(),
+				path,
+				requiresAuth: Array.isArray(security) && security.length > 0,
+			});
+		}
+	}
+	return operations;
+}
