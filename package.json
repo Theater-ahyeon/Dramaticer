@@ -34,7 +34,8 @@
 		"package:android": "node scripts/package-android.mjs",
 		"package:all": "node scripts/package-all.mjs",
 		"commits": "node scripts/check-commit-discipline.mjs",
-		"check": "pnpm run invariants && pnpm run typecheck && pnpm run lint && pnpm run test && pnpm run commits"
+		"scripts:loadable": "node scripts/check-scripts-loadable.mjs",
+		"check": "pnpm run invariants && pnpm run typecheck && pnpm run lint && pnpm run test && pnpm run commits && pnpm run scripts:loadable"
 	},
 	"devDependencies": {
 		"@biomejs/biome": "^1.9.4",
