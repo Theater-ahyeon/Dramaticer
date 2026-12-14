@@ -1,17 +1,21 @@
 import {
 	closeSync,
 	createReadStream,
+	createWriteStream,
 	existsSync,
 	mkdirSync,
+	mkdtempSync,
 	openSync,
 	readdirSync,
+	rmSync,
 	statSync,
 	writeSync,
 } from "node:fs";
-import type { ServerResponse } from "node:http";
+import { tmpdir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
-import { Readable } from "node:stream";
-import { crc32, createDeflateRaw } from "node:zlib";
+import { Readable, Transform, type Writable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import { crc32, createDeflateRaw, deflateRawSync } from "node:zlib";
 import {
 	MAX_BACKUP_ARCHIVE_UNCOMPRESSED_BYTES,
 	assertSafeArchiveEntryPath,
@@ -73,7 +77,7 @@ function toDosDateTime(date: Date): {
 	return { dosTime, dosDate };
 }
 
-function waitForDrainOrClose(res: ServerResponse): Promise<void> {
+function waitForDrainOrClose(res: Writable): Promise<void> {
 	if (res.destroyed || res.writableEnded) {
 		return Promise.reject(new Error("客户端已中断备份流下载"));
 	}
@@ -101,10 +105,7 @@ function waitForDrainOrClose(res: ServerResponse): Promise<void> {
 	});
 }
 
-async function writeResChunk(
-	res: ServerResponse,
-	chunk: Buffer,
-): Promise<void> {
+async function writeResChunk(res: Writable, chunk: Buffer): Promise<void> {
 	if (res.destroyed || res.writableEnded) {
 		throw new Error("客户端已中断备份流下载");
 	}
@@ -114,7 +115,7 @@ async function writeResChunk(
 }
 
 export async function streamFileToResponse(
-	res: ServerResponse,
+	res: Writable,
 	filePath: string,
 ): Promise<void> {
 	const stream = createReadStream(filePath, {
@@ -137,7 +138,7 @@ export async function streamFileToResponse(
  * 每次仅持有 64 KiB 读缓冲与压缩块，避免整包入内存。
  */
 export async function streamZipArchive(
-	res: ServerResponse,
+	res: Writable,
 	entries: readonly ZipStreamEntry[],
 ): Promise<void> {
 	let offset = 0;
@@ -159,66 +160,70 @@ export async function streamZipArchive(
 
 	for (const entry of entries) {
 		const nameBytes = Buffer.from(entry.archivePath, "utf8");
-		const flags = 0x0808;
+		const flags = 0x0800;
 		const method = 8;
 		const { dosTime, dosDate } = toDosDateTime(entry.mtime);
 		const localHeaderOffset = offset;
-
-		const lfh = Buffer.allocUnsafe(30);
-		lfh.writeUInt32LE(0x04034b50, 0);
-		lfh.writeUInt16LE(20, 4);
-		lfh.writeUInt16LE(flags, 6);
-		lfh.writeUInt16LE(method, 8);
-		lfh.writeUInt16LE(dosTime, 10);
-		lfh.writeUInt16LE(dosDate, 12);
-		lfh.writeUInt32LE(0, 14);
-		lfh.writeUInt32LE(0, 18);
-		lfh.writeUInt32LE(0, 22);
-		lfh.writeUInt16LE(nameBytes.length, 26);
-		lfh.writeUInt16LE(0, 28);
-		await write(lfh);
-		await write(nameBytes);
-
-		const deflate = createDeflateRaw({ level: 6 });
-		const source =
-			entry.filePath !== undefined
-				? createReadStream(entry.filePath, {
-						highWaterMark: STREAM_CHUNK_BYTES,
-					})
-				: Readable.from([entry.content ?? Buffer.alloc(0)]);
 		let crc = 0;
 		let uncompressedSize = 0;
 		let compressedSize = 0;
-		source.on("data", (rawChunk: Buffer | string) => {
-			const buf = Buffer.isBuffer(rawChunk)
-				? rawChunk
-				: Buffer.from(rawChunk, "utf8");
-			crc = crc32(buf, crc);
-			uncompressedSize += buf.length;
-		});
-		source.on("error", (err: unknown) => {
-			deflate.destroy(err instanceof Error ? err : new Error(String(err)));
-		});
-		source.pipe(deflate);
+		let compressedPath: string | null = null;
+		let compressedContent: Buffer | null = null;
+		let tempDir: string | null = null;
 		try {
-			for await (const deflated of deflate) {
-				const out = Buffer.isBuffer(deflated)
-					? deflated
-					: Buffer.from(deflated as Uint8Array);
-				compressedSize += out.length;
-				await write(out);
+			if (entry.filePath !== undefined) {
+				// 先压缩到临时文件，使本地文件头能携带真实长度，避免流式解压扫描数据描述符签名。
+				tempDir = mkdtempSync(join(tmpdir(), "dramaticer-zip-"));
+				compressedPath = join(tempDir, "entry.deflate");
+				const source = createReadStream(entry.filePath, {
+					highWaterMark: STREAM_CHUNK_BYTES,
+				});
+				const meter = new Transform({
+					transform(chunk: Buffer, _encoding, callback) {
+						crc = crc32(chunk, crc);
+						uncompressedSize += chunk.length;
+						callback(null, chunk);
+					},
+				});
+				await pipeline(
+					source,
+					meter,
+					createDeflateRaw({ level: 6 }),
+					createWriteStream(compressedPath),
+				);
+				compressedSize = statSync(compressedPath).size;
+			} else {
+				compressedContent = entry.content ?? Buffer.alloc(0);
+				crc = crc32(compressedContent);
+				uncompressedSize = compressedContent.length;
+				const deflated = deflateRawSync(compressedContent, { level: 6 });
+				compressedSize = deflated.length;
+				compressedContent = deflated;
+			}
+
+			const lfh = Buffer.allocUnsafe(30);
+			lfh.writeUInt32LE(0x04034b50, 0);
+			lfh.writeUInt16LE(20, 4);
+			lfh.writeUInt16LE(flags, 6);
+			lfh.writeUInt16LE(method, 8);
+			lfh.writeUInt16LE(dosTime, 10);
+			lfh.writeUInt16LE(dosDate, 12);
+			lfh.writeUInt32LE(crc >>> 0, 14);
+			lfh.writeUInt32LE(compressedSize >>> 0, 18);
+			lfh.writeUInt32LE(uncompressedSize >>> 0, 22);
+			lfh.writeUInt16LE(nameBytes.length, 26);
+			lfh.writeUInt16LE(0, 28);
+			await write(lfh);
+			await write(nameBytes);
+			if (compressedPath !== null) {
+				await streamFileToResponse(res, compressedPath);
+				offset += compressedSize;
+			} else if (compressedContent !== null) {
+				await write(compressedContent);
 			}
 		} finally {
-			source.destroy();
-			deflate.destroy();
+			if (tempDir !== null) rmSync(tempDir, { recursive: true, force: true });
 		}
-
-		const dd = Buffer.allocUnsafe(16);
-		dd.writeUInt32LE(0x08074b50, 0);
-		dd.writeUInt32LE(crc >>> 0, 4);
-		dd.writeUInt32LE(compressedSize >>> 0, 8);
-		dd.writeUInt32LE(uncompressedSize >>> 0, 12);
-		await write(dd);
 
 		centralRecords.push({
 			nameBytes,
@@ -287,6 +292,7 @@ export async function extractStreamingZipArchive(
 ): Promise<StreamingZipRestoreResult> {
 	const openFiles = new Set<number>();
 	const activeFiles = new Set<UnzipFile>();
+
 	const seenEntries = new Set<string>();
 	const manifestChunks: Buffer[] = [];
 	let manifestSize = 0;

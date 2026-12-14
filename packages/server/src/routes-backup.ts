@@ -27,6 +27,7 @@ import type {
 	SafetySnapshotsListView,
 } from "@dramaticer/protocol";
 import { HttpError, sendJson } from "./http.js";
+import { toRestoreError } from "./restore-errors.js";
 import { fieldError, requireMethod, toBadRequest } from "./routes-common.js";
 import type { ApiRouteOptions } from "./routes.js";
 import { SANDBOX_ASSETS_SUBDIR } from "./sandbox-assets.js";
@@ -489,18 +490,13 @@ export async function handleBackupRoute(
 				renameSync(uploadPath, candidateDbPath);
 			} else if (isZipBytes(header)) {
 				kind = "full";
-				let extracted: StreamingZipRestoreResult;
-				try {
-					extracted = await extractStreamingZipArchive(
-						uploadPath,
-						candidateDbPath,
-						tmpDir,
-						options.mediaDir !== undefined &&
-							resolve(options.mediaDir) !== resolve(options.imagesMediaDir),
-					);
-				} catch (error) {
-					throw toBadRequest(error, "backup");
-				}
+				const extracted = await extractStreamingZipArchive(
+					uploadPath,
+					candidateDbPath,
+					tmpDir,
+					options.mediaDir !== undefined &&
+						resolve(options.mediaDir) !== resolve(options.imagesMediaDir),
+				);
 				stagedImagesDir = extracted.stagedImagesDir;
 				stagedMediaDir = extracted.stagedMediaDir;
 				restoredMediaFiles = extracted.restoredMediaFiles;
@@ -524,17 +520,12 @@ export async function handleBackupRoute(
 			}
 
 			const safetyPath = `${options.store.getDatabasePath()}.pre-restore-${Date.now()}.sqlite.bak`;
-			let swapResult: {
-				readonly schemaVersion: number;
-				readonly bumpedStoryIds: readonly string[];
-			};
-			try {
-				swapResult = options.store.replaceDatabaseFromFile(candidateDbPath, {
+			const swapResult = options.store.replaceDatabaseFromFile(
+				candidateDbPath,
+				{
 					preRestoreBackupPath: safetyPath,
-				});
-			} catch (error) {
-				throw toBadRequest(error, "backup");
-			}
+				},
+			);
 
 			const swaps: MediaSwapHandle[] = [];
 			try {
@@ -575,6 +566,8 @@ export async function handleBackupRoute(
 			};
 			sendJson(res, 200, result);
 			return true;
+		} catch (error) {
+			throw toRestoreError(error);
 		} finally {
 			if (options.maintenanceState) options.maintenanceState.restoring = false;
 			options.scheduler?.resume();

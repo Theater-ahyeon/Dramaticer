@@ -1,35 +1,22 @@
-import { randomBytes } from "node:crypto";
 import {
 	closeSync,
-	createReadStream,
 	createWriteStream,
 	existsSync,
 	mkdirSync,
-	mkdtempSync,
 	openSync,
 	readFileSync,
 	readdirSync,
-	rmSync,
 	statSync,
 	writeFileSync,
 } from "node:fs";
-import { type ServerResponse, request as httpRequest } from "node:http";
+import { request as httpRequest } from "node:http";
 import { join } from "node:path";
-import { Readable } from "node:stream";
-import { finished, pipeline } from "node:stream/promises";
+import { finished } from "node:stream/promises";
 import { setImmediate } from "node:timers/promises";
 import {
 	ALL_STORY_REVISION_KEYS,
 	LATEST_SCHEMA_VERSION,
-	type LlmChannelsConfig,
-	type LlmRequest,
-	type LlmResult,
-	type LlmStream,
-	type LlmStreamEvent,
-	type LlmStreamingClient,
-	createBackgroundJobRegistry,
 	createBackupArchive,
-	emptyHostExtensions,
 	readBackupArchive,
 	validateSqliteBackupFile,
 } from "@dramaticer/core";
@@ -42,239 +29,15 @@ import type {
 	StoryStagePanelsResponse,
 	StoryView,
 } from "@dramaticer/protocol";
-import { describe, expect, it, onTestFinished } from "vitest";
-import { type RunningServer, startServer } from "../src/index.js";
+import { describe, expect, it } from "vitest";
 import { BACKUP_RESTORE_MAX_BODY_BYTES } from "../src/routes-backup.js";
 import { streamZipArchive } from "../src/zip-stream.js";
-
-const USAGE = {
-	promptTokens: 5,
-	completionTokens: 5,
-	totalTokens: 10,
-	reasoningTokens: 0,
-	cachedTokens: 0,
-};
-
-function makeTempDir(prefix: string): string {
-	const dir = mkdtempSync(join(import.meta.dirname, prefix));
-	onTestFinished(() => {
-		rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
-	});
-	return dir;
-}
-
-function fakeChannelsConfig(): LlmChannelsConfig {
-	return {
-		channels: new Map([
-			[
-				"fake",
-				{
-					id: "fake",
-					api: "openai-completions",
-					baseUrl: "http://127.0.0.1:9",
-					apiKey: "",
-					requestsPerMinute: 0,
-					maxRetries: 0,
-					retryBaseDelayMs: 0,
-					timeoutMs: 2_000,
-					cacheRetention: "none",
-				},
-			],
-		]),
-		models: new Map([
-			[
-				"main",
-				{
-					alias: "main",
-					id: "fake-model",
-					contextWindow: 8_192,
-					maxTokens: 1_024,
-					reasoning: false,
-					enabled: true,
-					channels: ["fake"],
-					tools: null,
-					probe: null,
-				},
-			],
-		]),
-		roles: new Map<"writer" | "settler" | "planner" | "judge", string>([
-			["writer", "main"],
-		]),
-		embeddings: new Map(),
-		reranker: null,
-	};
-}
-
-class ControllableClient implements LlmStreamingClient {
-	private gate: Promise<void> | null = null;
-	private releaseGate: (() => void) | null = null;
-
-	armPause(): Promise<void> {
-		let notifyStarted!: () => void;
-		const started = new Promise<void>((resolve) => {
-			notifyStarted = resolve;
-		});
-		this.gate = new Promise<void>((resolve) => {
-			this.releaseGate = resolve;
-		});
-		this.onRequest = notifyStarted;
-		return started;
-	}
-
-	private onRequest: (() => void) | null = null;
-
-	release(): void {
-		this.releaseGate?.();
-		this.gate = null;
-		this.releaseGate = null;
-	}
-
-	async complete(_request: LlmRequest): Promise<LlmResult> {
-		this.onRequest?.();
-		this.onRequest = null;
-		if (this.gate !== null) await this.gate;
-		return {
-			text: "新落成的回响。",
-			reasoning: "",
-			toolCalls: [],
-			finishReason: "stop",
-			stopReason: "stop",
-			model: "fake-model",
-			channel: "fake",
-			usage: USAGE,
-			raw: null,
-			cached: false,
-			attempts: 1,
-			rounds: 1,
-			truncation: null,
-			continuation: null,
-		};
-	}
-
-	stream(request: LlmRequest): LlmStream {
-		let done = false;
-		const resultPromise = this.complete(request);
-		const stream: LlmStream & AsyncIterator<LlmStreamEvent> = {
-			[Symbol.asyncIterator]() {
-				return stream;
-			},
-			async next(): Promise<IteratorResult<LlmStreamEvent>> {
-				if (done) return { done: true, value: undefined };
-				const res = await resultPromise;
-				done = true;
-				return { done: false, value: { type: "text_delta", delta: res.text } };
-			},
-			async result() {
-				return resultPromise;
-			},
-		};
-		return stream;
-	}
-}
-
-async function startBackupTestServer(opts?: {
-	readonly disableStExtensions?: boolean;
-	readonly client?: ControllableClient;
-}): Promise<{
-	readonly dir: string;
-	readonly dbPath: string;
-	readonly imagesMediaDir: string;
-	readonly mediaDir: string;
-	readonly server: RunningServer;
-	readonly url: string;
-	readonly client: ControllableClient;
-}> {
-	const dir = makeTempDir(".tmp-backup-srv-");
-	const webRoot = join(dir, "web");
-	const dbPath = join(dir, "story.db");
-	const imagesMediaDir = join(dir, "images");
-	const mediaDir = join(dir, "media");
-	mkdirSync(webRoot, { recursive: true });
-	mkdirSync(imagesMediaDir, { recursive: true });
-	mkdirSync(mediaDir, { recursive: true });
-	writeFileSync(
-		join(webRoot, "index.html"),
-		"<!doctype html><title>test</title>",
-	);
-	const client = opts?.client ?? new ControllableClient();
-
-	const server = await startServer({
-		dbPath,
-		webRoot,
-		host: "127.0.0.1",
-		port: 0,
-		password: null,
-		mediaDir,
-		log: () => undefined,
-		images: {
-			path: join(dir, "images.yaml"),
-			mediaDir: imagesMediaDir,
-		},
-		...(opts?.disableStExtensions ? { extensions: emptyHostExtensions() } : {}),
-		channels: {
-			load: async () => fakeChannelsConfig(),
-			createClient: () => client,
-			createBackgroundRegistry: () => createBackgroundJobRegistry({}),
-		},
-	});
-	onTestFinished(() => server.close());
-	return {
-		dir,
-		dbPath,
-		imagesMediaDir,
-		mediaDir,
-		server,
-		url: server.origin,
-		client,
-	};
-}
-
-async function postFileStream(
-	url: string,
-	filePath: string,
-): Promise<{ readonly status: number; readonly body: string }> {
-	const parsedUrl = new URL(`${url}/api/restore`);
-	const { promise, resolve, reject } = Promise.withResolvers<{
-		status: number;
-		body: string;
-	}>();
-	const req = httpRequest(
-		{
-			hostname: parsedUrl.hostname,
-			port: Number(parsedUrl.port),
-			path: parsedUrl.pathname,
-			method: "POST",
-			headers: { "content-type": "application/zip" },
-		},
-		(res) => {
-			let body = "";
-			res.setEncoding("utf8");
-			res.on("data", (chunk: string) => {
-				body += chunk;
-			});
-			res.on("end", () => {
-				resolve({ status: res.statusCode ?? 0, body });
-			});
-			res.on("error", reject);
-		},
-	);
-	req.on("error", reject);
-	void pipeline(createReadStream(filePath), req).catch(reject);
-	return promise;
-}
-
-async function createRandomFile(
-	filePath: string,
-	sizeBytes: number,
-): Promise<void> {
-	const chunkBytes = 64 * 1024;
-	async function* chunks(): AsyncGenerator<Buffer> {
-		for (let remaining = sizeBytes; remaining > 0; remaining -= chunkBytes) {
-			yield randomBytes(Math.min(chunkBytes, remaining));
-		}
-	}
-	await pipeline(Readable.from(chunks()), createWriteStream(filePath));
-}
+import {
+	ControllableClient,
+	createRandomFile,
+	postFileStream,
+	startBackupTestServer,
+} from "./backup-restore-test-helpers.js";
 
 describe("Ticket 05 Server：备份恢复、舞台面板、统一玩家人设与开放故事包", () => {
 	it("GET /api/backup/status 与 light/full 导出 + 409 活跃阻断 + 原子恢复与媒体替换 + 修订刷新", async () => {
@@ -504,7 +267,12 @@ describe("Ticket 05 Server：备份恢复、舞台面板、统一玩家人设与
 					method: "POST",
 					body: fullBytes,
 				});
-				expect(failRes.status).toBe(500);
+				const failBody = (await failRes.json()) as {
+					error: { code: string; message: string };
+				};
+				expect(failRes.status, JSON.stringify(failBody)).toBe(500);
+				expect(failBody.error.code).toBe("internal");
+				expect(failBody.error.message).toMatch(/EPERM|EBUSY|EACCES/);
 				// 第一步 imagesMediaDir 必须回滚为交换前的内容（images-v2），而非被清理删掉备份
 				expect(
 					readFileSync(
@@ -657,7 +425,7 @@ describe("Ticket 05 Server：备份恢复、舞台面板、统一玩家人设与
 		await createRandomFile(largeMediaPath, largeMediaBytes);
 		const zipPath = join(dir, "large-backup.zip");
 		const zipOutput = createWriteStream(zipPath);
-		await streamZipArchive(zipOutput as unknown as ServerResponse, [
+		await streamZipArchive(zipOutput, [
 			{
 				archivePath: "database.sqlite",
 				filePath: databasePath,
@@ -706,11 +474,14 @@ describe("Ticket 05 Server：备份恢复、舞台面板、统一玩家人设与
 			sampling = false;
 			await sampler;
 		}
-		expect(response.status).toBe(200);
+		expect(response.status, response.body).toBe(200);
 		const restored = JSON.parse(response.body) as RestoreResult;
 		expect(restored.ok).toBe(true);
 		expect(restored.kind).toBe("full");
+		expect(restored.schemaVersion).toBe(LATEST_SCHEMA_VERSION);
 		expect(restored.restoredMediaFiles).toBe(1);
+		expect(restored.preRestoreSafetyPath).not.toBeNull();
+		expect(existsSync(restored.preRestoreSafetyPath ?? "")).toBe(true);
 		expect(statSync(join(imagesMediaDir, "large-media.bin")).size).toBe(
 			largeMediaBytes,
 		);
