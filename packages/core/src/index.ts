@@ -63,6 +63,7 @@ export * from "./serial/index.js";
 export * from "./settings/index.js";
 export * from "./state.js";
 export { LATEST_SCHEMA_VERSION } from "./store/migrations.js";
+export * from "./store/tenant-data.js";
 export * from "./store/revisions.js";
 export * from "./store/settings.js";
 export * from "./store/story-media.js";

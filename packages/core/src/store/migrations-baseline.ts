@@ -6,6 +6,7 @@ import {
 	STORY_PURGE_GUARD_BASELINE_STATEMENTS,
 	SYNC_OPLOG_BASELINE_STATEMENTS,
 } from "./migrations-v100.js";
+import { TENANT_PLATFORM_BASELINE_STATEMENTS } from "./migrations-v110.js";
 
 export const BASELINE_HEAD_STATEMENTS: readonly string[] = [
 	"CREATE TABLE stories (id TEXT PRIMARY KEY, title TEXT NOT NULL, created_at TEXT NOT NULL, head_node_id TEXT REFERENCES nodes(id), archived_at TEXT, head_revision INTEGER NOT NULL DEFAULT 0 CHECK (head_revision >= 0), card_id TEXT, edit_revision INTEGER NOT NULL DEFAULT 0 CHECK (edit_revision >= 0)) STRICT",
@@ -307,5 +308,6 @@ export function buildBaselineStatements(
 		...ASSET_TABLE_BASELINE_STATEMENTS,
 		...SYNC_OPLOG_BASELINE_STATEMENTS,
 		...STORY_PURGE_GUARD_BASELINE_STATEMENTS,
+		...TENANT_PLATFORM_BASELINE_STATEMENTS,
 	];
 }
