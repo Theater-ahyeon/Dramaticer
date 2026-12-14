@@ -26,7 +26,7 @@ import {
 const repoRoot = fileURLToPath(new URL("../../../../", import.meta.url));
 
 const USAGE = [
-	"用法：pnpm --filter @dramaticer/st-compat turn-mode-compare --db <path> --story <id> --messages <path> --instrument <path> [选项]",
+	"用法：pnpm --filter @dramaticer/eval turn-mode-compare --db <path> --story <id> --messages <path> --instrument <path> [选项]",
 	"",
 	"在同一批分支点与同一串玩家消息上分别跑快速、规划与深度，比较胜率、矛盾率、每楼调用数与等待时间。裁判必须先通过 G0 才会开始运行。",
 	"",

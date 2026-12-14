@@ -155,6 +155,8 @@ export interface R6ReplayOptions {
 	readonly sourceDbPath: string;
 	readonly stories: readonly string[];
 	readonly dir: string;
+	/** A/A 样本输出位置。 */
+	readonly aaSamplesPath: string;
 	readonly writer: {
 		readonly client: LlmStreamingClient;
 		readonly model: string;
@@ -346,11 +348,7 @@ export async function runR6Replay(
 		}
 	}
 	const points = stories.flatMap((story) => planned.planned.get(story) ?? []);
-	await writeAaSamples(
-		path.join(options.dir, "aa-samples.jsonl"),
-		points,
-		runs,
-	);
+	await writeAaSamples(options.aaSamplesPath, points, runs);
 	return {
 		format: R6_REPLAY_FORMAT,
 		gateVersion: R6_GATE_VERSION,

@@ -19,7 +19,7 @@ import {
 const repoRoot = fileURLToPath(new URL("../../../../", import.meta.url));
 
 const USAGE = [
-	"用法：pnpm --filter @dramaticer/st-compat r6-instrument --aa <path> [选项]",
+	"用法：pnpm --filter @dramaticer/eval r6-instrument --aa <path> [选项]",
 	"",
 	"跑 G0 的两件仪器：A/A 检验（种子 1 与种子 2 的两次生成）与 F0-T03 的真人标注配对。",
 	"",

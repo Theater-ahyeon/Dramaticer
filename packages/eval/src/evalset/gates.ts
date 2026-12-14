@@ -348,7 +348,7 @@ export function evaluateR6Gates(input: R6GateInput): R6GateReport {
 		withInstrument(instrumentValid, evaluateReplay(input.replay)),
 		evaluateSimilarity("G2", "重复度", input.repetition, "repetition"),
 		evaluateSimilarity("G3", "推进度", input.progression, "progression"),
-		evaluateContradiction(input.contradiction),
+		evaluateR6ContradictionGate(input.contradiction),
 		withInstrument(instrumentValid, evaluateDeep(input.deep)),
 		evaluatePreference(input.preference),
 	];
@@ -838,7 +838,9 @@ function evaluateSimilarity(
 	return passResult(id, title, counts, values, thresholds);
 }
 
-function evaluateContradiction(input: R6ContradictionGateInput): R6GateResult {
+export function evaluateR6ContradictionGate(
+	input: R6ContradictionGateInput,
+): R6GateResult {
 	const title = "矛盾率";
 	const decided = input.consistent + input.contradictory;
 	const completed = decided + input.undecidable;

@@ -1,5 +1,11 @@
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+	existsSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
@@ -15,6 +21,7 @@ import {
 import { afterEach, describe, expect, it } from "vitest";
 import { validateR6GateInput } from "../src/evalset/gates.js";
 import { parseR6AaSamplesJsonl } from "../src/evalset/r6-instrument.js";
+import { runR6ReplayCli } from "../src/evalset/r6-replay-cli.js";
 import {
 	type R6ReplayRunRecord,
 	R6_REPLAY_FORMAT,
@@ -243,6 +250,7 @@ function replayOptions(input: {
 		sourceDbPath: input.dbPath,
 		stories: [STORY],
 		dir: input.dir,
+		aaSamplesPath: path.join(input.dir, "aa-samples.jsonl"),
 		writer: { client: input.writer.client, model: "fake-writer" },
 		judge: { client: input.judge.client, model: "fake-judge" },
 		background: { client: fakeBackground() },
@@ -453,6 +461,63 @@ describe("r6-replay", () => {
 			.update(readFileSync(source))
 			.digest("hex");
 		expect(after).toBe(before);
+	});
+
+	it("CLI 将 A/A 样本写到 --aa 指定的位置", async () => {
+		const dir = makeDir();
+		const source = buildSourceDb(dir);
+		const aaPath = path.join(dir, "custom-aa.jsonl");
+		const configPath = path.join(dir, "channels.yaml");
+		writeFileSync(
+			configPath,
+			[
+				"channels:",
+				"  offline:",
+				"    baseUrl: http://127.0.0.1:9/v1",
+				"    apiKey: ${OFFLINE_TEST_KEY}",
+				"models:",
+				"  writer:",
+				"    id: fake-writer",
+				"    channels: [offline]",
+				"  judge:",
+				"    id: fake-judge",
+				"    channels: [offline]",
+				"  background:",
+				"    id: fake-background",
+				"    channels: [offline]",
+				"roles:",
+				"  writer: writer",
+				"  judge: judge",
+				"  settler: background",
+			].join("\n"),
+		);
+		process.env.OFFLINE_TEST_KEY = "offline-test-key";
+		try {
+			await runR6ReplayCli({
+				dbPath: source,
+				stories: [STORY],
+				floors: [2],
+				dir: path.join(dir, "run"),
+				jsonPath: path.join(dir, "replay.json"),
+				reportPath: path.join(dir, "replay.md"),
+				aaSamplesPath: aaPath,
+				channelsPath: configPath,
+				envPath: path.join(dir, "absent.env"),
+				cacheDir: null,
+				model: null,
+				judgeModel: null,
+				backgroundModel: null,
+				seed: 1,
+				budgetTokens: 4_000,
+				maxTokens: 256,
+				loadEnv: () => undefined,
+				createClient: () => fakeWriter().client,
+			});
+			expect(existsSync(aaPath)).toBe(true);
+			expect(existsSync(path.join(dir, "run", "aa-samples.jsonl"))).toBe(false);
+		} finally {
+			Reflect.deleteProperty(process.env, "OFFLINE_TEST_KEY");
+		}
 	});
 
 	it("固定选甲位时两种顺序归为换序不一致", async () => {

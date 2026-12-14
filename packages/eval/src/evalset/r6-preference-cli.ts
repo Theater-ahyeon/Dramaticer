@@ -19,7 +19,7 @@ import {
 const repoRoot = fileURLToPath(new URL("../../../../", import.meta.url));
 
 const USAGE = [
-	"用法：pnpm --filter @dramaticer/st-compat r6-preference --db <path> [选项]",
+	"用法：pnpm --filter @dramaticer/eval r6-preference --db <path> [选项]",
 	"",
 	"把 `preferences export` 的回复对按两种顺序交给裁判，换算成配对级一致率，作为 G6 的判定输入。",
 	"",

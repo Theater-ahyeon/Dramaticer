@@ -35,7 +35,7 @@ import {
 const repoRoot = fileURLToPath(new URL("../../../../", import.meta.url));
 
 const USAGE = [
-	"用法：pnpm --filter @dramaticer/st-compat pairwise --db <path> [选项]",
+	"用法：pnpm --filter @dramaticer/eval pairwise --db <path> [选项]",
 	"",
 	"把偏好导出里的接受/放弃回复对按两种顺序交给裁判，统计偏好一致率与位置偏差。",
 	"",

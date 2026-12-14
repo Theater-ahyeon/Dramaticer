@@ -25,7 +25,7 @@ import {
 const repoRoot = fileURLToPath(new URL("../../../../", import.meta.url));
 
 const USAGE = [
-	"用法：pnpm --filter @dramaticer/st-compat r6-replay --db <path> --story <id>[,<id>] [选项]",
+	"用法：pnpm --filter @dramaticer/eval r6-replay --db <path> --story <id>[,<id>] [选项]",
 	"",
 	"从源数据库规划重 roll 点，每个点复制一份数据库、预热 12 楼，按种子 1 与种子 2 各生成一次续写；种子 1 的续写与被放弃侧、被接受侧各配对一次，两种展示顺序各判一次。同时写出 A/A 样本供 r6-instrument 使用。",
 	"",
@@ -154,6 +154,7 @@ export async function runR6ReplayCli(
 		sourceDbPath: options.dbPath,
 		stories: options.stories,
 		dir: options.dir,
+		aaSamplesPath: options.aaSamplesPath,
 		writer: {
 			client: createClient(channels, writerAlias, cacheDir),
 			model: writerAlias,
