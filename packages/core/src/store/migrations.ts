@@ -11,6 +11,7 @@ import { MIGRATIONS_V51_V68 } from "./migrations-v51-v68.js";
 import { MIGRATIONS_V69_V86 } from "./migrations-v69-v86.js";
 import { MIGRATIONS_V100 } from "./migrations-v100.js";
 import { MIGRATIONS_V110 } from "./migrations-v110.js";
+import { MIGRATIONS_V111 } from "./migrations-v111.js";
 
 export type { Migration };
 export { BASE_MIGRATIONS, buildBaselineStatements };
@@ -43,6 +44,7 @@ export function buildMigrations(
 		...ARCHITECTURE_MIGRATIONS,
 		...MIGRATIONS_V100,
 		...MIGRATIONS_V110,
+		...MIGRATIONS_V111,
 	];
 	BASELINE_STATEMENTS_REGISTRY.set(
 		migrations,
