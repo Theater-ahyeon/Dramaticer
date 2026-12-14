@@ -132,6 +132,7 @@ fn main() {
     let data_dir_for_exit = paths.data_dir.clone();
 
     let app = tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(move |app| {
             let current_url = append_safe_mode_query(
                 &manager_for_setup.current_url(),
@@ -590,6 +591,40 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn updater_artifacts_and_trust_config_are_enabled() {
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        assert_eq!(config["bundle"]["createUpdaterArtifacts"], true);
+        let plugins = config["plugins"].as_object().expect("plugins map");
+        assert_eq!(plugins.len(), 1, "仅保留当前存在的 updater 插件配置");
+        let updater = &config["plugins"]["updater"];
+        let pubkey = updater["pubkey"].as_str().expect("updater public key");
+        let public_key = base64::Engine::decode(
+            &base64::engine::general_purpose::STANDARD,
+            pubkey,
+        )
+        .expect("updater 公钥外层 base64");
+        let public_key = String::from_utf8(public_key).expect("updater 公钥 UTF-8");
+        let public_key = public_key.lines().last().expect("minisign 公钥正文");
+        minisign_verify::PublicKey::from_base64(public_key).expect("有效的 minisign 公钥");
+        let endpoints = updater["endpoints"].as_array().expect("updater endpoints");
+        assert_eq!(
+            endpoints,
+            &vec![serde_json::json!(
+                "https://updates.dramaticer.example/{{target}}/{{arch}}/latest.json"
+            )]
+        );
+        assert!(endpoints.iter().all(|endpoint| endpoint
+            .as_str()
+            .is_some_and(|url| url.starts_with("https://"))));
+        let capability: serde_json::Value =
+            serde_json::from_str(include_str!("../capabilities/default.json")).unwrap();
+        assert!(capability["permissions"]
+            .as_array()
+            .is_some_and(|permissions| permissions.iter().any(|p| p == "updater:default")));
+    }
 
     #[test]
     fn cli_drop_only_dispatches_on_finished_in_app_http_load() {

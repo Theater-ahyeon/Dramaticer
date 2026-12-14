@@ -3,5 +3,5 @@
 	"identifier": "default",
 	"description": "Dramaticer 桌面主窗口基础窗口权限",
 	"windows": ["main"],
-	"permissions": ["core:default"]
+	"permissions": ["core:default", "updater:default"]
 }

@@ -15,7 +15,7 @@
 	"bundle": {
 		"active": true,
 		"targets": ["nsis", "msi", "app", "dmg", "deb", "appimage"],
-		"createUpdaterArtifacts": false,
+		"createUpdaterArtifacts": true,
 		"category": "RolePlayingGame",
 		"shortDescription": "Dramaticer AI 角色扮演叙事运行时",
 		"icon": [
@@ -41,5 +41,13 @@
 				"mimeType": "application/zip"
 			}
 		]
+	},
+	"plugins": {
+		"updater": {
+			"pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IENCMUJCNzY0MTM1QUYyRTkKUldUcDhsb1RaTGNieTFMY2padFdUWmxlTXpGMkhRVzREK1VvUVFFaXlhS2ZyazV4alBJZS9PQkQK",
+			"endpoints": [
+				"https://updates.dramaticer.example/{{target}}/{{arch}}/latest.json"
+			]
+		}
 	}
 }

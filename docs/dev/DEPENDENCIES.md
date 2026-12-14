@@ -72,3 +72,7 @@
 | `highlight.js` | `packages/web` | runtime | 代码块按需语法高亮（懒加载） |
 | `qrcode` | `packages/web` | runtime | 局域网/配对连接二维码离线生成（懒加载） |
 | `@types/qrcode` | `packages/web` | dev | `qrcode` 的类型声明 |
+| `tauri-plugin-updater` | `apps/desktop/Cargo.toml` | runtime | Tauri v2 桌面端检查、校验、下载并安装 minisign 签名更新包 |
+| `serde_json` | `apps/desktop/Cargo.toml` | runtime | Tauri 配置代码生成读取 JSON；单元测试解析配置与 capability，验证更新公钥、端点、权限和过期插件配置 |
+| `minisign-verify` | `apps/desktop/Cargo.toml` | dev | 用 updater 使用的验签实现解析配置公钥，拒绝格式无效的公钥 |
+| `base64` | `apps/desktop/Cargo.toml` | dev | 按 Tauri updater 格式解码配置公钥的外层 base64 |

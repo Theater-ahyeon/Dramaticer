@@ -35,3 +35,4 @@ agent 遇到只有人类才能做的事，就记在这里，并在对应工单�
 | HUMAN-29 | 已完成（2026-12-11：统一总方案 §八 #1 已拍板不改名，保留 `mvu.*` 数据路径不动，零破坏性迁移，仅做门禁冻结与 LLM 写入丢弃） | 不阻塞 | 【统一总方案 §八 #1】`mvu.*` 命名空间是否在后续波次改名为中性的 `ext.*`？已拍板不改名 | 无 |
 | HUMAN-30 | 已完成（2026-12-11：统一总方案 §八 #2 / D18 已拍板批准启用 `RuntimeComputeProfile` 放宽档 `rich`/`abundant`，默认关闭、仅玩家手动开启，`AGENTS.md` I11 已同步更新） | 不阻塞 | 【统一总方案 §八 #2 / D18 / ADR-0178】`RuntimeComputeProfile` 放宽档（`rich`/`abundant`）已批准启用（默认关闭、手动可选） | 无 |
 | HUMAN-31 | 已完成（2026-12-11：统一总方案 §八 #3 已就位，本机私有重卡语料已归档至 `eval-private/st-cards/` 附 `manifest.json`，仅限本机 `pnpm bench:st-cards`，严禁入库/CI） | 不阻塞 | 【统一总方案 §八 #3 / D11】发版前本地私有基准 `pnpm bench:st-cards` 的私有语料归属与维护 | 无 |
+| HUMAN-32 | 待处理 | 不阻塞 | 自动更新私钥位于 `C:/Users/theater/.dramaticer/keys/dramaticer-updater.key`，口令位于同目录的 `dramaticer-updater.key.password`；两者必须离线备份，丢失后无法为已安装客户端签发后续更新包。发布前还需将 `tauri.conf.json` 中的占位更新端点 `updates.dramaticer.example` 替换为实际更新服务器 | 正式发布自动更新 |
