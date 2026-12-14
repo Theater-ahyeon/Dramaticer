@@ -18,17 +18,7 @@ export function buildShimSlashRuntime(): string {
 		frame.inClosure = false; frame.loopDepth = parent ? parent.loopDepth || 0 : 0;
 		return frame;
 	};
-	var ARGUMENT_TYPE = Object.freeze({
-		STRING: "string",
-		NUMBER: "number",
-		BOOLEAN: "boolean",
-		LIST: "list",
-		DICTIONARY: "dictionary",
-		RANGE: "range",
-		SUBCOMMAND: "subcommand",
-		VARIABLE_NAME: "variable_name",
-		CLOSURE: "closure"
-	});
+	var ARGUMENT_TYPE = Object.freeze({ STRING: "string", NUMBER: "number", BOOLEAN: "boolean", LIST: "list", DICTIONARY: "dictionary", RANGE: "range", SUBCOMMAND: "subcommand", VARIABLE_NAME: "variable_name", CLOSURE: "closure" });
 	function SlashCommandArgument(props) {
 		var src = isObject(props) ? props : {};
 		this.description = typeof src.description === "string" ? src.description : "";
@@ -38,9 +28,7 @@ export function buildShimSlashRuntime(): string {
 		this.defaultValue = src.defaultValue;
 		this.enumList = Array.isArray(src.enumList) ? src.enumList.slice() : [];
 	}
-	SlashCommandArgument.fromProps = function (props) {
-		return new SlashCommandArgument(props);
-	};
+	SlashCommandArgument.fromProps = function (props) { return new SlashCommandArgument(props); };
 	function SlashCommandNamedArgument(props) {
 		SlashCommandArgument.call(this, props);
 		var src = isObject(props) ? props : {};
@@ -49,9 +37,7 @@ export function buildShimSlashRuntime(): string {
 	}
 	SlashCommandNamedArgument.prototype = Object.create(SlashCommandArgument.prototype);
 	SlashCommandNamedArgument.prototype.constructor = SlashCommandNamedArgument;
-	SlashCommandNamedArgument.fromProps = function (props) {
-		return new SlashCommandNamedArgument(props);
-	};
+	SlashCommandNamedArgument.fromProps = function (props) { return new SlashCommandNamedArgument(props); };
 	function SlashCommand(props) {
 		var src = isObject(props) ? props : {};
 		this.name = typeof src.name === "string" ? src.name.trim() : "";
@@ -62,9 +48,7 @@ export function buildShimSlashRuntime(): string {
 		this.returns = typeof src.returns === "string" ? src.returns : "";
 		this.helpString = typeof src.helpString === "string" ? src.helpString : "";
 	}
-	SlashCommand.fromProps = function (props) {
-		return new SlashCommand(props);
-	};
+	SlashCommand.fromProps = function (props) { return new SlashCommand(props); };
 	var SlashCommandParser = {
 		commands: customSlashCommands,
 		addCommandObject: function (command) {
@@ -180,6 +164,32 @@ export function buildShimSlashRuntime(): string {
 		});
 	}
 
+	function continueGeneration(instruction) {
+		var visible = floorsCache.filter(function (item) { return !item.is_hidden; });
+		var last = visible[visible.length - 1];
+		if (!last || last.role !== "assistant" || String(last.message || "").trim().length === 0) {
+			return Promise.reject(new Error("/continue 没有可续写的助手正文"));
+		}
+		var orderedPrompts = [];
+		var remaining = 16000;
+		for (var index = visible.length - 1, count = 0; index >= 0 && count < 10 && remaining > 0; index -= 1, count += 1) {
+			var content = String(visible[index].message || "").slice(-remaining);
+			remaining -= content.length;
+			orderedPrompts.unshift({ role: visible[index].role, content: content });
+		}
+		var prompt = String(instruction || "").trim() || "接着上面的内容继续写，不要重复已经写过的部分，直接从断开的地方开始。";
+		return callBridge("backgroundGenerate", {
+			renderer: boot.rendererId,
+			mode: "quiet",
+			prompt: prompt,
+			orderedPrompts: orderedPrompts
+		}).then(function (result) {
+			if (typeof result === "string") return result;
+			if (isObject(result) && typeof result.text === "string") return result.text;
+			throw new Error("/continue 生成结果缺少正文");
+		});
+	}
+
 	function executeSlashStage(stageText, pipe, frame, depth) {
 		var stage = parseSlashStage(stageText, pipe, frame);
 		var name = stage.name;
@@ -217,15 +227,13 @@ export function buildShimSlashRuntime(): string {
 			writeStScriptLet(frame, letKey, letVal);
 			return Promise.resolve(formatSlashValue(letVal));
 		}
-		if (name === "break" || name === "continue") {
+		if (name === "continue") {
+			if (frame.loopDepth > 0) return Promise.reject(STSCRIPT_CONTINUE);
+			return continueGeneration(argument);
+		}
+		if (name === "break") {
 			if (!frame.inClosure) {
-				return Promise.reject(new Error("/" + name + " 只能在闭包内使用"));
-			}
-			if (name === "continue") {
-				if (frame.loopDepth < 1) {
-					return Promise.reject(new Error("/continue 只能在循环内使用"));
-				}
-				return Promise.reject(STSCRIPT_CONTINUE);
+				return Promise.reject(new Error("/break 只能在闭包内使用"));
 			}
 			var signal = { stScriptFlow: "break", value: argument };
 			return Promise.reject(signal);

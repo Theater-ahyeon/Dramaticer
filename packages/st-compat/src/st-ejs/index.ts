@@ -6,6 +6,8 @@ export * from "./injection.js";
 export * from "./json.js";
 export * from "./runtime.js";
 export * from "./sandbox.js";
+export * from "./sandbox-errors.js";
+export * from "./sandbox-values.js";
 export * from "./schema.js";
 export * from "./templates.js";
 export * from "./variables.js";
