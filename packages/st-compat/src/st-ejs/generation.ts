@@ -155,10 +155,7 @@ function assertPositiveInteger(value: unknown, label: string): number {
 	return value;
 }
 
-/**
- * 模板传入的选项：`system` 是系统提示，`maxTokens` 是输出上限。
- * 未知键与非法类型直接拒绝，避免模板把错字静默丢掉。
- */
+/** 模板传入的选项：`system` 是系统提示，`maxTokens` 是输出上限。 */
 export function normalizeStEjsGenerationOptions(value: unknown): {
 	readonly systemPrompt?: string;
 	readonly maxTokens?: number;
@@ -168,11 +165,6 @@ export function normalizeStEjsGenerationOptions(value: unknown): {
 		throw new StEjsGenerationError("generate 的选项必须是对象");
 	}
 	const input = value as Record<string, unknown>;
-	for (const key of Object.keys(input)) {
-		if (key !== "system" && key !== "maxTokens") {
-			throw new StEjsGenerationError(`generate 的选项不支持 ${key}`);
-		}
-	}
 	const result: { systemPrompt?: string; maxTokens?: number } = {};
 	if (input.system !== undefined) {
 		if (typeof input.system !== "string") {

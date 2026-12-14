@@ -28,6 +28,7 @@ import {
 	assertStEjsVariableSchema,
 	findStEjsSchemaNode,
 } from "./schema.js";
+import { StEjsTemplateRegistry } from "./templates.js";
 import {
 	type StEjsMessageFilter,
 	type StEjsMessageRole,
@@ -80,6 +81,8 @@ export interface StEjsRuntimeOptions {
 	readonly estimateTokens?: (text: string) => number;
 	/** `getwi` 输出的 token 上限；不传时不限制。 */
 	readonly tokenBudget?: number;
+	/** include 可以引用的内存模板注册表。 */
+	readonly templates?: Readonly<Record<string, string>>;
 	/** 隔离执行器；提供之后模板不再在主线程里执行。 */
 	readonly executor?: StEjsTemplateExecutor;
 	/** `initial` 作用域的读写后端；接入台账时由调用方提供。 */
@@ -128,6 +131,7 @@ export interface StEjsTemplateExecution {
 	readonly template: string;
 	readonly source: string;
 	readonly escape: "string" | "remote";
+	readonly templates?: Readonly<Record<string, string>>;
 }
 
 /** 一次模板执行的结果与记录；超时被跳过时 `output` 为 null。 */
@@ -289,6 +293,7 @@ export class StEjsRuntime {
 	readonly variables: StEjsVariableStore;
 	readonly #messages: readonly StEjsChatMessage[];
 	readonly #formatEscaped: (value: string) => string;
+	readonly #templates: StEjsTemplateRegistry;
 	readonly #data: StEjsDataReader;
 	readonly #worldInfo: StEjsWorldInfo;
 	readonly #definitions = new Map<string, unknown>();
@@ -319,6 +324,7 @@ export class StEjsRuntime {
 				throw new StEjsVariableError(`楼层 ${message.id} 的正文必须是字符串`);
 			}
 		}
+		this.#templates = new StEjsTemplateRegistry(options.templates);
 		this.#formatEscaped = options.formatEscaped ?? stringifyOutput;
 		this.#formatEscapedCustom = options.formatEscaped !== undefined;
 		this.#executor = options.executor ?? null;
@@ -338,6 +344,10 @@ export class StEjsRuntime {
 			},
 			options.tokenBudget ?? null,
 		);
+	}
+
+	registerTemplate(name: string, template: string): void {
+		this.#templates.register(name, template);
 	}
 
 	getTokenUsage(): readonly StEjsTokenUsage[] {
@@ -591,6 +601,8 @@ export class StEjsRuntime {
 	): Promise<string> {
 		const source = options.source ?? "模板";
 		const prepared = prepareTemplate(text, options.unescapeHtmlTags ?? false);
+		const templates =
+			this.#templates.size === 0 ? undefined : this.#templates.snapshot();
 		const executor = this.#executor;
 		const budget = options.budget ?? this.#activeBudget;
 		if (budget !== null) {
@@ -601,13 +613,20 @@ export class StEjsRuntime {
 					"回合时间预算需要沙箱执行器",
 				);
 			}
-			return await this.#renderWithinBudget(prepared, source, executor, budget);
+			return await this.#renderWithinBudget(
+				prepared,
+				source,
+				executor,
+				budget,
+				templates,
+			);
 		}
 		if (executor !== null) {
 			return executor.execute({
 				template: prepared,
 				source,
 				escape: this.#formatEscapedCustom ? "remote" : "string",
+				templates,
 			});
 		}
 		const locals = this.#buildLocals(extraLocals);
@@ -625,6 +644,7 @@ export class StEjsRuntime {
 				cache: false,
 				escape: (value: unknown) => this.#formatEscaped(stringifyOutput(value)),
 				localsName: "locals",
+				includer: (name: string) => this.#templates.includer(name),
 			});
 			return chunks.length > 0 ? chunks.join("") : rendered;
 		} catch (error) {
@@ -646,6 +666,7 @@ export class StEjsRuntime {
 		source: string,
 		executor: StEjsTemplateExecutor,
 		budget: StEjsTurnBudget,
+		templates: Readonly<Record<string, string>> | undefined,
 	): Promise<string> {
 		const previous = this.#activeBudget;
 		this.#activeBudget = budget;
@@ -673,6 +694,7 @@ export class StEjsRuntime {
 					template: prepared,
 					source,
 					escape: this.#formatEscapedCustom ? "remote" : "string",
+					templates,
 				},
 				{ budgetMs: remaining },
 			);

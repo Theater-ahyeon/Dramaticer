@@ -247,11 +247,15 @@ describe("EJS 模板发起的生成", () => {
 		);
 		await expect(
 			runtime.render("<% generate('写摘要', { unknown: 1 }) %>"),
-		).rejects.toThrow(/不支持 unknown/);
+		).resolves.toBe("");
+		expect(scheduler.getCounts()).toMatchObject({ total: 1 });
+		expect(scheduler.get("st-ejs-gen-1")).toMatchObject({
+			prompt: "写摘要",
+		});
 		await expect(
 			runtime.render("<% generate('写摘要', { maxTokens: 0 }) %>"),
 		).rejects.toThrow(/正整数/);
-		expect(scheduler.getCounts()).toMatchObject({ total: 0 });
+		expect(scheduler.getCounts()).toMatchObject({ total: 1, pending: 1 });
 	});
 
 	it("沙箱里的模板也能登记生成", async () => {

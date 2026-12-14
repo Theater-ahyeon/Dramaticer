@@ -1,7 +1,23 @@
-// 酒馆沙箱垫片：Slash/STScript 指令执行器（/let /var /if /while /run {: :} 闭包 /getwi /setwi /genraw）及图片打开桥接。
+// 酒馆沙箱垫片：Slash/STScript 指令执行器及图片打开桥接。
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+
+const requireFromHere = createRequire(import.meta.url);
+const DROLL_SOURCE = readFileSync(
+	requireFromHere.resolve("droll/droll.min.js"),
+	"utf8",
+);
 
 export function buildShimSlashRuntime(): string {
-	return String.raw`	var customSlashCommands = Object.create(null);
+	return `(function () {${DROLL_SOURCE}}).call(window);\n${String.raw`	var customSlashCommands = Object.create(null);
+	var STSCRIPT_BREAK = { stScriptFlow: "break", value: "" };
+	var STSCRIPT_CONTINUE = { stScriptFlow: "continue" };
+	var createStScriptFrameBase = createStScriptFrame;
+	createStScriptFrame = function (parent) {
+		var frame = createStScriptFrameBase(parent);
+		frame.inClosure = false; frame.loopDepth = parent ? parent.loopDepth || 0 : 0;
+		return frame;
+	};
 	var ARGUMENT_TYPE = Object.freeze({
 		STRING: "string",
 		NUMBER: "number",
@@ -86,7 +102,6 @@ export function buildShimSlashRuntime(): string {
 	window.SlashCommandNamedArgument = SlashCommandNamedArgument;
 	window.SlashCommand = SlashCommand;
 	window.SlashCommandParser = SlashCommandParser;
-
 	function formatSlashValue(value) {
 		if (value === undefined || value === null) return "";
 		if (isStScriptClosure(value)) return "{: " + value.body + " :}";
@@ -143,7 +158,7 @@ export function buildShimSlashRuntime(): string {
 		return entry[f] !== undefined ? formatSlashValue(entry[f]) : "";
 	}
 
-	function runClosureBody(closureOrText, pipe, parentFrame, depth) {
+	function runClosureBody(closureOrText, pipe, parentFrame, depth, withinLoop) {
 		var body = isStScriptClosure(closureOrText)
 			? closureOrText.body
 			: String(closureOrText || "").trim();
@@ -153,7 +168,16 @@ export function buildShimSlashRuntime(): string {
 		if (depth >= STSCRIPT_MAX_CALL_DEPTH) {
 			return Promise.reject(new Error("STScript 闭包嵌套深度超过上限（" + STSCRIPT_MAX_CALL_DEPTH + "）"));
 		}
-		return executeSlashPipeline(body, pipe, createStScriptFrame(parentFrame), depth + 1);
+		var frame = createStScriptFrame(parentFrame);
+		frame.inClosure = true;
+		if (withinLoop) frame.loopDepth += 1;
+		return executeSlashPipeline(body, pipe, frame, depth + 1).catch(function (error) {
+			var isBreak = error === STSCRIPT_BREAK || (error && error.stScriptFlow === "break");
+			if (isBreak && !withinLoop && frame.loopDepth === 0) {
+				return Promise.resolve(error.value === undefined ? pipe : error.value);
+			}
+			return Promise.reject(error);
+		});
 	}
 
 	function executeSlashStage(stageText, pipe, frame, depth) {
@@ -192,6 +216,19 @@ export function buildShimSlashRuntime(): string {
 			var letVal = parseSlashScalar(letValRaw);
 			writeStScriptLet(frame, letKey, letVal);
 			return Promise.resolve(formatSlashValue(letVal));
+		}
+		if (name === "break" || name === "continue") {
+			if (!frame.inClosure) {
+				return Promise.reject(new Error("/" + name + " 只能在闭包内使用"));
+			}
+			if (name === "continue") {
+				if (frame.loopDepth < 1) {
+					return Promise.reject(new Error("/continue 只能在循环内使用"));
+				}
+				return Promise.reject(STSCRIPT_CONTINUE);
+			}
+			var signal = { stScriptFlow: "break", value: argument };
+			return Promise.reject(signal);
 		}
 		if (name === "var") {
 			var varKey = named.key;
@@ -300,12 +337,55 @@ export function buildShimSlashRuntime(): string {
 					return Promise.reject(new Error("/while 循环次数超过安全上限（" + maxIter + "）"));
 				}
 				iterCount += 1;
-				return runClosureBody(loopBodyToken, currentPipe, frame, depth).then(function (res) {
+				return runClosureBody(loopBodyToken, currentPipe, frame, depth, true).then(function (res) {
 					currentPipe = res;
 					return stepWhile();
+				}, function (error) {
+					if (error === STSCRIPT_CONTINUE || (error && error.stScriptFlow === "continue")) {
+						return stepWhile();
+					}
+					if (error && error.stScriptFlow === "break") {
+						return Promise.resolve(error.value === undefined ? currentPipe : error.value);
+					}
+					return Promise.reject(error);
 				});
 			};
 			return stepWhile();
+		}
+		if (name === "roll") {
+			var formula = String(argument || "").trim();
+			if (!globalThis.droll || !globalThis.droll.validate(formula)) {
+				return Promise.reject(new Error("/roll 的骰子公式非法：" + formula));
+			}
+			var rolled = globalThis.droll.roll(formula);
+			return Promise.resolve(String(rolled.total));
+		}
+		if (name === "regex") {
+			var regexText = String(argument || "");
+			if (regexText.length > 65536) {
+				return Promise.reject(new Error("/regex 的输入超过 64 KiB 上限"));
+			}
+			var regexName = named.name;
+			if (!regexName) {
+				return Promise.reject(new Error("/regex 需要已启用的正则名称 name"));
+			}
+			var regexFound = null;
+			var regexScripts = getTavernRegexes({ enable_state: "enabled" });
+			for (var ri = 0; ri < regexScripts.length; ri += 1) {
+				var candidate = regexScripts[ri];
+				if (candidate.script_name === regexName || candidate.name === regexName) {
+					regexFound = candidate;
+					break;
+				}
+			}
+			if (!regexFound) {
+				return Promise.reject(new Error("未找到已启用的正则：" + regexName));
+			}
+			try {
+				return Promise.resolve(regexText.replace(new RegExp(regexFound.find_regex, "g"), regexFound.replace_string || ""));
+			} catch (error) {
+				return Promise.reject(new Error("/regex 替换失败：" + error.message));
+			}
 		}
 		if (name === "getwi" || name === "getlorebookentry") {
 			var wiTarget = named.uid || named.name || (stage.unnamed.length >= 2 ? stage.unnamed[1] : stage.unnamed[0]) || argument;
@@ -507,5 +587,5 @@ export function buildShimSlashRuntime(): string {
 	}
 	function openImage(source) {
 		return callBridge("openImage", source);
-	}`;
+	}`}`;
 }

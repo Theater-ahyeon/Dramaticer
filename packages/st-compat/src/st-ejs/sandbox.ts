@@ -316,9 +316,15 @@ const QUICKJS_EJS_BOOTSTRAP = String.raw`
 				async: true,
 				client: false,
 				cache: false,
+				compileDebug: false,
 				localsName: "locals",
 				escape: escapeFn,
-				includer: function () { throw new Error("沙箱里不支持 include"); },
+				includer: function (name) {
+					if (!Object.prototype.hasOwnProperty.call(config.templates, name)) {
+						throw new Error("模板 " + name + " 未注册");
+					}
+					return { filename: name, template: config.templates[name] };
+				},
 			});
 			const rendered = await fn(locals);
 			return chunks.length > 0 ? chunks.join("") : rendered;
@@ -383,6 +389,8 @@ export interface StEjsSandboxOptions {
 	readonly allowedFunctions?: readonly string[];
 	/** 一次远程调用返回值与最终输出的大小上限。 */
 	readonly responseBytes?: number;
+	/** 直接执行时允许 include 的内存模板。 */
+	readonly templates?: Readonly<Record<string, string>>;
 	/** 服务端监听地址（QuickJS-WASM 沙箱在 `0.0.0.0` 局域网默认安全启用）。 */
 	readonly serverHost?: string;
 	/** 显式关闭服务端 EJS 时传 `false` 或设 `DRAMATICER_ALLOW_SERVER_EJS=0`。 */
@@ -436,6 +444,7 @@ export class StEjsSandbox implements StEjsTemplateExecutor {
 	readonly #allowedFunctions: readonly string[];
 	readonly #effectiveAllowedSet: ReadonlySet<string>;
 	readonly #responseBytes: number;
+	readonly #templates: Readonly<Record<string, string>>;
 	readonly #securityReason: string | null;
 	#disposed = false;
 
@@ -445,6 +454,7 @@ export class StEjsSandbox implements StEjsTemplateExecutor {
 		this.#maxTicks = options.maxTicks ?? DEFAULT_QUICKJS_MAX_TICKS;
 		this.#responseBytes =
 			options.responseBytes ?? DEFAULT_SANDBOX_RESPONSE_BYTES;
+		this.#templates = { ...options.templates };
 		assertPositiveInt(this.#budgetMs, "沙箱时间预算");
 		if (this.#budgetMs > DEFAULT_SANDBOX_BUDGET_MS) {
 			throw new Error(`沙箱时间预算不能超过 ${DEFAULT_SANDBOX_BUDGET_MS} 毫秒`);
@@ -726,6 +736,7 @@ export class StEjsSandbox implements StEjsTemplateExecutor {
 						escapeMode: execution.escape,
 						allowedNames: this.#allowedFunctions,
 						maxCallBytes: this.#responseBytes,
+						templates: { ...this.#templates, ...execution.templates },
 					});
 
 					const invokeScript = `(${QUICKJS_EJS_BOOTSTRAP})(${configPayload})`;
