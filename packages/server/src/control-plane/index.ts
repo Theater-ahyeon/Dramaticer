@@ -1,6 +1,7 @@
 export * from "./auth.js";
 export * from "./migrations.js";
 export * from "./passwords.js";
+export * from "./pg-pool.js";
 export * from "./pg-store.js";
 export * from "./rbac.js";
 export * from "./schema.js";

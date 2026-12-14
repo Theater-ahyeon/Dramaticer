@@ -16,9 +16,10 @@ export function getDefaultV1Runtime(
 			process.env.DRAMATICER_DATA_DIR ??
 			join(dirname(options.imagesMediaDir), "v1-platform"),
 	);
-	const existing = runtimes.get(dataDir);
+	const cacheKey = `${dataDir}\u0000${process.env.DRAMATICER_DATABASE_URL ?? ""}`;
+	const existing = runtimes.get(cacheKey);
 	if (existing !== undefined) return existing;
 	const runtime = createV1Runtime({ dataDir });
-	runtimes.set(dataDir, runtime);
+	runtimes.set(cacheKey, runtime);
 	return runtime;
 }

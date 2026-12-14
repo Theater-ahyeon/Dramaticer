@@ -28,6 +28,8 @@ export interface PgClientLike {
 export interface PgPoolLike {
 	query(text: string, values?: readonly unknown[]): Promise<PgQueryResultLike>;
 	connect?(): Promise<PgClientLike>;
+	/** 生产连接池需要显式关闭；测试替身可以省略。 */
+	end?(): Promise<void>;
 }
 
 /** 用注入的 pg Pool/Client 构造控制面数据库；不把 pg 变成强制依赖。 */
