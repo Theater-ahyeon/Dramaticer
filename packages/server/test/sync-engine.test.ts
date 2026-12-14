@@ -32,6 +32,18 @@ function sha256Hex(data: string | Uint8Array): string {
 	return createHash("sha256").update(data).digest("hex");
 }
 
+async function waitUntil(
+	condition: () => boolean,
+	timeoutMs = 5_000,
+): Promise<void> {
+	const deadline = Date.now() + timeoutMs;
+	while (Date.now() < deadline) {
+		if (condition()) return;
+		await new Promise((resolve) => setTimeout(resolve, 10));
+	}
+	throw new Error("等待条件超时");
+}
+
 function escapeXml(value: string): string {
 	return value
 		.replace(/&/g, "&amp;")
@@ -618,7 +630,7 @@ describe("Stage 1 · Stream D：SyncEngine 自动加密同步（WebDAV / S3 / LA
 			failedNodeId: rootFloor.id,
 			error: "aborted",
 		});
-		await new Promise((r) => setTimeout(r, 220));
+		await waitUntil(() => engineB.getStatus().pendingConflictCount === 0);
 		expect(engineB.getStatus().pendingConflictCount).toBe(0);
 
 		// 4. 双方再做一次完整收尾同步，验证双端 100% 收敛
@@ -737,7 +749,10 @@ describe("Stage 1 · Stream D：SyncEngine 自动加密同步（WebDAV / S3 / LA
 		});
 		engineA.notifyLocalChange();
 
-		await new Promise((r) => setTimeout(r, 220));
+		await waitUntil(() => {
+			const status = engineA.getStatus();
+			return status.pushedSegments >= 1 && status.pushedBlobs >= 1;
+		});
 		// 连续 3 次 notifyLocalChange 合并为 1 次分段推送
 		expect(engineA.getStatus().pushedSegments).toBe(1);
 		expect(engineA.getStatus().pushedBlobs).toBe(1);
