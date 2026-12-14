@@ -4,6 +4,7 @@ import {
 	DEFAULT_HOST,
 	DEFAULT_PORT,
 	assertBindAllowed,
+	defaultMediaDir,
 	isLoopbackHost,
 	parseServerArgs,
 	repoRoot,
@@ -30,6 +31,13 @@ describe("parseServerArgs", () => {
 		expect(config.webRoot).toBe(path.join(repoRoot, "packages", "web", "dist"));
 		expect(config.password).toBe("secret");
 		expect(config.trustProxy).toBe(false);
+	});
+
+	it("内存库的默认媒体目录不落在当前工作目录", () => {
+		const config = parseServerArgs(["--db", ":memory:"], { env: {}, cwd });
+		expect(config.mediaDir).toBe(defaultMediaDir(":memory:"));
+		expect(path.isAbsolute(config.mediaDir)).toBe(true);
+		expect(config.mediaDir).not.toBe(path.resolve("images"));
 	});
 
 	it("空密码与缺失的密码都视为没有设置", () => {

@@ -138,6 +138,7 @@ export class InMemoryJobQueue implements JobQueue {
 
 	lease(owner: string, options: LeaseOptions = {}): readonly JobRecord[] {
 		const now = this.#now();
+		this.#reclaimExpired(now);
 		const limit = Math.max(1, Math.min(options.limit ?? 1, 100));
 		const leaseMs = Math.max(1_000, options.leaseMs ?? this.#defaultLeaseMs);
 		const types = options.types === undefined ? null : new Set(options.types);
@@ -163,6 +164,23 @@ export class InMemoryJobQueue implements JobQueue {
 			job.attempts += 1;
 		}
 		return eligible.map(toRecord);
+	}
+
+	/** 租约到期的任务回到待处理；已用尽次数的进入死信，避免崩溃 worker 永久占用。 */
+	#reclaimExpired(now: number): void {
+		for (const job of this.#jobs.values()) {
+			if (job.status !== "running") continue;
+			if (job.leaseUntil === null || job.leaseUntil > now) continue;
+			job.lastError = "租约到期";
+			job.leaseOwner = null;
+			job.leaseUntil = null;
+			if (job.attempts >= job.maxAttempts) {
+				job.status = "failed";
+			} else {
+				job.status = "pending";
+				job.runAt = now;
+			}
+		}
 	}
 
 	ack(id: string, owner: string): boolean {
