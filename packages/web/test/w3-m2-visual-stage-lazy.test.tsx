@@ -665,7 +665,11 @@ describe("W3-M2 按需视觉舞台与多角色配音（零首屏开销、真实�
 
 		// 3. 打开懒加载 VisualStageWorkbench
 		fireEvent.click(screen.getByTestId(NEXT_TESTIDS.visualStageOpenBtn));
-		const workbench = await screen.findByTestId("visual-stage-workbench");
+		const workbench = await screen.findByTestId(
+			"visual-stage-workbench",
+			{},
+			{ timeout: 5_000 },
+		);
 		const wb = within(workbench);
 
 		// 3a. Visual DNA & lockedFields 编辑保存

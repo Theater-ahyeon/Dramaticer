@@ -489,9 +489,13 @@ describe("W2-M1: 500楼虚拟滚动、时空树DAG、分支对比与节点重提
 			NEXT_TESTIDS.workbenchTimelineOpenDagBtn,
 		);
 		fireEvent.click(wbDagBtn);
-		fireEvent.click(
-			screen.getByTestId(NEXT_TESTIDS.workbenchTimelineCompareBtn),
-		);
+		const compareBtn = screen.getByTestId(
+			NEXT_TESTIDS.workbenchTimelineCompareBtn,
+		) as HTMLButtonElement;
+		await waitFor(() => {
+			expect(compareBtn.disabled).toBe(false);
+		});
+		fireEvent.click(compareBtn);
 		fireEvent.click(
 			screen.getByTestId(NEXT_TESTIDS.workbenchTimelineReplayBtn),
 		);
