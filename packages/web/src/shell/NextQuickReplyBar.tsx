@@ -3,6 +3,8 @@ import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import type { ComposerStore } from "../lib/composer-store";
 import { useToast } from "../lib/toast";
+import { useStorySandboxHost } from "../sandbox/story-sandbox-context";
+import { routeQuickReplyMessage } from "./quick-reply-router";
 import { NEXT_TESTIDS } from "./testids";
 
 export interface NextQuickReplyBarProps {
@@ -62,7 +64,9 @@ export const NextQuickReplyBar = memo(function NextQuickReplyBar({
 	onOpenAssistant,
 }: NextQuickReplyBarProps) {
 	const toast = useToast();
+	const sandboxHost = useStorySandboxHost();
 	const [sets, setSets] = useState<readonly QuickReplySetDto[]>(EMPTY_SETS);
+	const [popupText, setPopupText] = useState<string | null>(null);
 	const hasSetsRef = useRef(false);
 
 	useEffect(() => {
@@ -115,6 +119,10 @@ export const NextQuickReplyBar = memo(function NextQuickReplyBar({
 		}
 	};
 
+	const sandboxActive =
+		sandboxHost.enabled &&
+		(sandboxHost.storyId === null || sandboxHost.storyId === storyId);
+
 	const handleRunItem = (item: QuickReplyItemDto) => {
 		const msg = item.message.trim();
 		if (!msg) return;
@@ -122,67 +130,67 @@ export const NextQuickReplyBar = memo(function NextQuickReplyBar({
 			insertDraft(msg);
 			return;
 		}
-		if (msg.startsWith("/")) {
-			const spaceIdx = msg.indexOf(" ");
-			const cmd = (spaceIdx < 0 ? msg : msg.slice(0, spaceIdx)).toLowerCase();
-			const arg = spaceIdx < 0 ? "" : msg.slice(spaceIdx + 1).trim();
-			if (cmd === "/continue" || cmd === "/push") {
-				onPush?.("advance");
-				return;
-			}
-			if (cmd === "/scene") {
-				onPush?.("quick");
-				return;
-			}
-			if (cmd === "/jump") {
-				onPush?.("jump");
-				return;
-			}
-			if (cmd === "/assistant") {
-				onOpenAssistant?.(arg || undefined);
-				return;
-			}
-			if (cmd === "/insert" && arg) {
-				insertDraft(arg);
-				return;
-			}
-			if (cmd === "/send" && arg) {
-				sendOrQueueText(arg);
-				return;
-			}
-		}
-		sendOrQueueText(msg);
+		void routeQuickReplyMessage(msg, {
+			sendOrQueueText,
+			insertDraft,
+			setDraftText: (text) => composerStore.setText(text),
+			onPush,
+			onOpenAssistant,
+			onToast: toast,
+			onPopup: (text) => setPopupText(text),
+			triggerSandboxSlash: sandboxActive ? sandboxHost.triggerSlash : null,
+		});
 	};
 
 	return (
-		<div
-			className="next-quick-replies"
-			role="toolbar"
-			aria-label="快捷指令"
-			data-testid={NEXT_TESTIDS.quickReplyBar}
-		>
-			<span className="next-muted">快捷指令</span>
-			{items.map((item) => (
-				<span key={item.id} className="next-quick-reply-chip">
+		<>
+			<div
+				className="next-quick-replies"
+				role="toolbar"
+				aria-label="快捷指令"
+				data-testid={NEXT_TESTIDS.quickReplyBar}
+			>
+				<span className="next-muted">快捷指令</span>
+				{items.map((item) => (
+					<span key={item.id} className="next-quick-reply-chip">
+						<button
+							type="button"
+							title={item.title || item.message}
+							data-testid={`${NEXT_TESTIDS.quickReplyChipPrefix}${item.id}`}
+							onClick={() => handleRunItem(item)}
+						>
+							{item.label}
+						</button>
+						<button
+							type="button"
+							aria-label={`填入 ${item.label}`}
+							title="填入写作台"
+							data-testid={`${NEXT_TESTIDS.quickReplyInsertPrefix}${item.id}`}
+							onClick={() => insertDraft(item.message.trim())}
+						>
+							✎
+						</button>
+					</span>
+				))}
+			</div>
+			{popupText !== null ? (
+				<div
+					role="alertdialog"
+					aria-label="快捷脚本提示"
+					className="next-health-alert next-row"
+					data-testid={NEXT_TESTIDS.quickReplyPopup}
+				>
+					<span>{popupText}</span>
 					<button
 						type="button"
-						title={item.title || item.message}
-						data-testid={`${NEXT_TESTIDS.quickReplyChipPrefix}${item.id}`}
-						onClick={() => handleRunItem(item)}
+						className="next-btn next-btn-ghost"
+						data-testid={NEXT_TESTIDS.quickReplyPopupClose}
+						onClick={() => setPopupText(null)}
 					>
-						{item.label}
+						知道了
 					</button>
-					<button
-						type="button"
-						aria-label={`填入 ${item.label}`}
-						title="填入写作台"
-						data-testid={`${NEXT_TESTIDS.quickReplyInsertPrefix}${item.id}`}
-						onClick={() => insertDraft(item.message.trim())}
-					>
-						✎
-					</button>
-				</span>
-			))}
-		</div>
+				</div>
+			) : null}
+		</>
 	);
 });

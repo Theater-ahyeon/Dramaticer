@@ -1,6 +1,12 @@
 import type { LoreLibraryDto, LoreLibraryEntryDto } from "@dramaticer/protocol";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { NEXT_TESTIDS } from "../../lib/testids";
 import { StoryBindBar } from "./StoryBindBar";
+import { StudioDeleteConfirm } from "./StudioDeleteConfirm";
+import {
+	createDefaultLoreEntry,
+	parseImportedLoreLibraries,
+} from "./studio-import-parsers";
 import {
 	STUDIO_RESOURCE_KEYS,
 	readErrorMessage,
@@ -8,37 +14,6 @@ import {
 	useStudioDeps,
 	useStudioResource,
 } from "./studio-store";
-
-function createDefaultEntry(index: number): LoreLibraryEntryDto {
-	return {
-		id: `entry-${Date.now()}-${index}`,
-		name: `设定条目 ${index + 1}`,
-		enabled: true,
-		keywords: [],
-		secondaryKeywords: [],
-		keywordLogic: "any",
-		content: "",
-		position: "before",
-		depth: 4,
-		role: "system",
-		probability: 100,
-		scanDepth: null,
-		caseSensitive: false,
-		wholeWord: false,
-		useRecursion: false,
-		preventRecursion: false,
-		delayScanRecursion: false,
-		sticky: null,
-		cooldown: 0,
-		delay: 0,
-		inclusionGroup: null,
-		groupWeight: 100,
-		priority: 0,
-		characterFilter: [],
-		vectorized: false,
-		ext: {},
-	};
-}
 
 interface LibraryDraft {
 	readonly id: string | null;
@@ -134,7 +109,6 @@ export function LoreLibrariesStudio() {
 				: libraries,
 		[libraries, scopeFilter, boundLibraryIds],
 	);
-
 	const activeEntry =
 		draft.entries.find((e) => e.id === entryId) ?? draft.entries[0] ?? null;
 
@@ -149,7 +123,7 @@ export function LoreLibrariesStudio() {
 	};
 
 	const addEntry = () => {
-		const next = createDefaultEntry(draft.entries.length);
+		const next = createDefaultLoreEntry(draft.entries.length);
 		setDraft((prev) => ({ ...prev, entries: [...prev.entries, next] }));
 		setEntryId(next.id);
 	};
@@ -161,7 +135,6 @@ export function LoreLibrariesStudio() {
 		}));
 		if (entryId === id) setEntryId(null);
 	};
-
 	const handleSave = async () => {
 		if (!draft.name.trim()) {
 			setNotice({ text: "请填写设定库名称", error: true });
@@ -201,6 +174,29 @@ export function LoreLibrariesStudio() {
 			setNotice({ text: "设定库已删除" });
 		} catch (err) {
 			setNotice({ text: readErrorMessage(err), error: true });
+		} finally {
+			setBusy(false);
+		}
+	};
+
+	const handleImport = async (file: File | null) => {
+		if (!file) return;
+		setBusy(true);
+		setNotice(null);
+		try {
+			const incoming = parseImportedLoreLibraries(await file.text(), file.name);
+			let lastCreated: LoreLibraryDto | null = null;
+			for (const lib of incoming) {
+				lastCreated = await api.createLoreLibrary(lib);
+			}
+			store.invalidate(STUDIO_RESOURCE_KEYS.loreLibraries, true);
+			if (lastCreated) {
+				setDraft(toDraft(lastCreated));
+				setEntryId(lastCreated.entries[0]?.id ?? null);
+			}
+			setNotice({ text: `已导入 ${incoming.length} 个设定库` });
+		} catch (err) {
+			setNotice({ text: `导入失败：${readErrorMessage(err)}`, error: true });
 		} finally {
 			setBusy(false);
 		}
@@ -253,6 +249,21 @@ export function LoreLibrariesStudio() {
 			<section className="studio-card" aria-label="设定库列表">
 				<div className="studio-bar">
 					<strong className="studio-bar-grow">全局设定库</strong>
+					<label className="studio-btn">
+						导入 JSON
+						<input
+							type="file"
+							accept="application/json,.json"
+							hidden
+							disabled={busy}
+							data-testid={NEXT_TESTIDS.studioLoreImportInput}
+							onChange={(e) => {
+								const file = e.target.files?.[0] ?? null;
+								e.target.value = "";
+								void handleImport(file);
+							}}
+						/>
+					</label>
 					<button
 						type="button"
 						className="studio-btn studio-btn-primary"
@@ -338,16 +349,16 @@ export function LoreLibrariesStudio() {
 					<button type="button" className="studio-btn" onClick={addEntry}>
 						+ 条目
 					</button>
-					{draft.id ? (
-						<button
-							type="button"
-							className="studio-btn studio-btn-danger"
-							disabled={busy}
-							onClick={() => void handleDelete()}
-						>
-							删除库
-						</button>
-					) : null}
+					<StudioDeleteConfirm
+						targetId={draft.id}
+						targetLabel={draft.name}
+						buttonLabel="删除库"
+						disabled={busy}
+						triggerTestId={NEXT_TESTIDS.studioLoreDeleteBtn}
+						confirmTestId={NEXT_TESTIDS.studioLoreDeleteConfirm}
+						cancelTestId={NEXT_TESTIDS.studioLoreDeleteCancel}
+						onConfirm={handleDelete}
+					/>
 					<button
 						type="button"
 						className="studio-btn studio-btn-primary"
@@ -400,13 +411,14 @@ export function LoreLibrariesStudio() {
 									</span>
 								</span>
 							</button>
-							<button
-								type="button"
-								className="studio-btn studio-btn-danger"
-								onClick={() => removeEntry(entry.id)}
-							>
-								移除
-							</button>
+							<StudioDeleteConfirm
+								targetId={entry.id}
+								targetLabel={entry.name}
+								triggerTestId={NEXT_TESTIDS.studioLoreEntryDeleteBtn}
+								confirmTestId={NEXT_TESTIDS.studioLoreEntryDeleteConfirm}
+								cancelTestId={NEXT_TESTIDS.studioLoreEntryDeleteCancel}
+								onConfirm={() => removeEntry(entry.id)}
+							/>
 						</div>
 					))}
 				</div>

@@ -255,6 +255,23 @@
 	background: var(--bad-wash);
 }
 
+.studio-confirm-group {
+	display: inline-flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--s-1);
+	padding: 2px var(--s-2);
+	border: 1px solid var(--bad);
+	border-radius: var(--r-sm);
+	background: var(--bad-wash);
+}
+
+.studio-confirm-text {
+	font-size: var(--t-xs);
+	color: var(--bad);
+	font-weight: 500;
+}
+
 .studio-badge {
 	display: inline-flex;
 	align-items: center;

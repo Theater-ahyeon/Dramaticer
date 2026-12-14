@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { reportRuntimeDiagnostic } from "../lib/runtime-diagnostics";
 
 export type StorySandboxViewMode = "split" | "drawer" | "modal" | "fullscreen";
 
@@ -64,8 +65,13 @@ export function readStoredSandboxPanelMode(
 		) {
 			return raw;
 		}
-	} catch {
-		// 隐私模式或存储不可用时回退默认抽屉视图
+	} catch (error) {
+		reportRuntimeDiagnostic({
+			source: "web",
+			operation: "sandbox.panel-mode.read",
+			fallback: "使用默认抽屉视图",
+			error,
+		});
 	}
 	return "drawer";
 }
@@ -81,8 +87,13 @@ export function writeStoredSandboxPanelMode(
 			storage ??
 			(typeof localStorage !== "undefined" ? localStorage : undefined);
 		target?.setItem(`${PANEL_MODE_STORAGE_PREFIX}${storyId}`, mode);
-	} catch {
-		// 忽略存储写入受限
+	} catch (error) {
+		reportRuntimeDiagnostic({
+			source: "web",
+			operation: "sandbox.panel-mode.write",
+			fallback: "仅保留当前会话的面板模式",
+			error,
+		});
 	}
 }
 
@@ -102,7 +113,13 @@ export function hasStoredSandboxPanelMode(
 			raw === "modal" ||
 			raw === "fullscreen"
 		);
-	} catch {
+	} catch (error) {
+		reportRuntimeDiagnostic({
+			source: "web",
+			operation: "sandbox.panel-mode.has",
+			fallback: "视为未保存面板模式",
+			error,
+		});
 		return false;
 	}
 }

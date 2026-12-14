@@ -1,3 +1,5 @@
+import { reportRuntimeDiagnostic } from "./runtime-diagnostics";
+
 export interface MatchableEntity {
 	readonly id: string;
 	readonly name: string;
@@ -261,8 +263,13 @@ export function storedProseEntityLinks(): boolean {
 export function setProseEntityLinks(enabled: boolean): boolean {
 	try {
 		localStorage.setItem(PROSE_ENTITY_LINKS_KEY, enabled ? "on" : "off");
-	} catch {
-		// 隐私模式仅当次生效。
+	} catch (error) {
+		reportRuntimeDiagnostic({
+			source: "web",
+			operation: "entity-links.write",
+			fallback: "仅本次页面生效",
+			error,
+		});
 	}
 	if (typeof window !== "undefined") {
 		window.dispatchEvent(new Event(PROSE_ENTITY_LINKS_EVENT));

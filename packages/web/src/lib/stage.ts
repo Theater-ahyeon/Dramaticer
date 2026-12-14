@@ -1,3 +1,4 @@
+import { reportRuntimeDiagnostic } from "./runtime-diagnostics";
 /** 舞台：界面与三维背景之间的一条窄通道，外加主题与页面转场。背景只读这里的状态，不反过来依赖页面。 */
 import {
 	type DisplayTheme,
@@ -231,8 +232,13 @@ export function setTheme(theme: Theme): void {
 		localStorage.setItem(THEME_KEY, theme);
 		localStorage.removeItem(OLED_KEY);
 		localStorage.removeItem(WARM_PAPER_KEY);
-	} catch {
-		// 存不了就只在这一次生效。
+	} catch (error) {
+		reportRuntimeDiagnostic({
+			source: "web",
+			operation: "stage.theme.oled.reset",
+			fallback: "仅本次会话应用主题",
+			error,
+		});
 	}
 	clearStoredThemePack();
 	commitVisualTheme(theme, false, false);
@@ -245,8 +251,13 @@ export function setDisplayTheme(theme: DisplayTheme): void {
 			localStorage.setItem(THEME_KEY, "dark");
 			localStorage.setItem(OLED_KEY, "1");
 			localStorage.removeItem(WARM_PAPER_KEY);
-		} catch {
-			// 隐私模式仅当次生效。
+		} catch (error) {
+			reportRuntimeDiagnostic({
+				source: "web",
+				operation: "stage.theme.oled.write",
+				fallback: "仅本次会话应用主题",
+				error,
+			});
 		}
 		clearStoredThemePack();
 		commitVisualTheme("dark", true, false);
@@ -257,8 +268,13 @@ export function setDisplayTheme(theme: DisplayTheme): void {
 			localStorage.setItem(THEME_KEY, "light");
 			localStorage.setItem(WARM_PAPER_KEY, "1");
 			localStorage.removeItem(OLED_KEY);
-		} catch {
-			// 隐私模式仅当次生效。
+		} catch (error) {
+			reportRuntimeDiagnostic({
+				source: "web",
+				operation: "stage.theme.warm-paper.write",
+				fallback: "仅本次会话应用主题",
+				error,
+			});
 		}
 		clearStoredThemePack();
 		commitVisualTheme("light", false, true);
@@ -295,8 +311,13 @@ export function setLowPower(enabled: boolean): boolean {
 	try {
 		if (enabled) localStorage.setItem(LOW_POWER_KEY, "1");
 		else localStorage.removeItem(LOW_POWER_KEY);
-	} catch {
-		// 隐私模式仅当次生效。
+	} catch (error) {
+		reportRuntimeDiagnostic({
+			source: "web",
+			operation: "stage.low-power.write",
+			fallback: "仅本次会话应用低功耗状态",
+			error,
+		});
 	}
 	applyLowPower(enabled);
 	if (typeof window !== "undefined") {
@@ -370,8 +391,13 @@ export function commitAccent(accent: AccentPreset): AccentPreset {
 	try {
 		if (safe === "cinnabar") localStorage.removeItem(ACCENT_KEY);
 		else localStorage.setItem(ACCENT_KEY, safe);
-	} catch {
-		// 隐私模式仅当次生效。
+	} catch (error) {
+		reportRuntimeDiagnostic({
+			source: "web",
+			operation: "stage.accent.write",
+			fallback: "仅本次会话应用强调色",
+			error,
+		});
 	}
 	applyAccent(safe);
 	if (typeof window !== "undefined") {
@@ -459,8 +485,13 @@ export function onProseFontChange(
 export function setProseFont(font: ProseFont): void {
 	try {
 		localStorage.setItem(PROSE_FONT_KEY, font);
-	} catch {
-		// 隐私模式下仅当次生效。
+	} catch (error) {
+		reportRuntimeDiagnostic({
+			source: "web",
+			operation: "stage.prose-font.write",
+			fallback: "仅本次会话应用正文字体",
+			error,
+		});
 	}
 	applyProseFont(font);
 	window.dispatchEvent(new Event(PROSE_FONT_EVENT));
@@ -529,8 +560,13 @@ export function setReadingPrefs(patch: Partial<ReadingPrefs>): ReadingPrefs {
 				indent: next.indent,
 			}),
 		);
-	} catch {
-		// 隐私模式下仅当次生效。
+	} catch (error) {
+		reportRuntimeDiagnostic({
+			source: "web",
+			operation: "stage.reading-prefs.write",
+			fallback: "仅本次会话应用阅读偏好",
+			error,
+		});
 	}
 	applyReadingPrefs(next);
 	window.dispatchEvent(new Event(PROSE_FONT_EVENT));

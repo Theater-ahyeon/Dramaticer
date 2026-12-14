@@ -50,6 +50,7 @@ import {
 	diagnoseSandboxViolation,
 } from "./sandbox-diagnostics";
 import { useInlineSlotPortalSync } from "./sandbox-floor-slot";
+import { createSandboxSlashDispatcher } from "./sandbox-slash-bridge";
 import {
 	MAX_EVENT_LOOP_DEPTH,
 	type StorySandboxEventBus,
@@ -238,6 +239,7 @@ export function StorySandboxHost({ storyId }: { readonly storyId: string }) {
 		setHostEnabled,
 		setHasVisibleUi,
 		setDiagnosticCount,
+		registerSlashExecutor,
 		reloadHost,
 		onFloorMutated,
 	} = useStorySandboxHost();
@@ -448,6 +450,10 @@ export function StorySandboxHost({ storyId }: { readonly storyId: string }) {
 			hostFrameId,
 			() => frame.contentWindow,
 		);
+		const slashDispatcher = createSandboxSlashDispatcher(
+			() => frame.contentWindow,
+		);
+		registerSlashExecutor(slashDispatcher.execute);
 		const bucket = createFrameTokenBucket();
 		const renderer = bootstrap.renderer ?? "st-helper-host";
 		const granted = bootstrap.grantedCapabilities;
@@ -533,6 +539,10 @@ export function StorySandboxHost({ storyId }: { readonly storyId: string }) {
 			if (msg.kind === "ready") {
 				setFrameReady(true);
 				syncViewportHeight();
+				return;
+			}
+			if (msg.kind === "slash-result") {
+				slashDispatcher.handleResult(msg.id, msg.ok, msg.value, msg.error);
 				return;
 			}
 			if (msg.kind === "toast") {
@@ -863,6 +873,8 @@ export function StorySandboxHost({ storyId }: { readonly storyId: string }) {
 		window.addEventListener("resize", syncViewportHeight);
 		window.addEventListener("dramaticer:sandbox-focus-widget", onFocusWidget);
 		return () => {
+			registerSlashExecutor(null);
+			slashDispatcher.dispose();
 			unsubLiveSync();
 			headController.dispose();
 			unregister();
@@ -886,6 +898,7 @@ export function StorySandboxHost({ storyId }: { readonly storyId: string }) {
 		setHasVisibleUi,
 		setOverlays,
 		setScriptButtons,
+		registerSlashExecutor,
 		toast,
 	]);
 

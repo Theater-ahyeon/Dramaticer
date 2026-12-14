@@ -20,6 +20,7 @@ import {
 	loadRuntimeComputeProfile,
 	saveRuntimeComputeProfile,
 } from "../lib/compute-profile";
+import { reportRuntimeDiagnostic } from "../lib/runtime-diagnostics";
 import { useToast } from "../lib/toast";
 import { NEXT_TESTIDS } from "./testids";
 
@@ -97,8 +98,13 @@ export const NextWorkbenchDiagnosticsSlot = memo(
 			try {
 				const nextSettings = await api.getSettings(storyId);
 				onSettingsUpdated(nextSettings);
-			} catch {
-				// 诊断视图已刷新，设定同步失败不阻塞当前卡交互
+			} catch (error) {
+				reportRuntimeDiagnostic({
+					source: "web",
+					operation: "workbench.settings-refresh",
+					fallback: "保留当前设定并继续诊断卡交互",
+					error,
+				});
 			}
 		}, [storyId, onSettingsUpdated]);
 

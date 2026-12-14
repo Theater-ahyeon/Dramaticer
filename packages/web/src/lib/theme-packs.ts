@@ -1,3 +1,5 @@
+import { reportRuntimeDiagnostic } from "./runtime-diagnostics";
+
 export type Theme = "auto" | "light" | "dark";
 export type DisplayTheme = Theme | "warm-paper" | "oled";
 
@@ -101,8 +103,13 @@ export function storedThemePack(): ThemePackId {
 export function clearStoredThemePack(): void {
 	try {
 		localStorage.removeItem(THEME_PACK_KEY);
-	} catch {
-		// 隐私模式仅当次生效。
+	} catch (error) {
+		reportRuntimeDiagnostic({
+			source: "web",
+			operation: "theme-pack.reset",
+			fallback: "仅本次会话恢复默认主题包",
+			error,
+		});
 	}
 	applyThemePack("default");
 }
@@ -129,8 +136,13 @@ export function setThemePack(pack: ThemePackId): ThemePackId {
 	try {
 		if (safe === "default") localStorage.removeItem(THEME_PACK_KEY);
 		else localStorage.setItem(THEME_PACK_KEY, safe);
-	} catch {
-		// 隐私模式仅当次生效。
+	} catch (error) {
+		reportRuntimeDiagnostic({
+			source: "web",
+			operation: "theme-pack.write",
+			fallback: "仅本次会话应用主题包",
+			error,
+		});
 	}
 	applyThemePack(safe);
 	if (typeof window !== "undefined") {

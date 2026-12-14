@@ -255,6 +255,48 @@ export const FLOOR_SANDBOX_RUNTIME_SHIM = `	var allowedApi = new Set(config.allo
 			postHeight();
 			return;
 		}
+		if (data.type === "host:trigger-slash" && typeof data.id === "number") {
+			var slashId = data.id;
+			var slashCmd = typeof data.command === "string" ? data.command : "";
+			var triggerFn =
+				typeof window.triggerSlash === "function"
+					? window.triggerSlash
+					: window.TavernHelper && typeof window.TavernHelper.triggerSlash === "function"
+						? window.TavernHelper.triggerSlash
+						: null;
+			if (!triggerFn) {
+				post({
+					type: "floor:slash-result",
+					id: slashId,
+					ok: false,
+					error: "当前沙箱未挂载 STScript 执行器（triggerSlash）"
+				});
+				return;
+			}
+			Promise.resolve()
+				.then(function () {
+					return triggerFn(slashCmd);
+				})
+				.then(
+					function (res) {
+						post({
+							type: "floor:slash-result",
+							id: slashId,
+							ok: true,
+							value: res === undefined || res === null ? "" : String(res)
+						});
+					},
+					function (err) {
+						post({
+							type: "floor:slash-result",
+							id: slashId,
+							ok: false,
+							error: err && err.message ? String(err.message) : String(err || "STScript 执行失败")
+						});
+					}
+				);
+			return;
+		}
 		if (data.type === "host:focus-widget" && typeof data.widgetId === "string") {
 			var wid = data.widgetId;
 			var targetEl = document.getElementById(wid) || document.querySelector('[data-st-widget-id="' + wid.replace(/"/g, "") + '"]');

@@ -4,6 +4,9 @@ import type {
 } from "@dramaticer/protocol";
 import { useCallback, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { NEXT_TESTIDS } from "../../lib/testids";
+import { StudioDeleteConfirm } from "./StudioDeleteConfirm";
+import { parseImportedCharacterProfiles } from "./studio-import-parsers";
 import {
 	STUDIO_RESOURCE_KEYS,
 	downloadJson,
@@ -226,6 +229,29 @@ export function CharacterProfilesStudio() {
 		);
 	};
 
+	const handleImport = async (file: File | null) => {
+		if (!file) return;
+		setBusy(true);
+		setNotice(null);
+		try {
+			const incoming = parseImportedCharacterProfiles(
+				await file.text(),
+				file.name,
+			);
+			let lastCreated: CharacterProfileDto | null = null;
+			for (const item of incoming) {
+				lastCreated = await api.createCharacterProfile(item);
+			}
+			store.invalidate(STUDIO_RESOURCE_KEYS.profiles, true);
+			if (lastCreated) setDraft(toDraft(lastCreated));
+			setNotice({ text: `已导入 ${incoming.length} 份角色档案` });
+		} catch (err) {
+			setNotice({ text: `导入失败：${readErrorMessage(err)}`, error: true });
+		} finally {
+			setBusy(false);
+		}
+	};
+
 	const handleDelete = async () => {
 		if (!draft.id) return;
 		setBusy(true);
@@ -275,6 +301,21 @@ export function CharacterProfilesStudio() {
 					<button type="button" className="studio-btn" onClick={handleExport}>
 						导出 JSON
 					</button>
+					<label className="studio-btn">
+						导入 JSON
+						<input
+							type="file"
+							accept="application/json,.json"
+							hidden
+							disabled={busy}
+							data-testid={NEXT_TESTIDS.studioProfilesImportInput}
+							onChange={(e) => {
+								const file = e.target.files?.[0] ?? null;
+								e.target.value = "";
+								void handleImport(file);
+							}}
+						/>
+					</label>
 				</div>
 				<div className="studio-list">
 					{filtered.length === 0 ? (
@@ -365,14 +406,15 @@ export function CharacterProfilesStudio() {
 							>
 								以此开新故事
 							</button>
-							<button
-								type="button"
-								className="studio-btn studio-btn-danger"
+							<StudioDeleteConfirm
+								targetId={draft.id}
+								targetLabel={draft.name}
 								disabled={busy}
-								onClick={() => void handleDelete()}
-							>
-								删除
-							</button>
+								triggerTestId={NEXT_TESTIDS.studioProfilesDeleteBtn}
+								confirmTestId={NEXT_TESTIDS.studioProfilesDeleteConfirm}
+								cancelTestId={NEXT_TESTIDS.studioProfilesDeleteCancel}
+								onConfirm={handleDelete}
+							/>
 						</>
 					) : null}
 					<button

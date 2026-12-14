@@ -23,6 +23,10 @@ import {
 	useSplitSandboxViewport,
 	writeStoredSandboxPanelMode,
 } from "./sandbox-panel-mode";
+import type {
+	SandboxSlashExecutionResult,
+	SandboxSlashExecutor,
+} from "./sandbox-slash-bridge";
 import { StorySandboxEventBus } from "./story-event-bus";
 import type {
 	SandboxChatSlot,
@@ -80,6 +84,12 @@ export interface StorySandboxHostContextValue {
 	) => void;
 	readonly focusFloatingWidget: (widgetId: string) => void;
 	readonly triggerScriptButton: (scriptId: string, name: string) => void;
+	readonly triggerSlash: (
+		command: string,
+	) => Promise<SandboxSlashExecutionResult>;
+	readonly registerSlashExecutor: (
+		executor: SandboxSlashExecutor | null,
+	) => void;
 	readonly setStorageSnapshot: (
 		snapshot: SandboxStorageSnapshot | null,
 	) => void;
@@ -126,6 +136,12 @@ export const StorySandboxHostContext =
 		registerInlineSlotElement: () => {},
 		focusFloatingWidget: () => {},
 		triggerScriptButton: () => {},
+		triggerSlash: async () => ({
+			ok: false,
+			handledBySandbox: false,
+			error: "当前故事未启用原卡沙箱",
+		}),
+		registerSlashExecutor: () => {},
 		setStorageSnapshot: () => {},
 		setHostEnabled: () => {},
 		setHasVisibleUi: () => {},
@@ -172,6 +188,7 @@ function CoreStorySandboxContextProvider({
 	const [inlineSlotElement, setInlineSlotElement] =
 		useState<HTMLElement | null>(null);
 	const inlineSlotNodeIdRef = useRef<string | null>(null);
+	const slashExecutorRef = useRef<SandboxSlashExecutor | null>(null);
 	const [storageSnapshot, setStorageSnapshot] =
 		useState<SandboxStorageSnapshot | null>(null);
 	const eventBus = useMemo(() => new StorySandboxEventBus(), []);
@@ -198,6 +215,27 @@ function CoreStorySandboxContextProvider({
 			eventBus.emit("script-button:click", { scriptId, name });
 		},
 		[eventBus],
+	);
+
+	const registerSlashExecutor = useCallback(
+		(executor: SandboxSlashExecutor | null) => {
+			slashExecutorRef.current = executor;
+		},
+		[],
+	);
+
+	const triggerSlash = useCallback(
+		async (command: string): Promise<SandboxSlashExecutionResult> => {
+			if (!enabled || slashExecutorRef.current === null) {
+				return {
+					ok: false,
+					handledBySandbox: false,
+					error: "当前故事未启用或未就绪原卡沙箱",
+				};
+			}
+			return slashExecutorRef.current(command);
+		},
+		[enabled],
 	);
 
 	const reloadHost = useCallback(() => {
@@ -227,6 +265,7 @@ function CoreStorySandboxContextProvider({
 		setChatSlots([]);
 		setFloatingWidgets([]);
 		inlineSlotNodeIdRef.current = null;
+		slashExecutorRef.current = null;
 		setInlineSlotElement(null);
 		setStorageSnapshot(null);
 		pausedSplitRef.current = false;
@@ -426,6 +465,8 @@ function CoreStorySandboxContextProvider({
 			registerInlineSlotElement,
 			focusFloatingWidget,
 			triggerScriptButton,
+			triggerSlash,
+			registerSlashExecutor,
 			setStorageSnapshot,
 			setHostEnabled,
 			setHasVisibleUi,
@@ -459,6 +500,8 @@ function CoreStorySandboxContextProvider({
 			registerInlineSlotElement,
 			focusFloatingWidget,
 			triggerScriptButton,
+			triggerSlash,
+			registerSlashExecutor,
 			reloadHost,
 			onFloorMutated,
 		],

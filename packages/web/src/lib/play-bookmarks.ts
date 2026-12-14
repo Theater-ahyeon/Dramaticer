@@ -1,4 +1,5 @@
 import type { StoryCheckpointView } from "@dramaticer/protocol";
+import { reportRuntimeDiagnostic } from "./runtime-diagnostics";
 
 /** 按故事持久化楼层书签、统一节点标记，以及派生正文清洗（不改原文，遵循 I4/I8）。 */
 
@@ -77,8 +78,13 @@ function persistBookmarks(
 				JSON.stringify(trimmed),
 			);
 		}
-	} catch {
-		// 隐私模式静默忽略。
+	} catch (error) {
+		reportRuntimeDiagnostic({
+			source: "web",
+			operation: "bookmarks.trim.write",
+			fallback: "仅返回裁剪后的内存书签",
+			error,
+		});
 	}
 	return [...trimmed];
 }
@@ -207,8 +213,13 @@ export async function migrateLegacyBookmarksToCheckpoints(
 		if (localStorage.getItem(`${BOOKMARK_MIGRATED_PREFIX}${storyId}`) === "1") {
 			return { migrated: 0, remaining: legacy };
 		}
-	} catch {
-		// 隐私模式忽略
+	} catch (error) {
+		reportRuntimeDiagnostic({
+			source: "web",
+			operation: "bookmarks.legacy.read",
+			fallback: "保留旧版书签等待后续迁移",
+			error,
+		});
 	}
 	let migrated = 0;
 	const failed: FloorBookmark[] = [];
@@ -234,7 +245,14 @@ export async function migrateLegacyBookmarksToCheckpoints(
 	if (failed.length === 0) {
 		try {
 			localStorage.setItem(`${BOOKMARK_MIGRATED_PREFIX}${storyId}`, "1");
-		} catch {}
+		} catch (error) {
+			reportRuntimeDiagnostic({
+				source: "web",
+				operation: "bookmarks.migration-marker.write",
+				fallback: "下次继续迁移旧版书签",
+				error,
+			});
+		}
 	}
 	return { migrated, remaining };
 }

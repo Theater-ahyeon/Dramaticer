@@ -1,6 +1,9 @@
 import type { TextTransformDto } from "@dramaticer/protocol";
 import { useCallback, useMemo, useState } from "react";
+import { NEXT_TESTIDS } from "../../lib/testids";
 import { StoryBindBar } from "./StoryBindBar";
+import { StudioDeleteConfirm } from "./StudioDeleteConfirm";
+import { parseImportedTextTransforms } from "./studio-import-parsers";
 import {
 	STUDIO_RESOURCE_KEYS,
 	readErrorMessage,
@@ -258,6 +261,29 @@ export function TextTransformsStudio() {
 		}
 	};
 
+	const handleImport = async (file: File | null) => {
+		if (!file) return;
+		setBusy(true);
+		setNotice(null);
+		try {
+			const incoming = parseImportedTextTransforms(
+				await file.text(),
+				file.name,
+			);
+			let lastCreated: TextTransformDto | null = null;
+			for (const item of incoming) {
+				lastCreated = await api.createTextTransform(item);
+			}
+			store.invalidate(STUDIO_RESOURCE_KEYS.textTransforms, true);
+			if (lastCreated) setDraft(toDraft(lastCreated));
+			setNotice({ text: `已导入 ${incoming.length} 条文本变换规则` });
+		} catch (err) {
+			setNotice({ text: `导入失败：${readErrorMessage(err)}`, error: true });
+		} finally {
+			setBusy(false);
+		}
+	};
+
 	const handleDelete = async () => {
 		if (!draft.id) return;
 		setBusy(true);
@@ -278,6 +304,21 @@ export function TextTransformsStudio() {
 			<section className="studio-card" aria-label="文本变换规则列表">
 				<div className="studio-bar">
 					<strong className="studio-bar-grow">全局文本变换</strong>
+					<label className="studio-btn">
+						导入 JSON
+						<input
+							type="file"
+							accept="application/json,.json"
+							hidden
+							disabled={busy}
+							data-testid={NEXT_TESTIDS.studioTransformsImportInput}
+							onChange={(e) => {
+								const file = e.target.files?.[0] ?? null;
+								e.target.value = "";
+								void handleImport(file);
+							}}
+						/>
+					</label>
 					<button
 						type="button"
 						className="studio-btn studio-btn-primary"
@@ -390,16 +431,15 @@ export function TextTransformsStudio() {
 						value={draft.name}
 						onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))}
 					/>
-					{draft.id ? (
-						<button
-							type="button"
-							className="studio-btn studio-btn-danger"
-							disabled={busy}
-							onClick={() => void handleDelete()}
-						>
-							删除
-						</button>
-					) : null}
+					<StudioDeleteConfirm
+						targetId={draft.id}
+						targetLabel={draft.name}
+						disabled={busy}
+						triggerTestId={NEXT_TESTIDS.studioTransformsDeleteBtn}
+						confirmTestId={NEXT_TESTIDS.studioTransformsDeleteConfirm}
+						cancelTestId={NEXT_TESTIDS.studioTransformsDeleteCancel}
+						onConfirm={handleDelete}
+					/>
 					<button
 						type="button"
 						className="studio-btn studio-btn-primary"

@@ -7,6 +7,7 @@ import type {
 	EmbeddingUpdateInput,
 	ModelUpdateInput,
 } from "@dramaticer/protocol";
+import { reportRuntimeDiagnostic } from "../lib/runtime-diagnostics";
 
 export type ChannelApiFormat = ChannelView["api"];
 
@@ -375,8 +376,13 @@ export function setOnboardingDismissed(dismissed: boolean): void {
 		if (typeof sessionStorage === "undefined") return;
 		if (dismissed) sessionStorage.setItem(ONBOARDING_DISMISSED_KEY, "1");
 		else sessionStorage.removeItem(ONBOARDING_DISMISSED_KEY);
-	} catch {
-		// 忽略受限环境存储异常
+	} catch (error) {
+		reportRuntimeDiagnostic({
+			source: "web",
+			operation: "channels.onboarding-dismissed.write",
+			fallback: "仅本次会话保留引导状态",
+			error,
+		});
 	}
 }
 

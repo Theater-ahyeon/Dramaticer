@@ -5,7 +5,10 @@ import type {
 	QuickReplySetExportDto,
 } from "@dramaticer/protocol";
 import { useCallback, useMemo, useState } from "react";
+import { NEXT_TESTIDS } from "../../lib/testids";
 import { StoryBindBar } from "./StoryBindBar";
+import { StudioDeleteConfirm } from "./StudioDeleteConfirm";
+import { parseImportedQuickReplySets } from "./studio-import-parsers";
 import {
 	STUDIO_RESOURCE_KEYS,
 	downloadJson,
@@ -198,27 +201,19 @@ export function QuickRepliesStudio() {
 		setBusy(true);
 		setNotice(null);
 		try {
-			const parsed = JSON.parse(await file.text()) as {
-				readonly sets?: readonly QuickReplySetDto[];
-			};
-			const incoming = Array.isArray(parsed?.sets) ? parsed.sets : [];
-			if (incoming.length === 0) {
-				throw new Error("导入文件中未找到 sets 数组");
-			}
-			for (const s of incoming) {
-				await api.createQuickReplySet({
-					name: s.name,
-					scope: s.scope,
-					scopeId: s.scopeId,
-					description: s.description,
-					enabled: s.enabled,
-					items: s.items,
-				});
+			const incoming = parseImportedQuickReplySets(
+				await file.text(),
+				file.name,
+			);
+			let lastCreated: QuickReplySetDto | null = null;
+			for (const item of incoming) {
+				lastCreated = await api.createQuickReplySet(item);
 			}
 			store.invalidate(STUDIO_RESOURCE_KEYS.quickReplies, true);
+			if (lastCreated) setDraft(toDraft(lastCreated));
 			setNotice({ text: `已导入 ${incoming.length} 个快捷指令集` });
 		} catch (err) {
-			setNotice({ text: readErrorMessage(err), error: true });
+			setNotice({ text: `导入失败：${readErrorMessage(err)}`, error: true });
 		} finally {
 			setBusy(false);
 		}
@@ -250,7 +245,13 @@ export function QuickRepliesStudio() {
 							type="file"
 							accept="application/json,.json"
 							hidden
-							onChange={(e) => void handleImport(e.target.files?.[0] ?? null)}
+							disabled={busy}
+							data-testid={NEXT_TESTIDS.studioQuickRepliesImportInput}
+							onChange={(e) => {
+								const file = e.target.files?.[0] ?? null;
+								e.target.value = "";
+								void handleImport(file);
+							}}
 						/>
 					</label>
 				</div>
@@ -329,16 +330,15 @@ export function QuickRepliesStudio() {
 						/>
 						启用
 					</label>
-					{draft.id ? (
-						<button
-							type="button"
-							className="studio-btn studio-btn-danger"
-							disabled={busy}
-							onClick={() => void handleDelete()}
-						>
-							删除
-						</button>
-					) : null}
+					<StudioDeleteConfirm
+						targetId={draft.id}
+						targetLabel={draft.name}
+						disabled={busy}
+						triggerTestId={NEXT_TESTIDS.studioQuickRepliesDeleteBtn}
+						confirmTestId={NEXT_TESTIDS.studioQuickRepliesDeleteConfirm}
+						cancelTestId={NEXT_TESTIDS.studioQuickRepliesDeleteCancel}
+						onConfirm={handleDelete}
+					/>
 					<button
 						type="button"
 						className="studio-btn studio-btn-primary"
@@ -437,18 +437,21 @@ export function QuickRepliesStudio() {
 								>
 									↓
 								</button>
-								<button
-									type="button"
-									className="studio-btn studio-btn-danger"
-									onClick={() =>
+								<StudioDeleteConfirm
+									targetId={item.id}
+									targetLabel={item.label}
+									triggerTestId={NEXT_TESTIDS.studioQuickRepliesItemDeleteBtn}
+									confirmTestId={
+										NEXT_TESTIDS.studioQuickRepliesItemDeleteConfirm
+									}
+									cancelTestId={NEXT_TESTIDS.studioQuickRepliesItemDeleteCancel}
+									onConfirm={() =>
 										setDraft((prev) => ({
 											...prev,
 											items: prev.items.filter((it) => it.id !== item.id),
 										}))
 									}
-								>
-									移除
-								</button>
+								/>
 							</div>
 							<textarea
 								className="studio-textarea"

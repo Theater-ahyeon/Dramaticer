@@ -1,5 +1,6 @@
 import DOMPurify from "dompurify";
 import type { HLJSApi, LanguageFn } from "highlight.js";
+import { reportRuntimeDiagnostic } from "../lib/runtime-diagnostics";
 
 const DOMPURIFY_CONFIG = {
 	FORBID_TAGS: ["script", "iframe", "style", "object", "embed", "form"],
@@ -54,8 +55,13 @@ function resolveDomPurifier(): PurifyFn | null {
 				return cachedDomPurifier;
 			}
 		}
-	} catch {
-		// 非完整浏览器 DOM 环境（如 SSR/测试垫片）回退至严格静态净化器。
+	} catch (error) {
+		reportRuntimeDiagnostic({
+			source: "web",
+			operation: "prose-sanitize.dom-initialize",
+			fallback: "使用严格静态净化器",
+			error,
+		});
 	}
 	cachedDomPurifier = null;
 	return null;

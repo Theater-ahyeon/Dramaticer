@@ -3,6 +3,7 @@ import type {
 	StoryComputeProfileResponse,
 	StoryComputeProfileUpdateRequest,
 } from "@dramaticer/protocol";
+import { reportRuntimeDiagnostic } from "./runtime-diagnostics";
 
 /**
  * D18 / I11 运行时后台算力档位前端持久化与后端同步：
@@ -80,8 +81,13 @@ function writeLocalCache(
 		const targetKey = keyFor(storyId);
 		if (profile === "lean") storage.removeItem(targetKey);
 		else storage.setItem(targetKey, profile);
-	} catch {
-		// 忽略隐私模式写入错误
+	} catch (error) {
+		reportRuntimeDiagnostic({
+			source: "web",
+			operation: "compute-profile.cache.write",
+			fallback: "仅保留本次会话档位",
+			error,
+		});
 	}
 }
 
@@ -119,8 +125,13 @@ export function loadRuntimeComputeProfile(
 		if (isRuntimeComputeProfile(storyRaw)) return storyRaw;
 		const globalRaw = storage.getItem(GLOBAL_STORAGE_KEY);
 		if (isRuntimeComputeProfile(globalRaw)) return globalRaw;
-	} catch {
-		// 隐私模式回落默认值
+	} catch (error) {
+		reportRuntimeDiagnostic({
+			source: "web",
+			operation: "compute-profile.cache.read",
+			fallback: DEFAULT_RUNTIME_COMPUTE_PROFILE,
+			error,
+		});
 	}
 	return DEFAULT_RUNTIME_COMPUTE_PROFILE;
 }

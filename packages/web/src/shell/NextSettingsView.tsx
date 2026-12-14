@@ -36,13 +36,9 @@ import {
 	storedDisplayTheme,
 	storedThemePack,
 } from "../lib/stage";
-import {
-	exportBackupFile,
-	exportDiagnosticsBundleFile,
-	exportLightHotBackupFile,
-} from "../lib/story-export";
 import { useToast } from "../lib/toast";
 import { NextOnboardingWizard } from "./NextOnboardingWizard";
+import { NextSettingsBackupSection } from "./NextSettingsBackupSection";
 import { NextSettingsChannelsSection } from "./NextSettingsChannelsSection";
 import { NextSettingsLanCard } from "./NextSettingsLanCard";
 import { NextSettingsModulesSection } from "./NextSettingsModulesSection";
@@ -100,6 +96,20 @@ export function NextSettingsView() {
 		setCssDraft(appearance.customCss);
 	}, [appearance.customCss]);
 
+	const refreshSettingsState = useCallback(async () => {
+		const [chRes, bkRes] = await Promise.allSettled([
+			api.getChannels(),
+			api.getBackupStatus(),
+		]);
+		if (chRes.status === "fulfilled") setChannels(chRes.value);
+		else setError(chRes.reason);
+		if (bkRes.status === "fulfilled") setBackup(bkRes.value);
+		else {
+			setError(bkRes.reason);
+			throw bkRes.reason;
+		}
+	}, []);
+
 	useEffect(() => {
 		let cancelled = false;
 		Promise.allSettled([api.getChannels(), api.getBackupStatus()]).then(
@@ -114,6 +124,11 @@ export function NextSettingsView() {
 			cancelled = true;
 		};
 	}, []);
+
+	const handleBackupRestored = useCallback(async () => {
+		setActiveStoryId(null);
+		await refreshSettingsState();
+	}, [refreshSettingsState, setActiveStoryId]);
 
 	const handlePlayDemo = async () => {
 		try {
@@ -413,39 +428,11 @@ export function NextSettingsView() {
 					</div>
 				</div>
 
-				<div className="next-stack">
-					<strong>数据备份与脱敏诊断</strong>
-					<div className="next-row">
-						<span className="next-muted">
-							{backup
-								? `数据库大小约 ${Math.max(1, Math.round(backup.dbSizeBytes / 1024))} KB`
-								: "本地 SQLite 单库存储"}
-						</span>
-						<button
-							type="button"
-							className="next-btn"
-							data-testid={NEXT_TESTIDS.exportLightBackupBtn}
-							onClick={() => void exportLightHotBackupFile()}
-						>
-							轻量热备（事实表）
-						</button>
-						<button
-							type="button"
-							className="next-btn"
-							data-testid={NEXT_TESTIDS.exportDiagnosticsBtn}
-							onClick={() => void exportDiagnosticsBundleFile()}
-						>
-							导出脱敏诊断包
-						</button>
-						<button
-							type="button"
-							className="next-btn"
-							onClick={() => void exportBackupFile("light")}
-						>
-							导出数据库备份
-						</button>
-					</div>
-				</div>
+				<NextSettingsBackupSection
+					backup={backup}
+					onRestored={handleBackupRestored}
+					onError={setError}
+				/>
 			</section>
 
 			<NextSettingsModulesSection

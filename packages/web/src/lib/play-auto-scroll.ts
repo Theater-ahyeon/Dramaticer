@@ -151,7 +151,7 @@ export function createAutoScrollTracker(
 			} else if (userUnpinned) {
 				if (
 					(movedDown && dist < REPIN_SCROLL_DOWN_PX) ||
-					dist <= REPIN_ABSOLUTE_BOTTOM_PX
+					(touchLastY === null && dist <= REPIN_ABSOLUTE_BOTTOM_PX)
 				) {
 					pinned = true;
 					userUnpinned = false;

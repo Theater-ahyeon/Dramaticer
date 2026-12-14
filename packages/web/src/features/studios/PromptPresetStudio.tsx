@@ -3,7 +3,9 @@ import type {
 	WritingPresetDto,
 } from "@dramaticer/protocol";
 import { useCallback, useMemo, useState } from "react";
+import { NEXT_TESTIDS } from "../../lib/testids";
 import { StoryBindBar } from "./StoryBindBar";
+import { StudioDeleteConfirm } from "./StudioDeleteConfirm";
 import {
 	type PresetDraft,
 	type PromptItem,
@@ -13,6 +15,7 @@ import {
 	parsePresetJson,
 	serializePresetJson,
 } from "./preset-codec";
+import { parseImportedPresets } from "./studio-import-parsers";
 import {
 	STUDIO_RESOURCE_KEYS,
 	readErrorMessage,
@@ -177,6 +180,36 @@ export function PromptPresetStudio() {
 		}
 	};
 
+	const handleImport = async (file: File | null) => {
+		if (!file) return;
+		setBusy(true);
+		setNotice(null);
+		try {
+			const incoming = parseImportedPresets(await file.text(), file.name);
+			let lastCreated: WritingPresetDto | null = null;
+			for (const item of incoming) {
+				lastCreated = await api.createPreset(item);
+			}
+			store.invalidate(STUDIO_RESOURCE_KEYS.presets, true);
+			if (lastCreated) {
+				const detail = await api.getPreset(lastCreated.id);
+				const next = parsePresetJson(
+					detail.id,
+					detail.name,
+					detail.isDefault,
+					detail.rawJson,
+				);
+				setDraft(next);
+				setActivePromptId(next.prompts[0]?.identifier ?? null);
+			}
+			setNotice({ text: `已导入 ${incoming.length} 个写作预设` });
+		} catch (err) {
+			setNotice({ text: `导入失败：${readErrorMessage(err)}`, error: true });
+		} finally {
+			setBusy(false);
+		}
+	};
+
 	const handleBindToStory = async () => {
 		if (!selectedStoryId) return;
 		setBusy(true);
@@ -205,6 +238,21 @@ export function PromptPresetStudio() {
 			<section className="studio-card" aria-label="预设列表">
 				<div className="studio-bar">
 					<strong className="studio-bar-grow">写作预设库</strong>
+					<label className="studio-btn">
+						导入 JSON
+						<input
+							type="file"
+							accept="application/json,.json"
+							hidden
+							disabled={busy}
+							data-testid={NEXT_TESTIDS.studioPresetsImportInput}
+							onChange={(e) => {
+								const file = e.target.files?.[0] ?? null;
+								e.target.value = "";
+								void handleImport(file);
+							}}
+						/>
+					</label>
 					<button
 						type="button"
 						className="studio-btn studio-btn-primary"
@@ -288,14 +336,15 @@ export function PromptPresetStudio() {
 							>
 								{draft.isDefault ? "取消默认" : "设为默认"}
 							</button>
-							<button
-								type="button"
-								className="studio-btn studio-btn-danger"
+							<StudioDeleteConfirm
+								targetId={draft.id}
+								targetLabel={draft.name}
 								disabled={busy}
-								onClick={() => void handleDelete()}
-							>
-								删除
-							</button>
+								triggerTestId={NEXT_TESTIDS.studioPresetsDeleteBtn}
+								confirmTestId={NEXT_TESTIDS.studioPresetsDeleteConfirm}
+								cancelTestId={NEXT_TESTIDS.studioPresetsDeleteCancel}
+								onConfirm={handleDelete}
+							/>
 						</>
 					) : null}
 					<button
@@ -402,10 +451,13 @@ export function PromptPresetStudio() {
 							>
 								↓
 							</button>
-							<button
-								type="button"
-								className="studio-btn studio-btn-danger"
-								onClick={() =>
+							<StudioDeleteConfirm
+								targetId={item.identifier}
+								targetLabel={item.name}
+								triggerTestId={NEXT_TESTIDS.studioPresetsPromptDeleteBtn}
+								confirmTestId={NEXT_TESTIDS.studioPresetsPromptDeleteConfirm}
+								cancelTestId={NEXT_TESTIDS.studioPresetsPromptDeleteCancel}
+								onConfirm={() =>
 									setDraft((prev) => ({
 										...prev,
 										prompts: prev.prompts.filter(
@@ -413,9 +465,7 @@ export function PromptPresetStudio() {
 										),
 									}))
 								}
-							>
-								删
-							</button>
+							/>
 						</div>
 					))}
 				</div>

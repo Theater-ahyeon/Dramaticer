@@ -4,6 +4,7 @@ import type {
 } from "@dramaticer/protocol";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, api, isAbortError } from "../api";
+import { reportRuntimeDiagnostic } from "../lib/runtime-diagnostics";
 
 export interface ReplayUiState {
 	readonly phase:
@@ -202,8 +203,13 @@ export function useBranchReplay(options: {
 		abortRef.current?.abort();
 		try {
 			await api.abortReplay(storyId, targetRun);
-		} catch {
-			// 会话已结束时忽略
+		} catch (error) {
+			reportRuntimeDiagnostic({
+				source: "web",
+				operation: "replay.abort",
+				fallback: "将会话标记为已中止",
+				error,
+			});
 		}
 		setReplayState({
 			phase: "aborted",

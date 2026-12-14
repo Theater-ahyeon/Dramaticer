@@ -1,4 +1,5 @@
 import { api } from "../api";
+import { reportRuntimeDiagnostic } from "../lib/runtime-diagnostics";
 
 export type LiveSandboxSyncKind =
 	| "turn-completed"
@@ -83,8 +84,13 @@ export function subscribeSandboxLiveSync(options: {
 							["mvu"],
 						);
 						mvuValue = stateView.value;
-					} catch {
-						// 状态暂未就绪时不阻断楼层同步
+					} catch (error) {
+						reportRuntimeDiagnostic({
+							source: "web",
+							operation: "sandbox.state-sync",
+							fallback: "继续同步楼层，跳过尚未就绪的 mvu 状态",
+							error,
+						});
 					}
 				}
 				if (disposed || runSeq !== seq) return;
@@ -138,8 +144,13 @@ export function subscribeSandboxLiveSync(options: {
 						"*",
 					);
 				}
-			} catch {
-				// 网络瞬断不干扰正文流
+			} catch (error) {
+				reportRuntimeDiagnostic({
+					source: "web",
+					operation: "sandbox.live-sync",
+					fallback: "保持正文显示，等待下一次同步事件",
+					error,
+				});
 			}
 		})();
 	};

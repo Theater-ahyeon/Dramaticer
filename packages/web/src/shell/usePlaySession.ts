@@ -270,11 +270,32 @@ export function usePlaySession({
 		const onWheel = (event: WheelEvent) => {
 			tracker.onWheel(event.deltaY);
 		};
+		const onTouchStart = (event: TouchEvent) => {
+			const touch = event.changedTouches[0];
+			if (touch) tracker.onTouchStart(touch.clientY);
+		};
+		const onTouchMove = (event: TouchEvent) => {
+			const touch = event.changedTouches[0];
+			if (!touch) return;
+			const { unpinnedNow } = tracker.onTouchMove(touch.clientY);
+			if (unpinnedNow) {
+				setShowScrollPill(isStreamingRef.current);
+			}
+		};
+		const onTouchEnd = () => tracker.onTouchEnd();
 		window.addEventListener("scroll", onScroll, { passive: true });
 		window.addEventListener("wheel", onWheel, { passive: true });
+		window.addEventListener("touchstart", onTouchStart, { passive: true });
+		window.addEventListener("touchmove", onTouchMove, { passive: true });
+		window.addEventListener("touchend", onTouchEnd, { passive: true });
+		window.addEventListener("touchcancel", onTouchEnd, { passive: true });
 		return () => {
 			window.removeEventListener("scroll", onScroll);
 			window.removeEventListener("wheel", onWheel);
+			window.removeEventListener("touchstart", onTouchStart);
+			window.removeEventListener("touchmove", onTouchMove);
+			window.removeEventListener("touchend", onTouchEnd);
+			window.removeEventListener("touchcancel", onTouchEnd);
 		};
 	}, [active]);
 

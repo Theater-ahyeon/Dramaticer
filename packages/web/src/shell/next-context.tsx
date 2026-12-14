@@ -22,6 +22,7 @@ import {
 } from "../lib/breakpoints";
 import { type ComposerStore, createComposerStore } from "../lib/composer-store";
 import { type ResourceStore, createResourceStore } from "../lib/resource-store";
+import { reportRuntimeDiagnostic } from "../lib/runtime-diagnostics";
 import {
 	type ShellSnapshot,
 	type ShellStore,
@@ -215,8 +216,13 @@ export function NextShellProvider({
 					if (data.kind === "connected" && typeof data.bootId === "string") {
 						resourceStore.applyServerEvent(data);
 					}
-				} catch {
-					// 兼容无载荷的旧 connected 帧。
+				} catch (error) {
+					reportRuntimeDiagnostic({
+						source: "web",
+						operation: "sse.connected-event",
+						fallback: "忽略无载荷或畸形的旧版连接帧",
+						error,
+					});
 				}
 			});
 			for (const kind of SUBSCRIBED_SSE_EVENTS) {
@@ -229,8 +235,13 @@ export function NextShellProvider({
 							invalidateChannelsCache();
 						}
 						resourceStore.applyServerEvent(payload);
-					} catch {
-						// 忽略畸形事件帧。
+					} catch (error) {
+						reportRuntimeDiagnostic({
+							source: "web",
+							operation: "sse.server-event",
+							fallback: "忽略畸形事件帧",
+							error,
+						});
 					}
 				});
 			}

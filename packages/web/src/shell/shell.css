@@ -829,6 +829,12 @@ html.kbd-open .next-nav {
 	padding: var(--s-2) var(--s-4) var(--s-3);
 }
 
+@media (max-width: 719px) {
+	.next-composer-wrap {
+		bottom: calc(64px + env(safe-area-inset-bottom));
+	}
+}
+
 .next-composer-inner {
 	max-width: var(--read-w);
 	margin: 0 auto;

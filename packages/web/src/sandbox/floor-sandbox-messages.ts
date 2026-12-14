@@ -78,6 +78,13 @@ export type FloorSandboxMessage =
 			readonly kind: "snapshot";
 			readonly html: string;
 			readonly height: number;
+	  }
+	| {
+			readonly kind: "slash-result";
+			readonly id: number;
+			readonly ok: boolean;
+			readonly value?: string;
+			readonly error?: string;
 	  };
 
 function jsonByteLength(value: unknown): number {
@@ -144,6 +151,8 @@ export function parseFloorSandboxMessage(
 		readonly op?: unknown;
 		readonly key?: unknown;
 		readonly value?: unknown;
+		readonly ok?: unknown;
+		readonly error?: unknown;
 		readonly payload?: unknown;
 		readonly scriptName?: unknown;
 		readonly message?: unknown;
@@ -434,6 +443,28 @@ export function parseFloorSandboxMessage(
 				kind: "snapshot",
 				html,
 				height: clampSandboxHeight(rawH),
+			};
+		}
+		case "floor:slash-result": {
+			const id = message.id;
+			if (typeof id !== "number" || !Number.isInteger(id) || id < 1) {
+				return null;
+			}
+			const ok = message.ok === true;
+			const value =
+				typeof message.value === "string"
+					? message.value.slice(0, MAX_FLOOR_BRIDGE_TEXT)
+					: undefined;
+			const error =
+				typeof message.error === "string"
+					? message.error.slice(0, MAX_FLOOR_VIOLATION_LENGTH)
+					: undefined;
+			return {
+				kind: "slash-result",
+				id,
+				ok,
+				...(value !== undefined ? { value } : {}),
+				...(error !== undefined ? { error } : {}),
 			};
 		}
 		default:

@@ -11,6 +11,7 @@ import {
 	useRef,
 	useState,
 } from "react";
+import { reportRuntimeDiagnostic } from "../lib/runtime-diagnostics";
 import {
 	DEFAULT_FLOOR_ESTIMATE_PX,
 	DEFAULT_OVERSCAN_FLOORS,
@@ -43,8 +44,13 @@ function dispatchSyntheticScroll(): void {
 		try {
 			window.dispatchEvent(new Event("scroll"));
 			return;
-		} catch {
-			// 测试垫片不接受原生 Event 实例时退回朴素对象事件。
+		} catch (error) {
+			reportRuntimeDiagnostic({
+				source: "web",
+				operation: "floor-window.scroll-event",
+				fallback: "使用朴素对象事件通知虚拟列表",
+				error,
+			});
 		}
 	}
 	window.dispatchEvent({ type: "scroll" } as Event);

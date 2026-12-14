@@ -201,7 +201,7 @@ export async function readApiError(response: Response): Promise<ApiError> {
 			return new ApiError(response.status, parsed.error);
 		}
 	} catch {
-		// 错误响应不是 JSON 时保留状态码信息。
+		return new ApiError(response.status, fallback);
 	}
 	return new ApiError(response.status, fallback);
 }

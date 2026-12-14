@@ -5,6 +5,8 @@
  * - 复用既有的 localStorage 键格式，与旧壳草稿无缝互通。
  */
 
+import { reportRuntimeDiagnostic } from "./runtime-diagnostics";
+
 export type ComposerSendKind = "ic" | "ooc" | "note";
 
 export interface StoryComposerDraft {
@@ -141,8 +143,13 @@ export function saveStoryDraft(
 			}
 		}
 		storage.setItem(DRAFT_INDEX_KEY, JSON.stringify(next));
-	} catch {
-		// 隐私模式或存储配额不足时静默降级。
+	} catch (error) {
+		reportRuntimeDiagnostic({
+			source: "web",
+			operation: "composer.index.write",
+			fallback: "仅保留内存草稿",
+			error,
+		});
 	}
 }
 
@@ -159,8 +166,13 @@ export function clearStoryDraft(
 			(item): item is string => typeof item === "string" && item !== storyId,
 		);
 		storage.setItem(DRAFT_INDEX_KEY, JSON.stringify(prev));
-	} catch {
-		// 忽略存储不可用错误。
+	} catch (error) {
+		reportRuntimeDiagnostic({
+			source: "web",
+			operation: "composer.index.remove",
+			fallback: "仅保留内存草稿",
+			error,
+		});
 	}
 }
 

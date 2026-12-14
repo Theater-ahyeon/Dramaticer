@@ -1,3 +1,5 @@
+import { reportRuntimeDiagnostic } from "../lib/runtime-diagnostics";
+
 export const MAX_EVENT_LOOP_DEPTH = 4;
 
 export function sanitizeSandboxEventDepth(depth: unknown): number | null {
@@ -125,8 +127,13 @@ export class StorySandboxEventBus {
 						: {}),
 					depth,
 				});
-			} catch {
-				// 宿主监听器异常不阻塞事件总线投递
+			} catch (error) {
+				reportRuntimeDiagnostic({
+					source: "web",
+					operation: "sandbox.event-listener",
+					fallback: "继续向其他监听器与沙箱帧投递",
+					error,
+				});
 			}
 		}
 		let delivered = 0;

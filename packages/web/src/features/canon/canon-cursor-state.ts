@@ -1,4 +1,5 @@
 import type { CanonBookView, CanonChapterRecord } from "@dramaticer/protocol";
+import { reportRuntimeDiagnostic } from "../../lib/runtime-diagnostics";
 
 export interface LocalCanonCursorState {
 	readonly storyId: string;
@@ -78,7 +79,13 @@ export function loadLocalCanonCursor(
 			manualJumpCount:
 				typeof rec.manualJumpCount === "number" ? rec.manualJumpCount : 0,
 		};
-	} catch {
+	} catch (error) {
+		reportRuntimeDiagnostic({
+			source: "web",
+			operation: "canon.cursor.read",
+			fallback: "无本地阅读位置",
+			error,
+		});
 		return null;
 	}
 }
@@ -91,8 +98,13 @@ export function saveLocalCanonCursor(
 	if (storyId && storage) {
 		try {
 			storage.setItem(cursorKey(storyId), JSON.stringify(state));
-		} catch {
-			// 忽略隐私模式写入错误
+		} catch (error) {
+			reportRuntimeDiagnostic({
+				source: "web",
+				operation: "canon.cursor.write",
+				fallback: "仅保留内存阅读位置",
+				error,
+			});
 		}
 	}
 	return state;

@@ -1,4 +1,5 @@
 import type { StorySettings } from "@dramaticer/protocol";
+import { reportRuntimeDiagnostic } from "./runtime-diagnostics";
 
 export type OnDemandModuleId =
 	| "native.canon"
@@ -158,8 +159,13 @@ export function saveOnDemandModuleSwitch(
 	if (storage) {
 		try {
 			storage.setItem(STORAGE_KEY, JSON.stringify(next));
-		} catch {
-			// 隐私模式或存储受限时保持内存态即可。
+		} catch (error) {
+			reportRuntimeDiagnostic({
+				source: "web",
+				operation: "on-demand-modules.write",
+				fallback: "仅保留内存模块状态",
+				error,
+			});
 		}
 	}
 	for (const listener of switchListeners) {
