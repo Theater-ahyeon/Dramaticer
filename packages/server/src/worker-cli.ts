@@ -3,10 +3,16 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
 	StoryStore,
+	claimOutboxEvent,
 	listPendingOutboxEvents,
+	markOutboxDeadLettered,
 	markOutboxDelivered,
 	rescheduleOutboxEvent,
 } from "@dramaticer/core";
+import {
+	OutboxDispatcher,
+	type OutboxDispatcherPort,
+} from "./jobs/outbox-dispatcher.js";
 import {
 	type Telemetry,
 	initTelemetryFromEnv,
@@ -17,15 +23,18 @@ export interface OutboxWorkerOptions {
 	readonly intervalMs?: number;
 	readonly leaseMs?: number;
 	readonly batchSize?: number;
+	readonly maxAttempts?: number;
 	readonly telemetry?: Telemetry;
 	readonly now?: () => number;
 }
 
 export interface OutboxPassResult {
 	readonly tenants: number;
-	readonly pending: number;
+	readonly scanned: number;
 	readonly delivered: number;
-	readonly failed: number;
+	readonly retried: number;
+	readonly deadLettered: number;
+	readonly skipped: number;
 }
 
 function tenantDatabasePaths(dataDir: string): readonly string[] {
@@ -40,67 +49,83 @@ function tenantDatabasePaths(dataDir: string): readonly string[] {
 	return paths;
 }
 
+/** 把租户库的 outbox API 包成派发器端口；claim 防止多 worker 重复投递。 */
+function tenantOutboxPort(store: StoryStore): OutboxDispatcherPort {
+	return {
+		listPending: ({ limit, now }) =>
+			store.uow.run((ports) =>
+				listPendingOutboxEvents(ports.sqlite, { limit, now }),
+			),
+		markDelivered: (id, deliveredAt) => {
+			store.uow.run((ports) => {
+				markOutboxDelivered(ports.sqlite, id, deliveredAt);
+			});
+		},
+		reschedule: (id, nextAttemptAt, lastError) => {
+			store.uow.run((ports) => {
+				rescheduleOutboxEvent(ports.sqlite, id, nextAttemptAt, lastError);
+			});
+		},
+		deadLetter: (id, lastError, deadLetteredAt) => {
+			store.uow.run((ports) => {
+				markOutboxDeadLettered(ports.sqlite, id, lastError, deadLetteredAt);
+			});
+		},
+		claim: (id, leaseUntil) =>
+			store.uow.run((ports) => claimOutboxEvent(ports.sqlite, id, leaseUntil)),
+	};
+}
+
+/** 当前只有 usage/sync/audit 由租户库内消费；webhook 需要外部适配器。 */
+async function deliverTenantEvent(event: { readonly kind: string }) {
+	if (event.kind === "webhook") {
+		throw new Error("webhook 投递适配器尚未配置");
+	}
+}
+
 /** 单个租户库的 outbox 投递；租约写入 next_attempt_at，进程崩溃后到期重试。 */
-export function runOutboxPass(options: OutboxWorkerOptions): OutboxPassResult {
+export async function runOutboxPass(
+	options: OutboxWorkerOptions,
+): Promise<OutboxPassResult> {
 	const telemetry = options.telemetry ?? initTelemetryFromEnv(process.env);
 	const now = options.now ?? (() => Date.now());
 	const leaseMs = Math.max(1_000, options.leaseMs ?? 60_000);
 	const batchSize = Math.max(1, Math.min(options.batchSize ?? 50, 500));
-	let tenants = 0;
-	let pending = 0;
-	let delivered = 0;
-	let failed = 0;
+	const totals = {
+		tenants: 0,
+		scanned: 0,
+		delivered: 0,
+		retried: 0,
+		deadLettered: 0,
+		skipped: 0,
+	};
 
 	for (const path of tenantDatabasePaths(options.dataDir)) {
-		tenants += 1;
 		const store = StoryStore.open(path);
 		try {
-			const events = store.uow.run((ports) =>
-				listPendingOutboxEvents(ports.sqlite, {
-					limit: batchSize,
-					now: new Date(now()).toISOString(),
-				}),
-			);
-			pending += events.length;
-			for (const event of events) {
-				const claimed = store.uow.run((ports) => {
-					rescheduleOutboxEvent(
-						ports.sqlite,
-						event.id,
-						new Date(now() + leaseMs).toISOString(),
-					);
-					return true;
-				});
-				if (!claimed) continue;
-				try {
-					if (event.kind === "webhook") {
-						throw new Error("webhook 投递适配器尚未配置");
-					}
-					store.uow.run((ports) => {
-						markOutboxDelivered(ports.sqlite, event.id);
-					});
-					delivered += 1;
-					telemetry.recordCounter("outbox_delivered_total", 1, {
-						kind: event.kind,
-					});
-				} catch (error) {
-					failed += 1;
-					telemetry.log("warn", "outbox 事件暂未投递", {
-						tenant: path,
-						eventId: event.id,
-						kind: event.kind,
-						error: error instanceof Error ? error.message : String(error),
-					});
-				}
-			}
+			const dispatcher = new OutboxDispatcher({
+				port: tenantOutboxPort(store),
+				target: { deliver: deliverTenantEvent },
+				telemetry,
+				now,
+				batchSize,
+				leaseMs,
+				...(options.maxAttempts === undefined
+					? {}
+					: { maxAttempts: options.maxAttempts }),
+			});
+			const summary = await dispatcher.dispatchOnce();
+			totals.tenants += 1;
+			totals.scanned += summary.scanned;
+			totals.delivered += summary.delivered;
+			totals.retried += summary.retried;
+			totals.deadLettered += summary.deadLettered;
+			totals.skipped += summary.skipped;
 		} finally {
 			store.close();
 		}
 	}
-	if (failed > 0) {
-		telemetry.recordCounter("outbox_failed_total", failed);
-	}
-	return { tenants, pending, delivered, failed };
+	return totals;
 }
 
 export interface WorkerCliOptions {
@@ -108,6 +133,7 @@ export interface WorkerCliOptions {
 	readonly once: boolean;
 	readonly intervalMs: number;
 	readonly leaseMs: number;
+	readonly maxAttempts: number;
 }
 
 export function parseWorkerArgs(argv: readonly string[]): WorkerCliOptions {
@@ -115,6 +141,7 @@ export function parseWorkerArgs(argv: readonly string[]): WorkerCliOptions {
 	let once = false;
 	let intervalMs = 5_000;
 	let leaseMs = 60_000;
+	let maxAttempts = 5;
 	for (let index = 0; index < argv.length; index += 1) {
 		const arg = argv[index];
 		const next = (): string => {
@@ -127,9 +154,10 @@ export function parseWorkerArgs(argv: readonly string[]): WorkerCliOptions {
 		else if (arg === "--once") once = true;
 		else if (arg === "--interval-ms") intervalMs = Number(next());
 		else if (arg === "--lease-ms") leaseMs = Number(next());
+		else if (arg === "--max-attempts") maxAttempts = Number(next());
 		else if (arg === "--help" || arg === "-h") {
 			throw new Error(
-				"用法：dramaticer-worker --data-dir <dir> [--once] [--interval-ms 5000] [--lease-ms 60000]",
+				"用法：dramaticer-worker --data-dir <dir> [--once] [--interval-ms 5000] [--lease-ms 60000] [--max-attempts 5]",
 			);
 		} else {
 			throw new Error(`未知参数：${arg}`);
@@ -144,7 +172,10 @@ export function parseWorkerArgs(argv: readonly string[]): WorkerCliOptions {
 	if (!Number.isFinite(leaseMs) || leaseMs < 1_000) {
 		throw new Error("--lease-ms 必须 >= 1000");
 	}
-	return { dataDir: resolve(dataDir), once, intervalMs, leaseMs };
+	if (!Number.isInteger(maxAttempts) || maxAttempts < 1) {
+		throw new Error("--max-attempts 必须是 >= 1 的整数");
+	}
+	return { dataDir: resolve(dataDir), once, intervalMs, leaseMs, maxAttempts };
 }
 
 async function main(): Promise<void> {
@@ -163,9 +194,10 @@ async function main(): Promise<void> {
 	process.once("SIGTERM", stop);
 	try {
 		do {
-			const result = runOutboxPass({
+			const result = await runOutboxPass({
 				dataDir: options.dataDir,
 				leaseMs: options.leaseMs,
+				maxAttempts: options.maxAttempts,
 				telemetry,
 			});
 			telemetry.log("info", "outbox 扫描完成", { ...result });

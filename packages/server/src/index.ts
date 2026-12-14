@@ -3,6 +3,7 @@ export * from "./background.js";
 export * from "./config.js";
 export * from "./control-plane/index.js";
 export * from "./http.js";
+export * from "./jobs/outbox-dispatcher.js";
 export * from "./jobs/queue.js";
 export * from "./jobs/worker.js";
 export * from "./lan-access.js";
