@@ -266,6 +266,14 @@ export const V1WebhookDeliveryPageSchema = v1CursorPageSchema(
 	V1WebhookDeliverySchema,
 );
 
+/** 重放只复制原事件 payload，生成新的 outbox 事件；原投递记录不变。 */
+export const V1WebhookReplaySchema = z.object({
+	deliveryId: z.string(),
+	originalEventId: z.string(),
+	eventId: z.string(),
+	idempotencyKey: z.string(),
+});
+
 export const V1UpdateOrgRequestSchema = z
 	.object({
 		name: z.string().min(1).max(80).optional(),
@@ -316,3 +324,4 @@ export type V1CreatedWebhookEndpoint = z.infer<
 export type V1WebhookEndpointPage = z.infer<typeof V1WebhookEndpointPageSchema>;
 export type V1WebhookDelivery = z.infer<typeof V1WebhookDeliverySchema>;
 export type V1WebhookDeliveryPage = z.infer<typeof V1WebhookDeliveryPageSchema>;
+export type V1WebhookReplay = z.infer<typeof V1WebhookReplaySchema>;

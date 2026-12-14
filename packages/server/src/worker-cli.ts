@@ -16,6 +16,7 @@ import {
 	createPostgresControlPlaneDatabase,
 	createPostgresControlPlaneStore,
 } from "./control-plane/index.js";
+import { checkDataDirectory } from "./data-directory-guard.js";
 import { runObjectGcPass } from "./jobs/object-gc.js";
 import {
 	OutboxDispatcher,
@@ -41,6 +42,8 @@ import {
 export interface StoredWebhookOptions {
 	readonly port: StoredWebhookPort;
 	readonly cipher: WebhookSecretCipher;
+	/** 连续失败达到该值自动停用；0 关闭，默认 10。 */
+	readonly failureDisableThreshold?: number;
 }
 
 export interface OutboxWorkerOptions {
@@ -121,6 +124,12 @@ export async function runOutboxPass(
 			: new StoreWebhookTarget({
 					port: options.storedWebhook.port,
 					cipher: options.storedWebhook.cipher,
+					...(options.storedWebhook.failureDisableThreshold === undefined
+						? {}
+						: {
+								failureDisableThreshold:
+									options.storedWebhook.failureDisableThreshold,
+							}),
 					telemetry,
 				});
 	const totals = {
@@ -285,6 +294,18 @@ export function parseWorkerArgs(argv: readonly string[]): WorkerCliOptions {
 	};
 }
 
+function webhookFailureThreshold(env: NodeJS.ProcessEnv): number {
+	const raw = env.DRAMATICER_WEBHOOK_FAILURE_DISABLE_THRESHOLD;
+	if (raw === undefined || raw.trim() === "") return 10;
+	const value = Number(raw);
+	if (!Number.isInteger(value) || value < 0) {
+		throw new Error(
+			"DRAMATICER_WEBHOOK_FAILURE_DISABLE_THRESHOLD 必须是非负整数（0 关闭）",
+		);
+	}
+	return value;
+}
+
 async function createStoredWebhookRuntime(telemetry: Telemetry): Promise<{
 	readonly options: StoredWebhookOptions;
 	close(): Promise<void>;
@@ -311,7 +332,11 @@ async function createStoredWebhookRuntime(telemetry: Telemetry): Promise<{
 			source: "postgres",
 		});
 		return {
-			options: { port: store, cipher },
+			options: {
+				port: store,
+				cipher,
+				failureDisableThreshold: webhookFailureThreshold(process.env),
+			},
 			close: async () => {
 				await pool.end?.();
 			},
@@ -324,6 +349,15 @@ async function createStoredWebhookRuntime(telemetry: Telemetry): Promise<{
 
 async function runOutboxTask(options: WorkerCliOptions): Promise<void> {
 	const telemetry = initTelemetryFromEnv(process.env);
+	checkDataDirectory(options.dataDir, {
+		onWarning: (message, details) => {
+			telemetry.log("warn", message, {
+				dataDir: details.path,
+				filesystem: details.filesystem,
+				mountPoint: details.mountPoint,
+			});
+		},
+	});
 	const stored = await createStoredWebhookRuntime(telemetry);
 	telemetry.log("info", "outbox worker 启动", {
 		dataDir: options.dataDir,
@@ -359,6 +393,15 @@ async function runOutboxTask(options: WorkerCliOptions): Promise<void> {
 
 async function runGcTask(options: WorkerCliOptions): Promise<void> {
 	const telemetry = initTelemetryFromEnv(process.env);
+	checkDataDirectory(options.dataDir, {
+		onWarning: (message, details) => {
+			telemetry.log("warn", message, {
+				dataDir: details.path,
+				filesystem: details.filesystem,
+				mountPoint: details.mountPoint,
+			});
+		},
+	});
 	const objects = createObjectStoreFromEnv(
 		options.objectStoreKind,
 		process.env,

@@ -1,6 +1,11 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { type Server, createServer } from "node:http";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import {
+	StoryStore,
+	appendOutboxEvent,
+	listPendingOutboxEvents,
+} from "@dramaticer/core";
 import { describe, expect, it, onTestFinished } from "vitest";
 import {
 	InMemoryTelemetry,
@@ -101,6 +106,59 @@ function bearer(token: string): Record<string, string> {
 
 function webhooksPath(orgId: string): string {
 	return `/api/v1/orgs/${orgId}/webhooks`;
+}
+
+async function createEndpoint(
+	app: App,
+	owner: Registered,
+	url = "https://example.org/hooks",
+): Promise<{ id: string }> {
+	const response = await fetch(`${app.origin}${webhooksPath(owner.orgId)}`, {
+		...jsonInit("POST", { url }),
+		headers: {
+			"Content-Type": "application/json",
+			...bearer(owner.token),
+		},
+	});
+	expect(response.status).toBe(201);
+	return (await response.json()) as { id: string };
+}
+
+async function seedOutboxEvent(
+	app: App,
+	orgId: string,
+	payload: string,
+	idempotencyKey: string,
+): Promise<string> {
+	const binding = await app.runtime.tenants.resolve(orgId);
+	mkdirSync(dirname(binding.databasePath), { recursive: true });
+	const store = StoryStore.open(binding.databasePath);
+	try {
+		const event = store.uow.run((ports) =>
+			appendOutboxEvent(ports.sqlite, {
+				kind: "webhook",
+				payload,
+				idempotencyKey,
+			}),
+		);
+		return event.id;
+	} finally {
+		store.close();
+	}
+}
+
+function pendingWebhookPayloads(app: App, orgId: string): Promise<string[]> {
+	return app.runtime.tenants.resolve(orgId).then((binding) => {
+		const store = StoryStore.open(binding.databasePath);
+		try {
+			return store.uow
+				.run((ports) => listPendingOutboxEvents(ports.sqlite))
+				.filter((event) => event.kind === "webhook")
+				.map((event) => event.payload);
+		} finally {
+			store.close();
+		}
+	});
 }
 
 describe("webhook 订阅 API", () => {
@@ -327,5 +385,159 @@ describe("webhook 订阅 API", () => {
 		};
 		expect(page.items).toHaveLength(1);
 		expect(page.items[0]).toMatchObject({ id: created.id, enabled: false });
+	});
+
+	it("恢复接口只允许写角色，并可重新启用已停用订阅", async () => {
+		const app = await startApp({
+			DRAMATICER_WEBHOOK_SECRET_KEYS: WEBHOOK_KEYS,
+		});
+		const owner = await register(app, "owner@example.com");
+		const viewer = await register(app, "viewer@example.com", "Viewer Org");
+		await fetch(`${app.origin}/api/v1/orgs/${owner.orgId}/members`, {
+			...jsonInit("POST", { email: "viewer@example.com", role: "viewer" }),
+			headers: {
+				"Content-Type": "application/json",
+				...bearer(owner.token),
+			},
+		});
+		const created = await createEndpoint(app, owner);
+		const itemPath = `${webhooksPath(owner.orgId)}/${created.id}`;
+
+		const disabled = await fetch(`${app.origin}${itemPath}`, {
+			method: "DELETE",
+			headers: bearer(owner.token),
+		});
+		expect(disabled.status).toBe(204);
+
+		const denied = await fetch(`${app.origin}${itemPath}/enable`, {
+			method: "POST",
+			headers: bearer(viewer.token),
+		});
+		expect(denied.status).toBe(403);
+
+		const enabled = await fetch(`${app.origin}${itemPath}/enable`, {
+			method: "POST",
+			headers: bearer(owner.token),
+		});
+		expect(enabled.status).toBe(200);
+		const body = (await enabled.json()) as { enabled: boolean };
+		expect(body.enabled).toBe(true);
+
+		const audit = await fetch(
+			`${app.origin}/api/v1/orgs/${owner.orgId}/audit`,
+			{ headers: bearer(owner.token) },
+		);
+		const actions = (
+			(await audit.json()) as { items: { action: string }[] }
+		).items.map((event) => event.action);
+		expect(actions).toContain("webhook.endpoint.enable");
+	});
+
+	it("重放复制原 outbox payload，Idempotency-Key 保证只追加一次", async () => {
+		const app = await startApp({
+			DRAMATICER_WEBHOOK_SECRET_KEYS: WEBHOOK_KEYS,
+		});
+		const owner = await register(app, "owner@example.com");
+		const created = await createEndpoint(app, owner);
+		const payload = '{"type":"story.created","storyId":"s-1"}';
+		const originalEventId = await seedOutboxEvent(
+			app,
+			owner.orgId,
+			payload,
+			"orig-event-1",
+		);
+		const delivery = await app.runtime.store.recordWebhookDelivery({
+			orgId: owner.orgId,
+			endpointId: created.id,
+			eventId: originalEventId,
+			kind: "webhook",
+			status: "failed",
+			lastStatusCode: 500,
+			lastError: "upstream 500",
+		});
+		const replayPath = `${webhooksPath(owner.orgId)}/${created.id}/deliveries/${delivery.id}/replay`;
+		const replay = () =>
+			fetch(`${app.origin}${replayPath}`, {
+				method: "POST",
+				headers: { ...bearer(owner.token), "Idempotency-Key": "replay-1" },
+			});
+
+		const first = await replay();
+		expect(first.status).toBe(202);
+		const firstBody = (await first.json()) as {
+			deliveryId: string;
+			originalEventId: string;
+			eventId: string;
+			idempotencyKey: string;
+		};
+		expect(firstBody).toMatchObject({
+			deliveryId: delivery.id,
+			originalEventId,
+		});
+		expect(firstBody.eventId).not.toBe(originalEventId);
+		expect(firstBody.idempotencyKey).toBe(`webhook-replay:${delivery.id}`);
+
+		const second = await replay();
+		expect(second.status).toBe(202);
+		expect(second.headers.get("idempotency-replayed")).toBe("true");
+		expect((await second.json()) as object).toEqual(firstBody);
+
+		const payloads = await pendingWebhookPayloads(app, owner.orgId);
+		expect(payloads.filter((item) => item === payload)).toHaveLength(2);
+
+		const audit = await fetch(
+			`${app.origin}/api/v1/orgs/${owner.orgId}/audit`,
+			{ headers: bearer(owner.token) },
+		);
+		const actions = (
+			(await audit.json()) as { items: { action: string }[] }
+		).items.map((event) => event.action);
+		expect(actions).toContain("webhook.delivery.replay");
+	});
+
+	it("重放缺少幂等键、订阅停用或投递不存在时明确拒绝", async () => {
+		const app = await startApp({
+			DRAMATICER_WEBHOOK_SECRET_KEYS: WEBHOOK_KEYS,
+		});
+		const owner = await register(app, "owner@example.com");
+		const created = await createEndpoint(app, owner);
+		const originalEventId = await seedOutboxEvent(
+			app,
+			owner.orgId,
+			'{"type":"story.archived"}',
+			"orig-event-2",
+		);
+		const delivery = await app.runtime.store.recordWebhookDelivery({
+			orgId: owner.orgId,
+			endpointId: created.id,
+			eventId: originalEventId,
+			kind: "webhook",
+			status: "failed",
+			lastError: "boom",
+		});
+		const base = `${app.origin}${webhooksPath(owner.orgId)}/${created.id}/deliveries`;
+		const noKey = await fetch(`${base}/${delivery.id}/replay`, {
+			method: "POST",
+			headers: bearer(owner.token),
+		});
+		expect(noKey.status).toBe(400);
+
+		const missing = await fetch(`${base}/not-found/replay`, {
+			method: "POST",
+			headers: { ...bearer(owner.token), "Idempotency-Key": "replay-missing" },
+		});
+		expect(missing.status).toBe(404);
+
+		await fetch(`${app.origin}${webhooksPath(owner.orgId)}/${created.id}`, {
+			method: "DELETE",
+			headers: bearer(owner.token),
+		});
+		const disabled = await fetch(`${base}/${delivery.id}/replay`, {
+			method: "POST",
+			headers: { ...bearer(owner.token), "Idempotency-Key": "replay-disabled" },
+		});
+		expect(disabled.status).toBe(409);
+		const disabledText = await disabled.text();
+		expect(disabledText).toContain("已停用");
 	});
 });

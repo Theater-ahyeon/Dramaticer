@@ -25,6 +25,7 @@ import {
 	type OrgContext,
 	type WebhookEndpointRecord,
 } from "../control-plane/index.js";
+import { replayWebhookOutboxEvent } from "../data-plane/webhook-replay.js";
 import {
 	HttpError,
 	readBinaryBody,
@@ -806,7 +807,7 @@ async function handleWebhooks(ctx: RouteContext, orgId: string): Promise<void> {
 		const url = assertWebhookUrl(body.url);
 		const endpointId = randomUUID();
 		const secret = body.secret ?? randomBytes(32).toString("base64url");
-		const encrypted = cipher.encrypt(secret, { orgId, endpointId });
+		const encrypted = await cipher.encrypt(secret, { orgId, endpointId });
 		const endpoint = await ctx.runtime.store.createWebhookEndpoint({
 			id: endpointId,
 			orgId,
@@ -907,6 +908,142 @@ async function handleWebhookDeliveries(
 		{ limit },
 	);
 	sendV1Json(ctx.res, 200, { items, nextCursor: null }, ctx.requestId);
+}
+
+async function handleWebhookEnable(
+	ctx: RouteContext,
+	orgId: string,
+	endpointId: string,
+): Promise<void> {
+	if (!methodIs(ctx.method, ["POST"])) rejectMethod(ctx.method, ["POST"]);
+	const current = await requireOrg(ctx, orgId, "webhook:write");
+	const endpoint = await ctx.runtime.store.enableWebhookEndpoint(
+		orgId,
+		endpointId,
+	);
+	if (endpoint === null) {
+		throw new V1HttpError(404, "not_found", "webhook 订阅不存在");
+	}
+	await ctx.runtime.store.appendAudit({
+		orgId,
+		actorUserId: current.auth.user.id,
+		actorType: "user",
+		action: "webhook.endpoint.enable",
+		targetType: "webhook_endpoint",
+		targetId: endpoint.id,
+		requestId: ctx.requestId,
+	});
+	ctx.runtime.telemetry.log("info", "webhook 订阅恢复", {
+		orgId,
+		endpointId: endpoint.id,
+		requestId: ctx.requestId,
+	});
+	sendV1Json(ctx.res, 200, publicWebhookEndpoint(endpoint), ctx.requestId);
+}
+
+async function handleWebhookDeliveryReplay(
+	ctx: RouteContext,
+	orgId: string,
+	endpointId: string,
+	deliveryId: string,
+): Promise<void> {
+	if (!methodIs(ctx.method, ["POST"])) rejectMethod(ctx.method, ["POST"]);
+	const current = await requireOrg(ctx, orgId, "webhook:write");
+	const endpoint = await ctx.runtime.store.getWebhookEndpoint(
+		orgId,
+		endpointId,
+	);
+	if (endpoint === null) {
+		throw new V1HttpError(404, "not_found", "webhook 订阅不存在");
+	}
+	if (!endpoint.enabled) {
+		throw new V1HttpError(409, "conflict", "webhook 订阅已停用，请先恢复");
+	}
+	const delivery = await ctx.runtime.store.getWebhookDelivery(
+		orgId,
+		endpointId,
+		deliveryId,
+	);
+	if (delivery === null) {
+		throw new V1HttpError(404, "not_found", "webhook 投递记录不存在");
+	}
+	const rawKey = headerValue(ctx.req.headers, "idempotency-key");
+	if (rawKey === null) {
+		throw new V1HttpError(
+			400,
+			"bad_request",
+			"重放 webhook 需要 Idempotency-Key 请求头",
+		);
+	}
+	let key: string;
+	try {
+		key = assertIdempotencyKey(rawKey);
+	} catch (error) {
+		throw new V1HttpError(400, "bad_request", String(error));
+	}
+	const scope = `org:${orgId}:webhook-replay:${endpointId}`;
+	const requestHash = hashIdempotentRequest(ctx.method, ctx.url.pathname, null);
+	const begin = await ctx.runtime.idempotency.begin(scope, key, requestHash);
+	if (begin.kind === "conflict") {
+		throw new V1HttpError(
+			409,
+			"idempotency_conflict",
+			begin.reason === "hash_mismatch"
+				? "同一个 Idempotency-Key 不能用于不同的重放请求"
+				: "相同 Idempotency-Key 的请求正在处理中",
+			{ retryable: begin.reason === "in_progress" },
+		);
+	}
+	if (begin.kind === "replay") {
+		sendV1Json(
+			ctx.res,
+			begin.record.responseStatus ?? 202,
+			begin.record.responseBody as object,
+			ctx.requestId,
+			{ "Idempotency-Replayed": "true" },
+		);
+		return;
+	}
+	try {
+		const replayed = await ctx.runtime.stories.withTenantStore(orgId, (store) =>
+			replayWebhookOutboxEvent(store, delivery.eventId, delivery.id),
+		);
+		if (replayed === null) {
+			throw new V1HttpError(
+				409,
+				"conflict",
+				"原 outbox 事件已不可用，无法重放",
+			);
+		}
+		const body = {
+			deliveryId: delivery.id,
+			originalEventId: delivery.eventId,
+			eventId: replayed.eventId,
+			idempotencyKey: replayed.idempotencyKey,
+		};
+		await ctx.runtime.store.appendAudit({
+			orgId,
+			actorUserId: current.auth.user.id,
+			actorType: "user",
+			action: "webhook.delivery.replay",
+			targetType: "webhook_delivery",
+			targetId: delivery.id,
+			requestId: ctx.requestId,
+			metadata: {
+				originalEventId: delivery.eventId,
+				replayEventId: replayed.eventId,
+			},
+		});
+		ctx.runtime.telemetry.recordCounter("webhook_replay_total", 1, {
+			orgId,
+			endpointId,
+		});
+		await ctx.runtime.idempotency.complete(scope, key, 202, body);
+		sendV1Json(ctx.res, 202, body, ctx.requestId);
+	} catch (error) {
+		await ctx.runtime.idempotency.fail(scope, key);
+		throw error;
+	}
 }
 
 async function handleTenant(ctx: RouteContext, orgId: string): Promise<void> {
@@ -1085,7 +1222,7 @@ async function handleAudit(ctx: RouteContext, orgId: string): Promise<void> {
 }
 
 async function route(ctx: RouteContext): Promise<void> {
-	const [first, second, third, fourth, fifth, sixth] = ctx.segments;
+	const [first, second, third, fourth, fifth, sixth, seventh] = ctx.segments;
 	if (first === undefined) {
 		throw new V1HttpError(404, "not_found", "没有这个接口");
 	}
@@ -1227,9 +1364,19 @@ async function route(ctx: RouteContext): Promise<void> {
 				await handleWebhook(ctx, orgId, fourth);
 				return;
 			}
-			if (fifth === "deliveries") {
-				await handleWebhookDeliveries(ctx, orgId, fourth);
+			if (fifth === "enable") {
+				await handleWebhookEnable(ctx, orgId, fourth);
 				return;
+			}
+			if (fifth === "deliveries") {
+				if (sixth === undefined) {
+					await handleWebhookDeliveries(ctx, orgId, fourth);
+					return;
+				}
+				if (seventh === "replay") {
+					await handleWebhookDeliveryReplay(ctx, orgId, fourth, sixth);
+					return;
+				}
 			}
 		}
 	}

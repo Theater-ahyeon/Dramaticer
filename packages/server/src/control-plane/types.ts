@@ -300,9 +300,27 @@ export interface ControlPlaneStore {
 		orgId: string,
 		id: string,
 	): Promise<WebhookEndpointRecord | null>;
+	enableWebhookEndpoint(
+		orgId: string,
+		id: string,
+	): Promise<WebhookEndpointRecord | null>;
 	recordWebhookDelivery(
 		input: RecordWebhookDeliveryInput,
 	): Promise<WebhookDeliveryRecord>;
+	getWebhookDelivery(
+		orgId: string,
+		endpointId: string,
+		deliveryId: string,
+	): Promise<WebhookDeliveryRecord | null>;
+	/**
+	 * 按最近 updated_at 倒序统计连续失败条数；成功即中断。
+	 * 自动停用阈值由 worker 配置，仓储只提供事实。
+	 */
+	countConsecutiveWebhookFailures(
+		orgId: string,
+		endpointId: string,
+		limit?: number,
+	): Promise<number>;
 	listWebhookDeliveries(
 		orgId: string,
 		endpointId: string,

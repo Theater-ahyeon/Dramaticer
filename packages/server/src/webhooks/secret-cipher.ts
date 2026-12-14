@@ -1,4 +1,5 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import { createAwsKmsWebhookSecretCipherFromEnv } from "./kms-secret-cipher.js";
 
 /**
  * webhook 密钥信封加密（AES-256-GCM）。
@@ -23,12 +24,12 @@ export interface WebhookSecretCipher {
 	encrypt(
 		plaintext: string,
 		binding: WebhookSecretBinding,
-	): EncryptedWebhookSecret;
+	): Promise<EncryptedWebhookSecret>;
 	decrypt(
 		ciphertext: string,
 		keyId: string,
 		binding: WebhookSecretBinding,
-	): string;
+	): Promise<string>;
 }
 
 const CIPHER_VERSION = "v1";
@@ -91,10 +92,10 @@ export class AesGcmWebhookSecretCipher implements WebhookSecretCipher {
 	}
 
 	/** endpointId 在创建时生成，因此先由调用方分配 id 再加密。 */
-	encrypt(
+	async encrypt(
 		plaintext: string,
 		binding: WebhookSecretBinding,
-	): EncryptedWebhookSecret {
+	): Promise<EncryptedWebhookSecret> {
 		const key = this.#keys.get(this.activeKeyId);
 		if (key === undefined) throw new Error("webhook 加密密钥缺失");
 		const iv = randomBytes(IV_BYTES);
@@ -119,11 +120,11 @@ export class AesGcmWebhookSecretCipher implements WebhookSecretCipher {
 		};
 	}
 
-	decrypt(
+	async decrypt(
 		ciphertext: string,
 		keyId: string,
 		binding: WebhookSecretBinding,
-	): string {
+	): Promise<string> {
 		const key = this.#keys.get(keyId);
 		if (key === undefined) {
 			throw new Error(`webhook 密钥版本不存在：${keyId}`);
@@ -158,7 +159,9 @@ export class AesGcmWebhookSecretCipher implements WebhookSecretCipher {
 /** 未配置密钥时返回 null；已配置但格式非法时抛错（启动即失败）。 */
 export function createWebhookSecretCipherFromEnv(
 	env: Readonly<Record<string, string | undefined>>,
-): AesGcmWebhookSecretCipher | null {
+): WebhookSecretCipher | null {
+	const kms = createAwsKmsWebhookSecretCipherFromEnv(env);
+	if (kms !== null) return kms;
 	const raw = env.DRAMATICER_WEBHOOK_SECRET_KEYS;
 	if (raw === undefined || raw.trim() === "") return null;
 	return new AesGcmWebhookSecretCipher(parseWebhookSecretKeys(raw));

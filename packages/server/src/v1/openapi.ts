@@ -34,6 +34,7 @@ import {
 	V1WebhookDeliverySchema,
 	V1WebhookEndpointPageSchema,
 	V1WebhookEndpointSchema,
+	V1WebhookReplaySchema,
 } from "@dramaticer/protocol";
 import { z } from "zod";
 
@@ -88,6 +89,7 @@ const SCHEMAS = {
 	V1CreateWebhookEndpointRequest: V1CreateWebhookEndpointRequestSchema,
 	V1WebhookDelivery: V1WebhookDeliverySchema,
 	V1WebhookDeliveryPage: V1WebhookDeliveryPageSchema,
+	V1WebhookReplay: V1WebhookReplaySchema,
 } as const;
 
 function jsonSchema(schema: z.ZodType): Record<string, unknown> {
@@ -185,6 +187,13 @@ const ASSET_ID = {
 
 const WEBHOOK_ID = {
 	name: "webhookId",
+	in: "path",
+	required: true,
+	schema: { type: "string", minLength: 1 },
+} as const;
+
+const DELIVERY_ID = {
+	name: "deliveryId",
 	in: "path",
 	required: true,
 	schema: { type: "string", minLength: 1 },
@@ -499,6 +508,25 @@ export function buildOpenApiDocument(
 					parameters: [ORG_ID, WEBHOOK_ID],
 				}),
 			},
+			"/api/v1/orgs/{orgId}/webhooks/{webhookId}/enable": {
+				post: protectedOperation("恢复已停用的 webhook 订阅", {
+					response: "V1WebhookEndpoint",
+					parameters: [ORG_ID, WEBHOOK_ID],
+				}),
+			},
+			"/api/v1/orgs/{orgId}/webhooks/{webhookId}/deliveries/{deliveryId}/replay":
+				{
+					post: protectedOperation(
+						"重放一条 webhook 投递（复制原 outbox 事件）",
+						{
+							response: "V1WebhookReplay",
+							responseDescription: "已追加新的 outbox 事件",
+							parameters: [ORG_ID, WEBHOOK_ID, DELIVERY_ID],
+							status: "202",
+							errors: ["400", "401", "403", "404", "409", "500"],
+						},
+					),
+				},
 			"/api/v1/metrics": {
 				get: {
 					summary: "Prometheus 指标",

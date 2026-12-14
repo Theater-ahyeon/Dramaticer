@@ -45,7 +45,7 @@ async function seeded(fixture: Fixture): Promise<{
 		name: "Webhook Org",
 	});
 	const endpointId = crypto.randomUUID();
-	const encrypted = cipher.encrypt("whsec_super_secret_value", {
+	const encrypted = await cipher.encrypt("whsec_super_secret_value", {
 		orgId: org.id,
 		endpointId,
 	});
@@ -76,7 +76,7 @@ describe.each(["内存", "Postgres"])("webhook 订阅仓储（%s）", (name) => 
 		const secrets = await fixture.store.listWebhookEndpointSecrets(orgId);
 		expect(secrets).toHaveLength(1);
 		expect(
-			cipher.decrypt(
+			await cipher.decrypt(
 				secrets[0]?.secretCiphertext ?? "",
 				secrets[0]?.secretKeyId ?? "",
 				{ orgId, endpointId: endpoint.id },
@@ -100,6 +100,20 @@ describe.each(["内存", "Postgres"])("webhook 订阅仓储（%s）", (name) => 
 		);
 		expect(
 			await fixture.store.disableWebhookEndpoint(orgId, endpoint.id),
+		).toBeNull();
+
+		const reenabled = await fixture.store.enableWebhookEndpoint(
+			orgId,
+			endpoint.id,
+		);
+		expect(reenabled?.enabled).toBe(true);
+		expect(reenabled?.disabledAt).toBeNull();
+		const foreign = await fixture.store.createOrg({
+			slug: `enable-foreign-${Math.random()}`,
+			name: "Foreign",
+		});
+		expect(
+			await fixture.store.enableWebhookEndpoint(foreign.id, endpoint.id),
 		).toBeNull();
 	});
 
@@ -171,5 +185,49 @@ describe.each(["内存", "Postgres"])("webhook 订阅仓储（%s）", (name) => 
 		);
 		expect(listed).toHaveLength(1);
 		expect(listed[0]?.id).toBe(first.id);
+		expect(
+			await fixture.store.getWebhookDelivery(orgId, endpoint.id, first.id),
+		).toMatchObject({ id: first.id, eventId: "evt-1" });
+		expect(
+			await fixture.store.getWebhookDelivery(other.id, endpoint.id, first.id),
+		).toBeNull();
+		expect(
+			await fixture.store.getWebhookDelivery(
+				orgId,
+				endpoint.id,
+				"missing-delivery",
+			),
+		).toBeNull();
+
+		expect(
+			await fixture.store.countConsecutiveWebhookFailures(orgId, endpoint.id),
+		).toBe(0);
+		const failedTwo = await fixture.store.recordWebhookDelivery({
+			orgId,
+			endpointId: endpoint.id,
+			eventId: "evt-2",
+			kind: "webhook",
+			status: "failed",
+			lastError: "500",
+		});
+		expect(failedTwo.attempts).toBe(1);
+		await fixture.store.recordWebhookDelivery({
+			orgId,
+			endpointId: endpoint.id,
+			eventId: "evt-3",
+			kind: "webhook",
+			status: "failed",
+			lastError: "500",
+		});
+		expect(
+			await fixture.store.countConsecutiveWebhookFailures(orgId, endpoint.id),
+		).toBe(2);
+		expect(
+			await fixture.store.countConsecutiveWebhookFailures(
+				orgId,
+				endpoint.id,
+				1,
+			),
+		).toBe(1);
 	});
 });

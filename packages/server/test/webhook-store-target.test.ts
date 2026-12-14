@@ -39,7 +39,7 @@ async function seed(
 	});
 	const endpointId = crypto.randomUUID();
 	const secret = "whsec_target_test_secret";
-	const encrypted = cipher.encrypt(secret, { orgId: org.id, endpointId });
+	const encrypted = await cipher.encrypt(secret, { orgId: org.id, endpointId });
 	await store.createWebhookEndpoint({
 		id: endpointId,
 		orgId: org.id,
@@ -131,6 +131,57 @@ describe("持久化 webhook 投递", () => {
 		expect(calls).toBe(1);
 	});
 
+	it("连续失败达到阈值后自动停用并写系统审计", async () => {
+		const store = createInMemoryControlPlaneStore();
+		const { orgId, endpointId } = await seed(store);
+		const target = new StoreWebhookTarget({
+			port: store,
+			cipher,
+			failureDisableThreshold: 2,
+			fetchImpl: async () => new Response("down", { status: 502 }),
+		});
+		await expect(target.deliver(orgId, event("evt-a"))).rejects.toThrow(
+			"webhook 投递失败",
+		);
+		const endpoint = await store.getWebhookEndpoint(orgId, endpointId);
+		expect(endpoint?.enabled).toBe(true);
+		await expect(target.deliver(orgId, event("evt-b"))).rejects.toThrow(
+			"webhook 投递失败",
+		);
+		const disabled = await store.getWebhookEndpoint(orgId, endpointId);
+		expect(disabled?.enabled).toBe(false);
+		expect(disabled?.disabledAt).not.toBeNull();
+
+		const audit = await store.listAudit(orgId);
+		const auto = audit.find(
+			(item) => item.action === "webhook.endpoint.auto_disable",
+		);
+		expect(auto?.actorType).toBe("system");
+		expect(auto?.targetId).toBe(endpointId);
+		expect(auto?.metadata).toMatchObject({
+			consecutiveFailures: 2,
+			threshold: 2,
+		});
+	});
+
+	it("阈值设为 0 时失败不会自动停用", async () => {
+		const store = createInMemoryControlPlaneStore();
+		const { orgId, endpointId } = await seed(store);
+		const target = new StoreWebhookTarget({
+			port: store,
+			cipher,
+			failureDisableThreshold: 0,
+			fetchImpl: async () => new Response("down", { status: 500 }),
+		});
+		for (const id of ["evt-1", "evt-2", "evt-3"]) {
+			await expect(target.deliver(orgId, event(id))).rejects.toThrow(
+				"webhook 投递失败",
+			);
+		}
+		const endpoint = await store.getWebhookEndpoint(orgId, endpointId);
+		expect(endpoint?.enabled).toBe(true);
+	});
+
 	it("多订阅中任一失败即抛错，其余成功仍写记录", async () => {
 		const store = createInMemoryControlPlaneStore();
 		const org = await store.createOrg({ slug: "multi", name: "Multi" });
@@ -140,7 +191,7 @@ describe("持久化 webhook 投递", () => {
 			"https://example.org/bad",
 		].entries()) {
 			const endpointId = crypto.randomUUID();
-			const encrypted = cipher.encrypt(`whsec_multi_${index}`, {
+			const encrypted = await cipher.encrypt(`whsec_multi_${index}`, {
 				orgId: org.id,
 				endpointId,
 			});

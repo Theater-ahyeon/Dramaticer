@@ -1,5 +1,6 @@
 import type { OutboxEvent } from "@dramaticer/core";
 import type {
+	AppendAuditInput,
 	RecordWebhookDeliveryInput,
 	WebhookEndpointSecretRecord,
 } from "../control-plane/types.js";
@@ -17,6 +18,14 @@ export interface StoredWebhookPort {
 		orgId: string,
 	): Promise<readonly WebhookEndpointSecretRecord[]>;
 	recordWebhookDelivery(input: RecordWebhookDeliveryInput): Promise<unknown>;
+	/** 可选：统计最近连续失败的投递记录；缺省时自动停用不生效。 */
+	countConsecutiveWebhookFailures?(
+		orgId: string,
+		endpointId: string,
+		limit?: number,
+	): Promise<number>;
+	disableWebhookEndpoint?(orgId: string, id: string): Promise<unknown>;
+	appendAudit?(input: AppendAuditInput): Promise<unknown>;
 }
 
 export type StoredWebhookFetch = (
@@ -32,6 +41,8 @@ export interface StoreWebhookTargetOptions {
 	readonly outbound?: SafeOutboundFetchOptions;
 	readonly telemetry?: Telemetry;
 	readonly now?: () => number;
+	/** 连续失败达到该值后自动停用；默认 10，设为 0 关闭。 */
+	readonly failureDisableThreshold?: number;
 }
 
 function errorMessage(error: unknown): string {
@@ -50,10 +61,15 @@ export class StoreWebhookTarget {
 	readonly #fetch: StoredWebhookFetch;
 	readonly #timeoutMs: number;
 	readonly #now: () => number;
+	readonly #failureDisableThreshold: number;
 
 	constructor(options: StoreWebhookTargetOptions) {
 		this.#options = options;
 		this.#timeoutMs = Math.max(100, options.timeoutMs ?? 10_000);
+		this.#failureDisableThreshold = Math.max(
+			0,
+			options.failureDisableThreshold ?? 10,
+		);
 		this.#fetch =
 			options.fetchImpl ??
 			((url, init) =>
@@ -77,7 +93,7 @@ export class StoreWebhookTarget {
 		const failures: string[] = [];
 		for (const target of targets) {
 			try {
-				const secret = this.#options.cipher.decrypt(
+				const secret = await this.#options.cipher.decrypt(
 					target.secretCiphertext,
 					target.secretKeyId,
 					{ orgId, endpointId: target.id },
@@ -107,6 +123,7 @@ export class StoreWebhookTarget {
 						lastStatusCode: response.status,
 						lastError: message,
 					});
+					await this.#maybeAutoDisable(orgId, target);
 					failures.push(`${target.id}: ${message}`);
 					continue;
 				}
@@ -122,6 +139,7 @@ export class StoreWebhookTarget {
 					lastStatusCode: null,
 					lastError: message.slice(0, 500),
 				});
+				await this.#maybeAutoDisable(orgId, target);
 				failures.push(`${target.id}: ${message}`);
 			}
 		}
@@ -138,6 +156,63 @@ export class StoreWebhookTarget {
 		this.#options.telemetry?.recordCounter("webhook_delivery_total", 1, {
 			orgId,
 		});
+	}
+
+	/**
+	 * 连续失败事件数达到阈值后停用订阅。通知策略固定为结构化日志 + 指标，
+	 * 不额外发送外部消息；恢复必须显式调用 enable 接口。
+	 */
+	async #maybeAutoDisable(
+		orgId: string,
+		target: WebhookEndpointSecretRecord,
+	): Promise<void> {
+		const threshold = this.#failureDisableThreshold;
+		if (threshold <= 0) return;
+		const port = this.#options.port;
+		if (
+			port.countConsecutiveWebhookFailures === undefined ||
+			port.disableWebhookEndpoint === undefined
+		) {
+			return;
+		}
+		try {
+			const failures = await port.countConsecutiveWebhookFailures(
+				orgId,
+				target.id,
+				threshold,
+			);
+			if (failures < threshold) return;
+			await port.disableWebhookEndpoint(orgId, target.id);
+			await port.appendAudit?.({
+				orgId,
+				actorType: "system",
+				action: "webhook.endpoint.auto_disable",
+				targetType: "webhook_endpoint",
+				targetId: target.id,
+				metadata: { consecutiveFailures: failures, threshold },
+			});
+			this.#options.telemetry?.recordCounter(
+				"webhook_endpoint_auto_disabled_total",
+				1,
+				{ orgId },
+			);
+			this.#options.telemetry?.log(
+				"warn",
+				"webhook 连续投递失败，订阅已自动停用",
+				{
+					orgId,
+					endpointId: target.id,
+					consecutiveFailures: failures,
+					threshold,
+				},
+			);
+		} catch (error) {
+			this.#options.telemetry?.log("warn", "webhook 自动停用检查失败", {
+				orgId,
+				endpointId: target.id,
+				error: errorMessage(error),
+			});
+		}
 	}
 
 	async #record(

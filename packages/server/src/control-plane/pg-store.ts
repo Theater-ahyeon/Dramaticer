@@ -756,6 +756,22 @@ export class PostgresControlPlaneStore implements ControlPlaneStore {
 		return row === null ? null : mapWebhookEndpoint(row);
 	}
 
+	async enableWebhookEndpoint(
+		orgId: string,
+		id: string,
+	): Promise<WebhookEndpointRecord | null> {
+		const row = rowOf(
+			await this.#db.query(
+				`UPDATE webhook_endpoints
+				 SET enabled = true, disabled_at = NULL, updated_at = now()
+				 WHERE org_id = $1 AND id = $2
+				 RETURNING *`,
+				[orgId, id],
+			),
+		);
+		return row === null ? null : mapWebhookEndpoint(row);
+	}
+
 	async recordWebhookDelivery(
 		input: RecordWebhookDeliveryInput,
 	): Promise<WebhookDeliveryRecord> {
@@ -807,6 +823,45 @@ export class PostgresControlPlaneStore implements ControlPlaneStore {
 			if (row === null) throw new Error("webhook 投递记录写入失败");
 			return mapWebhookDelivery(row);
 		});
+	}
+
+	async getWebhookDelivery(
+		orgId: string,
+		endpointId: string,
+		deliveryId: string,
+	): Promise<WebhookDeliveryRecord | null> {
+		const row = rowOf(
+			await this.#db.query(
+				`SELECT * FROM webhook_deliveries
+				 WHERE org_id = $1 AND endpoint_id = $2 AND id = $3
+				 LIMIT 1`,
+				[orgId, endpointId, deliveryId],
+			),
+		);
+		return row === null ? null : mapWebhookDelivery(row);
+	}
+
+	async countConsecutiveWebhookFailures(
+		orgId: string,
+		endpointId: string,
+		limit = 200,
+	): Promise<number> {
+		const bounded = Math.max(1, Math.min(limit, 1_000));
+		const rows = await this.#db.query(
+			`SELECT status FROM webhook_deliveries
+			 WHERE org_id = $1 AND endpoint_id = $2
+			 ORDER BY updated_at DESC, id DESC
+			 LIMIT $3`,
+			[orgId, endpointId, bounded],
+		);
+		let count = 0;
+		for (const row of rows) {
+			if (text((row as Row).status, "webhook_deliveries.status") !== "failed") {
+				break;
+			}
+			count += 1;
+		}
+		return count;
 	}
 
 	async listWebhookDeliveries(

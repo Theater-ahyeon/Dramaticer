@@ -482,6 +482,24 @@ export class InMemoryControlPlaneStore implements ControlPlaneStore {
 		return updated;
 	}
 
+	async enableWebhookEndpoint(
+		orgId: string,
+		id: string,
+	): Promise<WebhookEndpointRecord | null> {
+		const existing = await this.getWebhookEndpoint(orgId, id);
+		if (existing === null) return null;
+		if (existing.enabled) return existing;
+		const timestamp = now();
+		const updated: WebhookEndpointRecord = {
+			...existing,
+			enabled: true,
+			updatedAt: timestamp,
+			disabledAt: null,
+		};
+		this.#webhooks.set(id, updated);
+		return updated;
+	}
+
 	async recordWebhookDelivery(
 		input: RecordWebhookDeliveryInput,
 	): Promise<WebhookDeliveryRecord> {
@@ -513,6 +531,43 @@ export class InMemoryControlPlaneStore implements ControlPlaneStore {
 					};
 		this.#deliveries.set(key, record);
 		return record;
+	}
+
+	async getWebhookDelivery(
+		orgId: string,
+		endpointId: string,
+		deliveryId: string,
+	): Promise<WebhookDeliveryRecord | null> {
+		const record = [...this.#deliveries.values()].find(
+			(item) =>
+				item.id === deliveryId &&
+				item.orgId === orgId &&
+				item.endpointId === endpointId,
+		);
+		return record ?? null;
+	}
+
+	async countConsecutiveWebhookFailures(
+		orgId: string,
+		endpointId: string,
+		limit = 200,
+	): Promise<number> {
+		const bounded = Math.max(1, Math.min(limit, 1_000));
+		const rows = [...this.#deliveries.values()]
+			.filter(
+				(record) => record.orgId === orgId && record.endpointId === endpointId,
+			)
+			.sort((left, right) => {
+				const time = right.updatedAt.localeCompare(left.updatedAt);
+				return time === 0 ? right.id.localeCompare(left.id) : time;
+			})
+			.slice(0, bounded);
+		let count = 0;
+		for (const row of rows) {
+			if (row.status !== "failed") break;
+			count += 1;
+		}
+		return count;
 	}
 
 	async listWebhookDeliveries(

@@ -21,4 +21,5 @@ export * from "./server.js";
 export * from "./static-files.js";
 export * from "./storage/index.js";
 export * from "./v1/index.js";
+export * from "./webhooks/kms-secret-cipher.js";
 export * from "./webhooks/secret-cipher.js";

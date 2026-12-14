@@ -17,11 +17,12 @@ import { ControlPlaneError } from "../control-plane/auth.js";
 import type { TenantBinding } from "../control-plane/tenant-resolver.js";
 import type { TenantWriterLease } from "../control-plane/types.js";
 import type { ObjectStore } from "../storage/object-store.js";
+import type { StoryAsset, TenantStoryAuditContext } from "./story-types.js";
 
-export interface TenantStoryAuditContext {
-	readonly actor: string;
-	readonly requestId: string;
-}
+export type {
+	StoryAsset,
+	TenantStoryAuditContext,
+} from "./story-types.js";
 
 export interface TenantStoryServiceOptions {
 	readonly tenants: {
@@ -59,15 +60,6 @@ export interface TenantStoryServiceOptions {
 		readonly cleaned: boolean;
 		readonly error: unknown;
 	}) => void;
-}
-
-export interface StoryAsset {
-	readonly id: string;
-	readonly sha256: string;
-	readonly sizeBytes: number;
-	readonly mime: string;
-	readonly storageKey: string;
-	readonly createdAt: string;
 }
 
 /** 只接受浏览器可直接安全渲染或明确下载的媒体类型；SVG 可执行脚本，明确排除。 */
@@ -361,6 +353,11 @@ export class TenantStoryService {
 			throw new ControlPlaneError(404, "not_found", "故事不存在");
 		}
 		return story;
+	}
+
+	/** 在租户库写租约保护下执行一次操作；用于 outbox 重放等跨模块写入。 */
+	withTenantStore<T>(orgId: string, fn: (store: StoryStore) => T): Promise<T> {
+		return this.#storeFor(orgId).then(fn);
 	}
 
 	async rename(
