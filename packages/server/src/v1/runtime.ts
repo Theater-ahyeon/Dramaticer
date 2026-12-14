@@ -16,6 +16,7 @@ import {
 	createPostgresControlPlaneStore,
 	createTokenSigner,
 } from "../control-plane/index.js";
+import { checkDataDirectory } from "../data-directory-guard.js";
 import { TenantStoryService } from "../data-plane/story-service.js";
 import { InMemoryJobQueue, type JobQueue } from "../jobs/queue.js";
 import {
@@ -84,11 +85,23 @@ export interface V1Runtime {
 export function createV1Runtime(options: V1RuntimeOptions): V1Runtime {
 	const env = options.env ?? process.env;
 	const dataDir = resolve(options.dataDir);
-	mkdirSync(dataDir, { recursive: true });
 	const now = options.now ?? (() => Date.now());
 	const telemetry =
 		options.telemetry ??
 		initTelemetryFromEnv(env, { now, serviceName: "dramaticer" });
+	// SQLite 在 NFS/CIFS 上锁语义不可靠：启动即识别，默认告警，严格模式拒绝启动。
+	checkDataDirectory(dataDir, {
+		env,
+		onWarning: (message, details) => {
+			telemetry.log("warn", message, {
+				dataDir: details.path,
+				filesystem: details.filesystem,
+				mountPoint: details.mountPoint,
+				strict: details.strict,
+			});
+		},
+	});
+	mkdirSync(dataDir, { recursive: true });
 	const pool =
 		options.store === undefined
 			? (options.databasePool ?? createPgPoolFromEnv(env))
