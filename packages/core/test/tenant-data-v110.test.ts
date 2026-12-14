@@ -6,9 +6,12 @@ import {
 	StoryStore,
 	appendOutboxEvent,
 	appendStoryAudit,
+	attachStoryAsset,
 	claimOutboxEvent,
 	findObjectRefBySha,
+	findStoryAsset,
 	listPendingOutboxEvents,
+	listStoryAssets,
 	listStoryAudit,
 	listTenantMeta,
 	markOutboxDeadLettered,
@@ -60,6 +63,7 @@ describe("v110 租户平台表", () => {
 					"object_refs",
 					"outbox_events",
 					"story_audit",
+					"story_assets",
 				]),
 			);
 			const outboxColumns = (
@@ -118,6 +122,42 @@ describe("v110 租户平台表", () => {
 			expect(second.id).toBe(first.id);
 			expect(findObjectRefBySha(ports.sqlite, "abc123")?.sizeBytes).toBe(10);
 			expect(findObjectRefBySha(ports.sqlite, "nope")).toBeNull();
+		});
+	});
+
+	it("story_assets 关联对象并保持首次挂接时间", () => {
+		const { store } = openStore();
+		const ref = store.uow.run((ports) =>
+			upsertObjectRef(ports.sqlite, {
+				sha256: "asset-sha",
+				sizeBytes: 3,
+				mime: "image/png",
+				storageKey: "objects/asset-sha",
+				id: "ref-asset",
+				createdAt: "2026-01-01T00:00:00.000Z",
+			}),
+		);
+		store.uow.run((ports) => {
+			const first = attachStoryAsset(ports.sqlite, {
+				storyId: "story-1",
+				objectRefId: ref.id,
+				createdAt: "2026-01-02T00:00:00.000Z",
+			});
+			const again = attachStoryAsset(ports.sqlite, {
+				storyId: "story-1",
+				objectRefId: ref.id,
+				createdAt: "2026-01-03T00:00:00.000Z",
+			});
+			expect(again.attachedAt).toBe(first.attachedAt);
+			expect(first.attachedAt).toBe("2026-01-02T00:00:00.000Z");
+			expect(first.sha256).toBe("asset-sha");
+			expect(first.storageKey).toBe("objects/asset-sha");
+
+			const list = listStoryAssets(ports.sqlite, "story-1");
+			expect(list).toHaveLength(1);
+			expect(list[0]?.objectRefId).toBe(ref.id);
+			expect(findStoryAsset(ports.sqlite, "story-1", "missing-ref")).toBeNull();
+			expect(listStoryAssets(ports.sqlite, "other-story")).toHaveLength(0);
 		});
 	});
 

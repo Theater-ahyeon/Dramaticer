@@ -21,7 +21,13 @@ import {
 	type ControlPlanePermission,
 	type OrgContext,
 } from "../control-plane/index.js";
-import { HttpError, readJsonBody, sendEmpty, sendJson } from "../http.js";
+import {
+	HttpError,
+	readBinaryBody,
+	readJsonBody,
+	sendEmpty,
+	sendJson,
+} from "../http.js";
 import {
 	V1HttpError,
 	asV1Error,
@@ -98,6 +104,22 @@ async function readBody(
 ): Promise<unknown> {
 	try {
 		return await readJsonBody(req, runtime.maxJsonBodyBytes);
+	} catch (error) {
+		if (error instanceof HttpError) {
+			throw new V1HttpError(error.status, error.code, error.message, {
+				details: error.details,
+			});
+		}
+		throw error;
+	}
+}
+
+async function readAssetBody(
+	req: IncomingMessage,
+	runtime: V1Runtime,
+): Promise<Buffer> {
+	try {
+		return await readBinaryBody(req, runtime.maxAssetBytes);
 	} catch (error) {
 		if (error instanceof HttpError) {
 			throw new V1HttpError(error.status, error.code, error.message, {
@@ -600,6 +622,108 @@ async function handleStoryAudit(
 	}
 }
 
+interface PublicAsset {
+	readonly id: string;
+	readonly sha256: string;
+	readonly sizeBytes: number;
+	readonly mime: string;
+	readonly createdAt: string;
+}
+
+function publicAsset(asset: PublicAsset): PublicAsset {
+	return {
+		id: asset.id,
+		sha256: asset.sha256,
+		sizeBytes: asset.sizeBytes,
+		mime: asset.mime,
+		createdAt: asset.createdAt,
+	};
+}
+
+async function handleAssets(
+	ctx: RouteContext,
+	orgId: string,
+	storyId: string,
+): Promise<void> {
+	if (methodIs(ctx.method, ["GET"])) {
+		await requireOrg(ctx, orgId, "story:read");
+		const limit = parseLimit(ctx.url, 50, 200);
+		const cursor = parseCursor(ctx.url);
+		try {
+			const all = await ctx.runtime.stories.listAssets(orgId, storyId);
+			const filtered = all.filter((asset) =>
+				isAfterCursor({ createdAt: asset.createdAt, id: asset.id }, cursor),
+			);
+			sendV1Json(ctx.res, 200, toPage(filtered, limit), ctx.requestId);
+		} catch (error) {
+			throw mapControlPlaneError(error);
+		}
+		return;
+	}
+	if (methodIs(ctx.method, ["POST"])) {
+		const current = await requireOrg(ctx, orgId, "story:write");
+		const mime = headerValue(ctx.req.headers, "content-type");
+		if (mime === null || mime.trim().length === 0) {
+			throw new V1HttpError(400, "bad_request", "上传需要 Content-Type");
+		}
+		const body = await readAssetBody(ctx.req, ctx.runtime);
+		try {
+			const asset = publicAsset(
+				await ctx.runtime.stories.uploadAsset(orgId, storyId, body, mime, {
+					actor: current.auth.user.id,
+					requestId: ctx.requestId,
+				}),
+			);
+			ctx.runtime.telemetry.log("info", "故事对象上传", {
+				orgId,
+				storyId,
+				assetId: asset.id,
+				sizeBytes: asset.sizeBytes,
+				userId: current.auth.user.id,
+				requestId: ctx.requestId,
+			});
+			sendV1Json(ctx.res, 201, asset, ctx.requestId, {
+				ETag: computeEtag(asset),
+				Location: `/api/v1/orgs/${orgId}/stories/${storyId}/assets/${asset.id}`,
+			});
+		} catch (error) {
+			throw mapControlPlaneError(error);
+		}
+		return;
+	}
+	rejectMethod(ctx.method, ["GET", "POST"]);
+}
+
+async function handleAsset(
+	ctx: RouteContext,
+	orgId: string,
+	storyId: string,
+	assetId: string,
+): Promise<void> {
+	if (!methodIs(ctx.method, ["GET"])) {
+		rejectMethod(ctx.method, ["GET"]);
+	}
+	await requireOrg(ctx, orgId, "story:read");
+	try {
+		const { asset, body } = await ctx.runtime.stories.getAssetBody(
+			orgId,
+			storyId,
+			assetId,
+		);
+		ctx.res.writeHead(200, {
+			"Content-Type": asset.mime,
+			"Content-Length": body.length,
+			"Content-Disposition": `attachment; filename="${asset.sha256.slice(0, 16)}"`,
+			"X-Content-Type-Options": "nosniff",
+			"Cache-Control": "private, max-age=3600",
+			"X-Request-Id": ctx.requestId,
+		});
+		ctx.res.end(body);
+	} catch (error) {
+		throw mapControlPlaneError(error);
+	}
+}
+
 async function handleTenant(ctx: RouteContext, orgId: string): Promise<void> {
 	if (!methodIs(ctx.method, ["GET"])) rejectMethod(ctx.method, ["GET"]);
 	await requireOrg(ctx, orgId, "tenant:read");
@@ -755,7 +879,7 @@ async function handleAudit(ctx: RouteContext, orgId: string): Promise<void> {
 }
 
 async function route(ctx: RouteContext): Promise<void> {
-	const [first, second, third, fourth, fifth] = ctx.segments;
+	const [first, second, third, fourth, fifth, sixth] = ctx.segments;
 	if (first === undefined) {
 		throw new V1HttpError(404, "not_found", "没有这个接口");
 	}
@@ -860,6 +984,14 @@ async function route(ctx: RouteContext): Promise<void> {
 			}
 			if (fifth === "audit") {
 				await handleStoryAudit(ctx, orgId, fourth);
+				return;
+			}
+			if (fifth === "assets") {
+				if (sixth === undefined) {
+					await handleAssets(ctx, orgId, fourth);
+					return;
+				}
+				await handleAsset(ctx, orgId, fourth, sixth);
 				return;
 			}
 		}

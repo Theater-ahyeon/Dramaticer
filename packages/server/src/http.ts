@@ -195,6 +195,34 @@ export async function readJsonBody(
 	}
 }
 
+/** 读取原始二进制请求体；空体与超限都按统一 HTTP 错误处理。 */
+export async function readBinaryBody(
+	req: IncomingMessage,
+	limitBytes: number,
+): Promise<Buffer> {
+	const chunks: Buffer[] = [];
+	let size = 0;
+	for await (const chunk of req) {
+		const buffer = Buffer.isBuffer(chunk)
+			? chunk
+			: Buffer.from(chunk as Uint8Array);
+		size += buffer.length;
+		if (size <= limitBytes) chunks.push(buffer);
+	}
+	if (size > limitBytes) {
+		throw new HttpError(
+			413,
+			"payload_too_large",
+			`请求体超过 ${limitBytes} 字节上限`,
+			{ limitBytes, size },
+		);
+	}
+	if (size === 0) {
+		throw new HttpError(400, "bad_request", "请求体不能为空");
+	}
+	return Buffer.concat(chunks);
+}
+
 /** 与 `readJsonBody` 相同，但没有请求体时返回 null；重 roll 的原因可以省略。 */
 export async function readOptionalJsonBody(
 	req: IncomingMessage,
