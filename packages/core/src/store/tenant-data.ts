@@ -39,6 +39,18 @@ export interface StoryAuditEntry {
 	readonly createdAt: string;
 }
 
+/** 故事与对象引用的关联；`attachedAt` 是挂到故事上的时间。 */
+export interface StoryAssetRecord {
+	readonly objectRefId: string;
+	readonly sha256: string;
+	readonly sizeBytes: number;
+	readonly mime: string;
+	readonly storageKey: string;
+	readonly encryptionKeyId: string | null;
+	readonly createdAt: string;
+	readonly attachedAt: string;
+}
+
 function asString(value: unknown, label: string): string {
 	if (typeof value !== "string") {
 		throw new Error(`${label} 必须是字符串`);
@@ -216,6 +228,90 @@ export function findObjectRefBySha(
 		.prepare("SELECT * FROM object_refs WHERE sha256 = ?")
 		.get(sha256);
 	return row === undefined || row === null ? null : mapObjectRef(row);
+}
+
+function mapStoryAsset(row: unknown): StoryAssetRecord {
+	if (typeof row !== "object" || row === null) {
+		throw new Error("story_assets 行不是对象");
+	}
+	const record = row as Record<string, unknown>;
+	return {
+		objectRefId: asString(record.object_ref_id, "story_assets.object_ref_id"),
+		sha256: asString(record.sha256, "story_assets.sha256"),
+		sizeBytes: asNumber(record.size_bytes, "story_assets.size_bytes"),
+		mime: asString(record.mime, "story_assets.mime"),
+		storageKey: asString(record.storage_key, "story_assets.storage_key"),
+		encryptionKeyId: asNullableString(
+			record.encryption_key_id,
+			"story_assets.encryption_key_id",
+		),
+		createdAt: asString(record.created_at, "story_assets.created_at"),
+		attachedAt: asString(record.attached_at, "story_assets.attached_at"),
+	};
+}
+
+const STORY_ASSET_SELECT = `SELECT o.id AS object_ref_id, o.sha256, o.size_bytes,
+		o.mime, o.storage_key, o.encryption_key_id, o.created_at,
+		a.created_at AS attached_at
+	FROM story_assets a
+	JOIN object_refs o ON o.id = a.object_ref_id`;
+
+/** 把对象引用挂到故事上；重复挂接保持首次时间。 */
+export function attachStoryAsset(
+	port: SqliteExtensionPort,
+	input: {
+		readonly storyId: string;
+		readonly objectRefId: string;
+		readonly createdAt?: string;
+	},
+): StoryAssetRecord {
+	port
+		.prepare(
+			`INSERT INTO story_assets (story_id, object_ref_id, created_at)
+			 VALUES (?, ?, ?)
+			 ON CONFLICT(story_id, object_ref_id) DO NOTHING`,
+		)
+		.run(
+			input.storyId,
+			input.objectRefId,
+			input.createdAt ?? new Date().toISOString(),
+		);
+	const stored = findStoryAsset(port, input.storyId, input.objectRefId);
+	if (stored === null) {
+		throw new Error("故事对象关联写入失败");
+	}
+	return stored;
+}
+
+/** 查找故事上的单个对象引用。 */
+export function findStoryAsset(
+	port: SqliteExtensionPort,
+	storyId: string,
+	objectRefId: string,
+): StoryAssetRecord | null {
+	const row = port
+		.prepare(
+			`${STORY_ASSET_SELECT}
+			 WHERE a.story_id = ? AND a.object_ref_id = ?
+			 LIMIT 1`,
+		)
+		.get(storyId, objectRefId);
+	return row === undefined || row === null ? null : mapStoryAsset(row);
+}
+
+/** 列出故事挂接的对象，按挂接时间倒序。 */
+export function listStoryAssets(
+	port: SqliteExtensionPort,
+	storyId: string,
+): readonly StoryAssetRecord[] {
+	const rows = port
+		.prepare(
+			`${STORY_ASSET_SELECT}
+			 WHERE a.story_id = ?
+			 ORDER BY a.created_at DESC, o.id DESC`,
+		)
+		.all(storyId);
+	return rows.map(mapStoryAsset);
 }
 
 /** 追加 outbox 事件；相同 idempotencyKey 只保留第一条。 */

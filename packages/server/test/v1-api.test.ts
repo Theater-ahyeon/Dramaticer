@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { type Server, createServer } from "node:http";
 import { join } from "node:path";
@@ -199,6 +200,8 @@ describe("探针与文档", () => {
 			"/api/v1/orgs/{orgId}/members/{userId}",
 			"/api/v1/orgs/{orgId}/stories",
 			"/api/v1/orgs/{orgId}/stories/{storyId}",
+			"/api/v1/orgs/{orgId}/stories/{storyId}/assets",
+			"/api/v1/orgs/{orgId}/stories/{storyId}/assets/{assetId}",
 			"/api/v1/orgs/{orgId}/usage",
 			"/api/v1/orgs/{orgId}/audit",
 		]) {
@@ -713,6 +716,104 @@ describe("租户故事数据面", () => {
 
 		const foreign = await api.get(storiesPath, bearer(outsider.token));
 		expect(foreign.status).toBe(403);
+	});
+	it("上传对象去重、下载内容并记录审计", async () => {
+		const api = client(await startApp());
+		const owner = await register(api, "owner@example.com");
+		const storiesPath = `/api/v1/orgs/${owner.orgId}/stories`;
+		const created = await api.post(
+			storiesPath,
+			{ title: "Assets" },
+			bearer(owner.token),
+		);
+		const story = await bodyOf<{ id: string }>(created);
+		const assetsPath = `${storiesPath}/${story.id}/assets`;
+		const bytes = Buffer.from("fake-png-bytes", "utf8");
+
+		const upload = await fetch(`${api.app.origin}${assetsPath}`, {
+			method: "POST",
+			headers: {
+				...bearer(owner.token),
+				"Content-Type": "image/png",
+			},
+			body: bytes,
+		});
+		expect(upload.status).toBe(201);
+		const asset = await bodyOf<{
+			id: string;
+			sha256: string;
+			sizeBytes: number;
+			mime: string;
+		}>(upload);
+		expect(asset).toMatchObject({
+			sha256: createHash("sha256").update(bytes).digest("hex"),
+			sizeBytes: bytes.length,
+			mime: "image/png",
+		});
+
+		const replay = await fetch(`${api.app.origin}${assetsPath}`, {
+			method: "POST",
+			headers: {
+				...bearer(owner.token),
+				"Content-Type": "image/png",
+			},
+			body: bytes,
+		});
+		expect(replay.status).toBe(201);
+		expect(await bodyOf<{ id: string }>(replay)).toMatchObject({
+			id: asset.id,
+		});
+
+		const list = await api.get(assetsPath, bearer(owner.token));
+		expect(list.status).toBe(200);
+		const page = await bodyOf<{
+			items: { id: string; sha256: string }[];
+			nextCursor: string | null;
+		}>(list);
+		expect(
+			page.items.map((item) => ({ id: item.id, sha256: item.sha256 })),
+		).toEqual([{ id: asset.id, sha256: asset.sha256 }]);
+		expect(page.nextCursor).toBeNull();
+
+		const download = await api.get(
+			`${assetsPath}/${asset.id}`,
+			bearer(owner.token),
+		);
+		expect(download.status).toBe(200);
+		expect(download.headers.get("content-type")).toBe("image/png");
+		expect(download.headers.get("content-disposition")).toContain("attachment");
+		expect(download.headers.get("x-content-type-options")).toBe("nosniff");
+		expect(
+			Buffer.compare(Buffer.from(await download.arrayBuffer()), bytes),
+		).toBe(0);
+
+		const unsafe = await fetch(`${api.app.origin}${assetsPath}`, {
+			method: "POST",
+			headers: {
+				...bearer(owner.token),
+				"Content-Type": "text/html",
+			},
+			body: "<script>alert(1)</script>",
+		});
+		expect(unsafe.status).toBe(400);
+
+		const empty = await fetch(`${api.app.origin}${assetsPath}`, {
+			method: "POST",
+			headers: {
+				...bearer(owner.token),
+				"Content-Type": "image/png",
+			},
+		});
+		expect(empty.status).toBe(400);
+
+		const audit = await api.get(
+			`${storiesPath}/${story.id}/audit`,
+			bearer(owner.token),
+		);
+		const actions = (
+			await bodyOf<{ items: { action: string }[] }>(audit)
+		).items.map((event) => event.action);
+		expect(actions).toContain("story.asset_add");
 	});
 });
 

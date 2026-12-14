@@ -35,6 +35,7 @@ export interface V1RuntimeOptions {
 	readonly version?: string;
 	readonly now?: () => number;
 	readonly maxJsonBodyBytes?: number;
+	readonly maxAssetBytes?: number;
 	readonly env?: Readonly<Record<string, string | undefined>>;
 	readonly objectStoreKind?: "local" | "s3";
 }
@@ -44,6 +45,7 @@ export interface V1Runtime {
 	readonly version: string;
 	readonly startedAt: number;
 	readonly maxJsonBodyBytes: number;
+	readonly maxAssetBytes: number;
 	readonly allowRegistration: boolean;
 	readonly store: ControlPlaneStore;
 	readonly auth: ControlPlaneAuth;
@@ -119,12 +121,12 @@ export function createV1Runtime(options: V1RuntimeOptions): V1Runtime {
 	});
 	const auth = new ControlPlaneAuth({ store, signer, now });
 	const tenants = new ControlPlaneTenantResolver({ store, dataDir });
-	const stories = new TenantStoryService({ tenants });
 	const objectKind =
 		options.objectStoreKind ??
 		(env.DRAMATICER_OBJECT_STORE?.toLowerCase() === "s3" ? "s3" : "local");
 	const objects =
 		options.objectStore ?? createObjectStore(objectKind, env, dataDir);
+	const stories = new TenantStoryService({ tenants, objects });
 	const queue =
 		options.queue ??
 		new InMemoryJobQueue({
@@ -141,6 +143,7 @@ export function createV1Runtime(options: V1RuntimeOptions): V1Runtime {
 		version,
 		startedAt,
 		maxJsonBodyBytes: options.maxJsonBodyBytes ?? 1_048_576,
+		maxAssetBytes: options.maxAssetBytes ?? 25_000_000,
 		allowRegistration: env.DRAMATICER_ALLOW_REGISTRATION !== "false",
 		store,
 		auth,

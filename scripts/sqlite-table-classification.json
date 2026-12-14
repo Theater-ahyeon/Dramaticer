@@ -103,6 +103,7 @@
 		"state_snapshots": "derived",
 		"stories": "fact",
 		"story_arcs": "fact",
+		"story_assets": "fact",
 		"story_audit": "diagnostic",
 		"story_beats": "fact",
 		"story_blueprint_baselines": "fact",

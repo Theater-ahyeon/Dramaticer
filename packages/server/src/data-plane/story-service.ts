@@ -5,10 +5,15 @@ import {
 	type Story,
 	StoryStore,
 	appendStoryAudit,
+	attachStoryAsset,
+	findStoryAsset,
+	listStoryAssets,
 	listStoryAudit,
+	upsertObjectRef,
 } from "@dramaticer/core";
 import { ControlPlaneError } from "../control-plane/auth.js";
 import type { TenantBinding } from "../control-plane/tenant-resolver.js";
+import type { ObjectStore } from "../storage/object-store.js";
 
 export interface TenantStoryAuditContext {
 	readonly actor: string;
@@ -19,8 +24,42 @@ export interface TenantStoryServiceOptions {
 	readonly tenants: {
 		resolve(orgId: string): Promise<TenantBinding>;
 	};
+	readonly objects: ObjectStore;
 	/** 同时打开的租户库上限；超出时关闭最早打开的一个。 */
 	readonly maxOpenTenants?: number;
+}
+
+export interface StoryAsset {
+	readonly id: string;
+	readonly sha256: string;
+	readonly sizeBytes: number;
+	readonly mime: string;
+	readonly storageKey: string;
+	readonly createdAt: string;
+}
+
+/** 只接受浏览器可直接安全渲染或明确下载的媒体类型；SVG 可执行脚本，明确排除。 */
+const SAFE_ASSET_MIME_PREFIXES = ["audio/", "video/"] as const;
+const SAFE_ASSET_MIME_TYPES = new Set([
+	"image/png",
+	"image/jpeg",
+	"image/webp",
+	"image/gif",
+	"image/avif",
+	"application/json",
+	"application/pdf",
+	"text/plain",
+]);
+
+function assertAssetMime(mime: string): void {
+	const normalized = (mime.split(";")[0] ?? "").trim().toLowerCase();
+	if (
+		SAFE_ASSET_MIME_PREFIXES.some((prefix) => normalized.startsWith(prefix)) ||
+		SAFE_ASSET_MIME_TYPES.has(normalized)
+	) {
+		return;
+	}
+	throw new ControlPlaneError(400, "bad_request", `不支持的对象类型：${mime}`);
 }
 
 function digest(story: Story | null): string | null {
@@ -40,11 +79,13 @@ function digest(story: Story | null): string | null {
 /** 按组织解析租户库并执行故事读写；故事审计写入租户库的 `story_audit`。 */
 export class TenantStoryService {
 	readonly #tenants: TenantStoryServiceOptions["tenants"];
+	readonly #objects: ObjectStore;
 	readonly #maxOpenTenants: number;
 	readonly #stores = new Map<string, StoryStore>();
 
 	constructor(options: TenantStoryServiceOptions) {
 		this.#tenants = options.tenants;
+		this.#objects = options.objects;
 		this.#maxOpenTenants = Math.max(1, options.maxOpenTenants ?? 16);
 	}
 
@@ -148,6 +189,108 @@ export class TenantStoryService {
 		}
 		store.archiveStory(storyId);
 		this.#recordAudit(store, storyId, context, "story.archive", before, null);
+	}
+
+	async uploadAsset(
+		orgId: string,
+		storyId: string,
+		body: Uint8Array,
+		mime: string,
+		context: TenantStoryAuditContext,
+	): Promise<StoryAsset> {
+		assertAssetMime(mime);
+		const store = await this.#storeFor(orgId);
+		if (store.getStory(storyId) === null) {
+			throw new ControlPlaneError(404, "not_found", "故事不存在");
+		}
+		const sha256 = createHash("sha256").update(body).digest("hex");
+		const storageKey = `tenants/${orgId}/stories/${storyId}/assets/${sha256}`;
+		const stored = await this.#objects.put(storageKey, body, {
+			contentType: mime,
+		});
+		const record = store.uow.run((ports) => {
+			const ref = upsertObjectRef(ports.sqlite, {
+				sha256: stored.sha256,
+				sizeBytes: stored.size,
+				mime: stored.contentType,
+				storageKey: stored.key,
+			});
+			const asset = attachStoryAsset(ports.sqlite, {
+				storyId,
+				objectRefId: ref.id,
+			});
+			appendStoryAudit(ports.sqlite, {
+				storyId,
+				actor: context.actor,
+				action: "story.asset_add",
+				target: `object:${ref.id}`,
+				afterHash: ref.sha256,
+				requestId: context.requestId,
+			});
+			return asset;
+		});
+		return {
+			id: record.objectRefId,
+			sha256: record.sha256,
+			sizeBytes: record.sizeBytes,
+			mime: record.mime,
+			storageKey: record.storageKey,
+			createdAt: record.attachedAt,
+		};
+	}
+
+	async listAssets(
+		orgId: string,
+		storyId: string,
+	): Promise<readonly StoryAsset[]> {
+		const store = await this.#storeFor(orgId);
+		if (store.getStory(storyId) === null) {
+			throw new ControlPlaneError(404, "not_found", "故事不存在");
+		}
+		return store.uow
+			.run((ports) => listStoryAssets(ports.sqlite, storyId))
+			.map((asset) => ({
+				id: asset.objectRefId,
+				sha256: asset.sha256,
+				sizeBytes: asset.sizeBytes,
+				mime: asset.mime,
+				storageKey: asset.storageKey,
+				createdAt: asset.attachedAt,
+			}));
+	}
+
+	async getAssetBody(
+		orgId: string,
+		storyId: string,
+		assetId: string,
+	): Promise<{ asset: StoryAsset; body: Buffer }> {
+		const store = await this.#storeFor(orgId);
+		if (store.getStory(storyId) === null) {
+			throw new ControlPlaneError(404, "not_found", "故事不存在");
+		}
+		const asset = store.uow.run((ports) =>
+			findStoryAsset(ports.sqlite, storyId, assetId),
+		);
+		if (asset === null) {
+			throw new ControlPlaneError(404, "not_found", "对象不存在");
+		}
+		let body: Buffer;
+		try {
+			body = await this.#objects.get(asset.storageKey);
+		} catch {
+			throw new ControlPlaneError(404, "not_found", "对象内容不存在");
+		}
+		return {
+			asset: {
+				id: asset.objectRefId,
+				sha256: asset.sha256,
+				sizeBytes: asset.sizeBytes,
+				mime: asset.mime,
+				storageKey: asset.storageKey,
+				createdAt: asset.attachedAt,
+			},
+			body,
+		};
 	}
 
 	async listAudit(

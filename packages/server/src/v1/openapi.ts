@@ -1,4 +1,6 @@
 import {
+	V1AssetPageSchema,
+	V1AssetSchema,
 	V1AuditEventSchema,
 	V1AuditPageSchema,
 	V1AuthTokenSchema,
@@ -64,6 +66,8 @@ const SCHEMAS = {
 	V1StoryAuditPage: V1StoryAuditPageSchema,
 	V1CreateStoryRequest: V1CreateStoryRequestSchema,
 	V1UpdateStoryRequest: V1UpdateStoryRequestSchema,
+	V1Asset: V1AssetSchema,
+	V1AssetPage: V1AssetPageSchema,
 	V1TenantRecord: V1TenantRecordSchema,
 	V1UsageEvent: V1UsageEventSchema,
 	V1UsagePage: V1UsagePageSchema,
@@ -153,6 +157,13 @@ const USER_ID = {
 
 const STORY_ID = {
 	name: "storyId",
+	in: "path",
+	required: true,
+	schema: { type: "string", minLength: 1 },
+} as const;
+
+const ASSET_ID = {
+	name: "assetId",
 	in: "path",
 	required: true,
 	schema: { type: "string", minLength: 1 },
@@ -366,6 +377,47 @@ export function buildOpenApiDocument(
 					response: "V1StoryAuditPage",
 					parameters: [ORG_ID, STORY_ID, ...CURSOR_PARAMS],
 				}),
+			},
+			"/api/v1/orgs/{orgId}/stories/{storyId}/assets": {
+				get: protectedOperation("列出故事对象", {
+					response: "V1AssetPage",
+					parameters: [ORG_ID, STORY_ID, ...CURSOR_PARAMS],
+				}),
+				post: {
+					summary: "上传故事对象（请求体为原始字节，Content-Type 必填）",
+					security: [{ bearerAuth: [] }],
+					parameters: [ORG_ID, STORY_ID],
+					requestBody: {
+						required: true,
+						content: {
+							"application/octet-stream": {
+								schema: { type: "string", format: "binary" },
+							},
+						},
+					},
+					responses: {
+						"201": jsonResponse("V1Asset", "对象已上传"),
+						...errorResponses("400", "401", "403", "404", "413", "503", "500"),
+					},
+				},
+			},
+			"/api/v1/orgs/{orgId}/stories/{storyId}/assets/{assetId}": {
+				get: {
+					summary: "下载故事对象",
+					security: [{ bearerAuth: [] }],
+					parameters: [ORG_ID, STORY_ID, ASSET_ID],
+					responses: {
+						"200": {
+							description: "对象内容",
+							content: {
+								"application/octet-stream": {
+									schema: { type: "string", format: "binary" },
+								},
+							},
+						},
+						...errorResponses("401", "403", "404", "503", "500"),
+					},
+				},
 			},
 			"/api/v1/orgs/{orgId}/usage": {
 				get: protectedOperation("列出用量事件", {

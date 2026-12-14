@@ -136,6 +136,14 @@ export const V1StoryAuditEventSchema = z.object({
 	createdAt: z.string().min(1),
 });
 
+export const V1AssetSchema = z.object({
+	id: z.string().min(1),
+	sha256: z.string().min(1),
+	sizeBytes: z.number().int().nonnegative(),
+	mime: z.string().min(1),
+	createdAt: z.string().min(1),
+});
+
 export const V1TenantRecordSchema = z.object({
 	orgId: z.string().min(1),
 	region: z.string().min(1),
@@ -206,6 +214,7 @@ export const V1StoryPageSchema = v1CursorPageSchema(V1StorySchema);
 export const V1StoryAuditPageSchema = v1CursorPageSchema(
 	V1StoryAuditEventSchema,
 );
+export const V1AssetPageSchema = v1CursorPageSchema(V1AssetSchema);
 
 export const V1UpdateOrgRequestSchema = z
 	.object({
@@ -236,6 +245,8 @@ export type V1UpdateStoryRequest = z.infer<typeof V1UpdateStoryRequestSchema>;
 export type V1StoryAuditEvent = z.infer<typeof V1StoryAuditEventSchema>;
 export type V1StoryPage = z.infer<typeof V1StoryPageSchema>;
 export type V1StoryAuditPage = z.infer<typeof V1StoryAuditPageSchema>;
+export type V1Asset = z.infer<typeof V1AssetSchema>;
+export type V1AssetPage = z.infer<typeof V1AssetPageSchema>;
 export type V1TenantRecord = z.infer<typeof V1TenantRecordSchema>;
 export type V1UsageEvent = z.infer<typeof V1UsageEventSchema>;
 export type V1RecordUsageRequest = z.infer<typeof V1RecordUsageRequestSchema>;
