@@ -21,8 +21,8 @@ import {
 	type Telemetry,
 	initTelemetryFromEnv,
 } from "../observability/telemetry.js";
-import { LocalObjectStore, type ObjectStore } from "../storage/object-store.js";
-import { S3ObjectStore } from "../storage/s3-object-store.js";
+import { createObjectStoreFromEnv } from "../storage/create-from-env.js";
+import type { ObjectStore } from "../storage/object-store.js";
 import { createPostgresIdempotencyStore } from "./idempotency-pg.js";
 import {
 	type IdempotencyStore,
@@ -44,6 +44,8 @@ export interface V1RuntimeOptions {
 	readonly now?: () => number;
 	readonly maxJsonBodyBytes?: number;
 	readonly maxAssetBytes?: number;
+	/** 租户对象总字节上限；0 或未配置表示不限制。 */
+	readonly maxStorageBytes?: number;
 	readonly env?: Readonly<Record<string, string | undefined>>;
 	readonly objectStoreKind?: "local" | "s3";
 }
@@ -54,6 +56,7 @@ export interface V1Runtime {
 	readonly startedAt: number;
 	readonly maxJsonBodyBytes: number;
 	readonly maxAssetBytes: number;
+	readonly maxStorageBytes: number;
 	readonly allowRegistration: boolean;
 	readonly store: ControlPlaneStore;
 	readonly auth: ControlPlaneAuth;
@@ -68,44 +71,6 @@ export interface V1Runtime {
 	initialize(): Promise<void>;
 	ready(): Promise<V1Ready>;
 	close(): Promise<void>;
-}
-
-function createObjectStore(
-	kind: "local" | "s3",
-	env: Readonly<Record<string, string | undefined>>,
-	dataDir: string,
-): ObjectStore {
-	if (kind === "s3") {
-		const endpoint = env.DRAMATICER_S3_ENDPOINT;
-		const bucket = env.DRAMATICER_S3_BUCKET;
-		const region = env.DRAMATICER_S3_REGION ?? "us-east-1";
-		const accessKeyId = env.DRAMATICER_S3_ACCESS_KEY_ID;
-		const secretAccessKey = env.DRAMATICER_S3_SECRET_ACCESS_KEY;
-		if (
-			endpoint === undefined ||
-			bucket === undefined ||
-			accessKeyId === undefined ||
-			secretAccessKey === undefined
-		) {
-			throw new Error(
-				"S3 对象存储需要 DRAMATICER_S3_ENDPOINT/BUCKET/ACCESS_KEY_ID/SECRET_ACCESS_KEY",
-			);
-		}
-		return new S3ObjectStore({
-			endpoint,
-			bucket,
-			region,
-			accessKeyId,
-			secretAccessKey,
-			...(env.DRAMATICER_S3_SESSION_TOKEN === undefined
-				? {}
-				: { sessionToken: env.DRAMATICER_S3_SESSION_TOKEN }),
-			forcePathStyle: env.DRAMATICER_S3_FORCE_PATH_STYLE !== "false",
-		});
-	}
-	return new LocalObjectStore(
-		env.DRAMATICER_OBJECT_DIR ?? join(dataDir, "objects"),
-	);
 }
 
 /** 组装 v1 运行时；本地默认内存控制面 + 本地对象存储 + 进程内队列。 */
@@ -174,8 +139,15 @@ export function createV1Runtime(options: V1RuntimeOptions): V1Runtime {
 		options.objectStoreKind ??
 		(env.DRAMATICER_OBJECT_STORE?.toLowerCase() === "s3" ? "s3" : "local");
 	const objects =
-		options.objectStore ?? createObjectStore(objectKind, env, dataDir);
-	const stories = new TenantStoryService({ tenants, objects });
+		options.objectStore ?? createObjectStoreFromEnv(objectKind, env, dataDir);
+	const maxStorageBytes =
+		options.maxStorageBytes ??
+		nonNegativeInteger(env.DRAMATICER_TENANT_STORAGE_BYTES, 0);
+	const stories = new TenantStoryService({
+		tenants,
+		objects,
+		maxStorageBytes,
+	});
 	const queue =
 		options.queue ??
 		new InMemoryJobQueue({
@@ -199,6 +171,7 @@ export function createV1Runtime(options: V1RuntimeOptions): V1Runtime {
 		startedAt,
 		maxJsonBodyBytes: options.maxJsonBodyBytes ?? 1_048_576,
 		maxAssetBytes: options.maxAssetBytes ?? 25_000_000,
+		maxStorageBytes,
 		allowRegistration: env.DRAMATICER_ALLOW_REGISTRATION !== "false",
 		store: controlPlaneStore,
 		auth,
@@ -259,4 +232,16 @@ export function createV1Runtime(options: V1RuntimeOptions): V1Runtime {
 
 function cryptoRandomSecret(): string {
 	return randomBytes(48).toString("base64url");
+}
+
+function nonNegativeInteger(
+	value: string | undefined,
+	fallback: number,
+): number {
+	if (value === undefined || value.trim() === "") return fallback;
+	const parsed = Number(value);
+	if (!Number.isSafeInteger(parsed) || parsed < 0) {
+		throw new Error("DRAMATICER_TENANT_STORAGE_BYTES 必须是非负整数");
+	}
+	return parsed;
 }

@@ -230,6 +230,61 @@ export function findObjectRefBySha(
 	return row === undefined || row === null ? null : mapObjectRef(row);
 }
 
+/** 列出超过宽限期仍未被任何故事引用的对象；供对象 GC 使用。 */
+export function listOrphanObjectRefs(
+	port: SqliteExtensionPort,
+	options: { readonly olderThan: string; readonly limit?: number },
+): readonly ObjectRef[] {
+	const limit = Math.max(1, Math.min(options.limit ?? 100, 1_000));
+	const rows = port
+		.prepare(
+			`SELECT r.* FROM object_refs r
+			 WHERE NOT EXISTS (
+				SELECT 1 FROM story_assets a WHERE a.object_ref_id = r.id
+			 )
+			 AND r.created_at <= ?
+			 ORDER BY r.created_at ASC, r.id ASC
+			 LIMIT ?`,
+		)
+		.all(options.olderThan, limit);
+	return rows.map((row) => mapObjectRef(row));
+}
+
+/** 删除对象引用；返回是否确实删除了行。 */
+export function deleteObjectRef(
+	port: SqliteExtensionPort,
+	id: string,
+): boolean {
+	return (
+		port.prepare("DELETE FROM object_refs WHERE id = ?").run(id).changes > 0
+	);
+}
+
+export interface TenantStorageUsage {
+	readonly bytes: number;
+	readonly objects: number;
+}
+
+/** 租户库内已登记对象的总字节与数量；未引用对象在 GC 前也计入。 */
+export function tenantStorageUsage(
+	port: SqliteExtensionPort,
+): TenantStorageUsage {
+	const row = port
+		.prepare(
+			`SELECT COALESCE(SUM(size_bytes), 0) AS bytes, COUNT(*) AS objects
+			 FROM object_refs`,
+		)
+		.get();
+	if (typeof row !== "object" || row === null) {
+		throw new Error("对象用量查询失败");
+	}
+	const record = row as Record<string, unknown>;
+	return {
+		bytes: asNumber(record.bytes, "object_refs.bytes"),
+		objects: asNumber(record.objects, "object_refs.objects"),
+	};
+}
+
 function mapStoryAsset(row: unknown): StoryAssetRecord {
 	if (typeof row !== "object" || row === null) {
 		throw new Error("story_assets 行不是对象");
