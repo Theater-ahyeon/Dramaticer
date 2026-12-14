@@ -11,6 +11,7 @@ import {
 } from "../domain/scene-log.js";
 import { type JsonObject, isJsonObject } from "../json.js";
 import { AFFECTION_LEVELS } from "../ledger/schema.js";
+import { LlmAllChannelsFailedError, LlmProviderError } from "../llm/types.js";
 import type { StoryStore } from "../store/story-store.js";
 
 /** 动态活跃实体 Enum 上限，防止巨型词表拖慢结构化解码或触发渠道 schema 限制。 */
@@ -46,7 +47,6 @@ export function collectActiveEntityEnum(
 	}
 	return names;
 }
-
 export function zodToStrictJsonSchema(schema: z.ZodType): JsonObject {
 	const raw = z.toJSONSchema(schema, { unrepresentable: "any" }) as Record<
 		string,
@@ -55,7 +55,6 @@ export function zodToStrictJsonSchema(schema: z.ZodType): JsonObject {
 	const { $schema: _ignored, ...rest } = raw;
 	return rest as JsonObject;
 }
-
 function buildActorEnum(activeEntities?: readonly string[]): z.ZodType {
 	const active = (activeEntities ?? [])
 		.map((n) => n.trim())
@@ -65,7 +64,6 @@ function buildActorEnum(activeEntities?: readonly string[]): z.ZodType {
 		? z.enum(active as [string, ...string[]])
 		: z.string().min(1);
 }
-
 function mergeNewEntityIntoPresent(copy: Record<string, unknown>): void {
 	const extraNames: string[] = [];
 	for (const key of ["newEntity", "newEntities"] as const) {
@@ -87,7 +85,6 @@ function mergeNewEntityIntoPresent(copy: Record<string, unknown>): void {
 		copy.present = [...new Set(extraNames)];
 	}
 }
-
 export function buildSceneLogZodSchema(
 	options: {
 		readonly activeEntities?: readonly string[];
@@ -170,7 +167,6 @@ export function normalizeStructuredSceneLogJson(
 	if (!options.parts.will && copy.will === null) copy.will = undefined;
 	return JSON.stringify(copy);
 }
-
 export function buildSceneArchiveZodSchema(
 	options: {
 		readonly activeEntities?: readonly string[];
@@ -273,7 +269,6 @@ export function buildSceneArchiveZodSchema(
 	}
 	return z.object(shape);
 }
-
 export function normalizeStructuredSceneArchiveJson(rawText: string): string {
 	let parsed: unknown;
 	try {
@@ -289,12 +284,10 @@ export function normalizeStructuredSceneArchiveJson(rawText: string): string {
 	if (copy.cluesClosed == null) copy.cluesClosed = [];
 	return JSON.stringify(copy);
 }
-
 const NON_DEGRADABLE_ERR_RE =
 	/\b(?:401|403|408|429|5\d{2})\b|rate\s*limit|transient|timeout/i;
-const DEGRADABLE_FORMAT_ERR_RE =
-	/\b(?:400|422)\b|response_format|json_schema|structured|tool_choice|unsupported|not\s+supported|invalid_request|unknown\s+param/i;
-
+const FORMAT_INCOMPATIBILITY_RE =
+	/response_format|json_schema|structured\s+output|tool_choice|unsupported|not\s+supported|unknown\s+param|invalid\s+(?:schema|parameter)|extra\s+inputs?\s+(?:are|were)\s+not\s+permitted/i;
 /** 三阶结构化输出降级：`json_schema strict` → forced tool → `json_object`。 */
 export async function completeWithStructuredFallback(
 	client: LlmClient,
@@ -311,17 +304,32 @@ export async function completeWithStructuredFallback(
 	},
 ): Promise<StructuredCompletionResult> {
 	const fallbackReasons: string[] = [];
-	// 仅对结构化输出/参数不兼容错降级，429/5xx/超时/鉴权等瞬时或调用方错原样上抛（守 I11）。
+	// 仅格式不兼容才降级；调用方错误与瞬时故障原样上抛。
 	const isDegradable = (error: unknown): boolean => {
 		if (input.signal?.aborted) return false;
+		const failures =
+			error instanceof LlmAllChannelsFailedError
+				? error.failures.map((failure) => failure.error)
+				: [error];
+		if (
+			failures.some(
+				(failure) =>
+					failure instanceof LlmProviderError &&
+					(failure.retryable ||
+						(failure.status !== null &&
+							failure.status !== 400 &&
+							failure.status !== 422)),
+			)
+		) {
+			return false;
+		}
 		const msg = error instanceof Error ? error.message : String(error);
 		return (
 			!msg.includes("假客户端没有更多回复") &&
 			!NON_DEGRADABLE_ERR_RE.test(msg) &&
-			DEGRADABLE_FORMAT_ERR_RE.test(msg)
+			FORMAT_INCOMPATIBILITY_RE.test(msg)
 		);
 	};
-
 	try {
 		const res = await client.complete(
 			{
@@ -341,17 +349,13 @@ export async function completeWithStructuredFallback(
 				: res.toolCalls[0] !== undefined
 					? JSON.stringify(res.toolCalls[0].arguments)
 					: "";
-		if (text.trim().length > 0) {
-			return { result: res, text, tier: "json_schema", fallbackReasons };
-		}
-		fallbackReasons.push("json_schema_empty_response");
+		return { result: res, text, tier: "json_schema", fallbackReasons };
 	} catch (error) {
 		if (!isDegradable(error)) throw error;
 		fallbackReasons.push(
 			`json_schema_failed:${error instanceof Error ? error.message : String(error)}`,
 		);
 	}
-
 	try {
 		const res = await client.complete(
 			{
@@ -374,17 +378,13 @@ export async function completeWithStructuredFallback(
 			: res.text.trim().length > 0
 				? res.text
 				: "";
-		if (text.trim().length > 0) {
-			return { result: res, text, tier: "forced_tool", fallbackReasons };
-		}
-		fallbackReasons.push("forced_tool_empty_response");
+		return { result: res, text, tier: "forced_tool", fallbackReasons };
 	} catch (error) {
 		if (!isDegradable(error)) throw error;
 		fallbackReasons.push(
 			`forced_tool_failed:${error instanceof Error ? error.message : String(error)}`,
 		);
 	}
-
 	const res = await client.complete(
 		{ ...input.baseRequest, responseFormat: "json_object" },
 		NO_CONTINUATION,

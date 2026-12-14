@@ -16,10 +16,7 @@ interface CacheEnvelope {
 	readonly result: LlmResult;
 }
 
-/**
- * 与旧后台客户端保持一致：按渠道、模型与请求内容寻址，
- * 因此迁移后仍能读取 eval-private/llm-cache 里已有的结果。
- */
+/** 按渠道、模型与请求内容寻址，兼容既有评测缓存。 */
 export function requestCacheKey(
 	identity: CacheIdentity,
 	modelId: string,
@@ -171,10 +168,7 @@ function parseCachedResult(value: unknown): LlmResult | null {
 	};
 }
 
-/**
- * 与 JSON.stringify 语义一致：对象里值为 undefined 的属性被丢弃，数组里的空位与
- * undefined 变成 null，Date 与带 toJSON 的对象交给 JSON.stringify。
- */
+/** 稳定 JSON：丢弃 undefined 对象值，数组空位转为 null。 */
 function stableJson(value: unknown): string | undefined {
 	if (Array.isArray(value)) {
 		const parts: string[] = [];

@@ -4,16 +4,10 @@ import type {
 	LlmResponseFormat,
 	LlmToolChoice,
 } from "../domain/llm-structured.js";
-import { isJsonObject } from "../json.js";
+import { type JsonObject, isJsonObject } from "../json.js";
 import type { LlmChannelApi } from "./channel-types.js";
 
-/**
- * 为结构化输出请求按渠道协议将 `responseFormat` 注入到 `pi-ai` 载荷中：
- * - `openai-completions`: `response_format` (`json_object` / `json_schema`)
- * - `openai-responses`: `text.format` (`json_object` / `json_schema`)
- * - `google-generative-ai` / `google-vertex`: `config.responseMimeType` + `config.responseSchema`
- * - `anthropic-messages`: 返回 `undefined`（Anthropic 结构化输出改由强制 `tool_choice` 经 `stream()` 完成）
- */
+/** 按渠道协议注入 responseFormat；Anthropic 使用强制工具调用。 */
 export function applyStructuredResponseFormatToPayload(
 	payload: unknown,
 	api: LlmChannelApi,
@@ -96,6 +90,36 @@ export function applyStructuredResponseFormatToPayload(
 	return undefined;
 }
 
+/** 强制工具选择的协议补丁；Anthropic 由专用 stream 选项处理。 */
+export function buildForcedToolChoicePayloadPatch(
+	api: LlmChannelApi,
+	toolChoice: LlmToolChoice | undefined,
+): JsonObject {
+	if (
+		toolChoice === undefined ||
+		toolChoice === "auto" ||
+		toolChoice === "none" ||
+		api === "anthropic-messages"
+	) {
+		return {};
+	}
+	const functionCallingConfig = {
+		mode: "ANY",
+		...(toolChoice === "any"
+			? {}
+			: { allowedFunctionNames: [toolChoice.name] }),
+	};
+	if (api === "google-generative-ai" || api === "google-vertex") {
+		return { toolConfig: { functionCallingConfig } };
+	}
+	return {
+		tool_choice:
+			toolChoice === "any"
+				? "required"
+				: { type: "function", name: toolChoice.name },
+	};
+}
+
 export type ForcedAnthropicToolChoice =
 	| "any"
 	| { readonly type: "tool"; readonly name: string };
@@ -114,10 +138,7 @@ export function isForcedAnthropicToolChoice(
 	);
 }
 
-/**
- * 将 `SimpleStreamOptions` 转换为 Anthropic `stream()` 专用的强制 `tool_choice` 选项：
- * Anthropic 禁止在强制 `tool_choice` 下同时启用 extended thinking，因此显式设置 `thinkingEnabled: false`。
- */
+/** Anthropic 强制工具选择时关闭 extended thinking。 */
 export function buildAnthropicForcedToolOptions(
 	options: SimpleStreamOptions,
 	toolChoice: ForcedAnthropicToolChoice,

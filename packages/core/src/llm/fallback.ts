@@ -187,10 +187,7 @@ const ROLE_DISPLAY_NAMES: Readonly<Record<LlmModelRole, string>> = {
 	judge: "评测",
 };
 
-/**
- * 渠道配置里值得提醒的地方，启动日志与设置页的模型分页都显示。只看配置，
- * 不发请求，不碰密钥。
- */
+/** 只读渠道配置提醒，不发请求、不读取密钥。 */
 export function readChannelWarnings(config: LlmChannelsConfig): string[] {
 	const warnings: string[] = [];
 	for (const model of config.models.values()) {

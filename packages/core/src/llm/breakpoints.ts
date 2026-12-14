@@ -204,12 +204,7 @@ function mergeAttachments(
 	return [...(first ?? []), ...(second ?? [])];
 }
 
-/**
- * 隔离易变的 `hotSuffix` 与历史内嵌 `system` 消息（如 `SceneAnchorBlock`），
- * 防止 `pi-ai` 的 `collapseSystemMessages` 将其提升至首条 system 导致冷前缀每轮失效，
- * 并为 Anthropic / Gemini 记录 BP1 / BP2 / BP3 在序列化消息中的精确位置。
- * `openai-completions` 仍不注入任何 `cache_control`（`plan: null`），但同样保护历史/热后缀 `system` 不被上提。
- */
+/** 隔离热后缀与历史 system，并为 Anthropic / Gemini 记录精确断点位置。 */
 export interface PrepareBreakpointsOptions {
 	readonly openRouterAnthropic?: boolean;
 	readonly supportsMidConvoSystemMessages?: boolean;
@@ -540,15 +535,7 @@ function countAnthropicBreakpoints(params: Record<string, unknown>): number {
 	return count;
 }
 
-/**
- * 在 `pi-ai` `onPayload` 阶段把 BP1 / BP2 / BP3 精确映射为渠道原生载荷：
- * - `anthropic-messages`：重排 `params.system`（coldPrefix BP1 + chapterArchives BP2），
- *   清除 `pi-ai` 自动落在易变尾消息上的 `cache_control`，并将 BP3 落在 `historyBlocks` 末尾，
- *   确保总 `cache_control` 块数 <= 4；
- * - `google-generative-ai` / `google-vertex`：保持冷前缀（`systemInstruction` + 前导 `contents`）
- *   与易变 `hotSuffix` 隔离，绝不注入非法 `cache_control` JSON 键，并支持可选 `cachedContent`；
- * - `openai-completions`：零侵入原样返回 `undefined`。
- */
+/** 在 onPayload 阶段映射渠道断点；OpenAI 兼容渠道保持零侵入。 */
 export function applyCacheBreakpointsToPayload(
 	payload: unknown,
 	api: LlmChannelApi,

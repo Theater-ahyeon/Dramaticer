@@ -102,10 +102,7 @@ const ROLE_FALLBACK_ALIASES: Readonly<Record<LlmModelRole, string>> = {
 	judge: "background",
 };
 
-/**
- * 按角色取模型别名。没有配置的角色回落到 `main`（writer）或
- * `background`（其余角色）；回落目标不存在或模型已停用时直接抛错。
- */
+/** 按角色解析模型别名；回落目标必须存在且启用。 */
 export function resolveModelForRole(
 	config: LlmChannelsConfig,
 	role: LlmModelRole,

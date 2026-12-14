@@ -70,6 +70,7 @@ import {
 import {
 	applyStructuredResponseFormatToPayload,
 	buildAnthropicForcedToolOptions,
+	buildForcedToolChoicePayloadPatch,
 	isForcedAnthropicToolChoice,
 } from "./structured-payload.js";
 import {
@@ -120,7 +121,6 @@ export interface BuildPiContextOptions {
 	readonly supportsVision?: boolean;
 	readonly resolveMediaBlob?: (mediaId: string) => Uint8Array | null;
 }
-
 export interface PiLlmChannelOptions extends LlmChannelLimits {
 	readonly id: string;
 	readonly api: LlmChannelApi;
@@ -128,26 +128,16 @@ export interface PiLlmChannelOptions extends LlmChannelLimits {
 	readonly apiKey: string;
 	readonly timeoutMs: number;
 	readonly idleTimeoutMs?: number;
-	/** Vertex、代理与多密钥轮询从这里读取环境变量；缺省用进程环境。 */
 	readonly env?: Readonly<Record<string, string | undefined>>;
-	/** 多密钥环境变量名列表（遭遇 429 自动轮换）。 */
 	readonly apiKeyEnvs?: readonly string[];
-	/** 显式多密钥列表（便于测试或直注，遭遇 429 自动轮换）。 */
 	readonly apiKeys?: readonly string[];
 	readonly authMode?: "bearer" | "none";
-	/** 额外 HTTP 请求头；authMode=none 时不附带 Authorization。 */
 	readonly headers?: Readonly<Record<string, string>>;
-	/** 合并进上游请求体的 JSON 扩展字段。 */
 	readonly extraBody?: JsonObject;
-	/** 可选 HTTP/HTTPS 代理 URL。 */
 	readonly proxyUrl?: string;
-	/** 是否支持多模态视觉输入；false 时强制降级为 `[附件: <filename>]`。 */
 	readonly supportsVision?: boolean;
-	/** 可选媒体字节读取器；缺省或返回 null 时降级为文本占位。 */
 	readonly resolveMediaBlob?: (mediaId: string) => Uint8Array | null;
-	/** 缓存保留档位（Anthropic / Gemini 适配器生效）。 */
 	readonly cacheRetention?: ApplyBreakpointsOptions["cacheRetention"];
-	/** 检测到异常截断或未闭合标签时自动续拼。 */
 	readonly autoContinueOnTruncation?: boolean;
 	/** 可选载荷观察回调（测试或诊断用）。 */
 	readonly onPayload?: (payload: unknown, api: LlmChannelApi) => void;
@@ -161,7 +151,6 @@ export interface PiLlmChannelOptions extends LlmChannelLimits {
 	/** 可选自定义 fetch（测试或代理注入）。 */
 	readonly fetch?: typeof globalThis.fetch;
 }
-
 /** 把 pi-ai 包装成 core/llm 的渠道适配器。 */
 export class PiLlmChannel implements LlmChannel {
 	readonly id: string;
@@ -221,11 +210,9 @@ export class PiLlmChannel implements LlmChannel {
 	get activeKeyIndex(): number {
 		return this.keyIndex;
 	}
-
 	stream(request: LlmProviderRequest): PiLlmProviderStream {
 		return createEventStream((emit) => this.run(request, emit));
 	}
-
 	private async run(
 		request: LlmProviderRequest,
 		emit: (event: LlmProviderStreamEvent) => void,
@@ -259,7 +246,6 @@ export class PiLlmChannel implements LlmChannel {
 			0,
 		);
 	}
-
 	private async runAttempt(
 		request: LlmProviderRequest,
 		emit: (event: LlmProviderStreamEvent) => void,
@@ -369,6 +355,9 @@ export class PiLlmChannel implements LlmChannel {
 			this.api === "openai-responses";
 		const useOnPayload =
 			prepared.plan !== null ||
+			(request.toolChoice !== undefined &&
+				request.toolChoice !== "auto" &&
+				request.toolChoice !== "none") ||
 			injectDisableThinking ||
 			injectPromptCacheKey ||
 			injectJsonObject ||
@@ -376,6 +365,10 @@ export class PiLlmChannel implements LlmChannel {
 			hasPayloadPatch ||
 			this.opts.transformPayload !== undefined ||
 			this.opts.onPayload !== undefined;
+		const forcedToolChoicePatch = buildForcedToolChoicePayloadPatch(
+			this.api,
+			request.toolChoice,
+		);
 		const observedUsage = createObservedStreamUsage();
 		const activeApiKey =
 			this.keyPool[this.keyIndex % this.keyPool.length] ?? this.apiKey;
@@ -472,7 +465,7 @@ export class PiLlmChannel implements LlmChannel {
 							next = mergeProtocolRequestPayload(
 								next,
 								this.api,
-								mappedParams.payloadPatch,
+								{ ...mappedParams.payloadPatch, ...forcedToolChoicePatch },
 								this.opts.extraBody,
 							);
 							if (
@@ -629,7 +622,6 @@ export class PiLlmChannel implements LlmChannel {
 		});
 		return fallback;
 	}
-
 	private openStream(
 		piModel: Model<LlmChannelApi>,
 		context: ReturnType<typeof normalizeContext>,
@@ -677,7 +669,6 @@ export class PiLlmChannel implements LlmChannel {
 			options,
 		);
 	}
-
 	private buildModel(
 		info: LlmModelInfo,
 		includeImageInput = false,
@@ -814,7 +805,6 @@ function assistantContentFromMessage(message: {
 	}
 	return content;
 }
-
 export function resolveProviderApiKey(
 	api: LlmChannelApi,
 	apiKey: string,
@@ -822,7 +812,6 @@ export function resolveProviderApiKey(
 	if (apiKey.length > 0) return apiKey;
 	return api === "google-vertex" ? "" : "unused";
 }
-
 function syntheticAssistant(
 	model: Model<LlmChannelApi>,
 	continuation: LlmContinuation,
@@ -861,7 +850,6 @@ function syntheticAssistant(
 		timestamp,
 	};
 }
-
 function zeroUsage(): PiUsage {
 	return {
 		input: 0,
@@ -872,9 +860,7 @@ function zeroUsage(): PiUsage {
 		cost: { ...ZERO_COST },
 	};
 }
-
 export type { ObservedStreamUsage } from "./pi-usage.js";
-
 /** 把 pi-ai 的回复转换成 core 结果，并保留渠道原生签名。 */
 export function providerResultFromMessage(
 	message: AssistantMessage,
@@ -934,7 +920,6 @@ export function providerResultFromMessage(
 				: null,
 	};
 }
-
 function toProviderError(
 	error: unknown,
 	status: number | null,

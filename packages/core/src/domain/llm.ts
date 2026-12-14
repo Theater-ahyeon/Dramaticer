@@ -737,7 +737,6 @@ export function mergeProtocolRequestPayload(
 	}
 	return clone;
 }
-
 export function inferHttpStatusFromError(
 	status: number | null,
 	message: string | null | undefined,
@@ -760,12 +759,13 @@ export function inferHttpStatusFromError(
 		const m =
 			/^\s*([45]\d{2})\b/.exec(message) ??
 			/\bstatus(?:\s*code)?[:=\s]+([45]\d{2})\b/i.exec(message) ??
+			/\bAPI\s+error\s*\(([45]\d{2})\)/i.exec(message) ??
+			/"(?:code|status)"\s*:\s*"?([45]\d{2})\b/i.exec(message) ??
 			/\b(429)\b/.exec(message);
 		if (m?.[1] !== undefined) return Number(m[1]);
 	}
 	return null;
 }
-
 export function isRetryableLlmFailure(
 	status: number | null,
 	message: string | undefined,
