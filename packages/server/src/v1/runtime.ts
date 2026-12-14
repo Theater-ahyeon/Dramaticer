@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { accessSync, constants as fsConstants, mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { V1Ready } from "@dramaticer/protocol";
@@ -24,6 +24,10 @@ import {
 } from "../observability/telemetry.js";
 import { createObjectStoreFromEnv } from "../storage/create-from-env.js";
 import type { ObjectStore } from "../storage/object-store.js";
+import {
+	type WebhookSecretCipher,
+	createWebhookSecretCipherFromEnv,
+} from "../webhooks/secret-cipher.js";
 import { createPostgresIdempotencyStore } from "./idempotency-pg.js";
 import {
 	type IdempotencyStore,
@@ -41,6 +45,7 @@ export interface V1RuntimeOptions {
 	readonly queue?: JobQueue;
 	readonly idempotency?: IdempotencyStore;
 	readonly loginLimiter?: LoginRateLimiter;
+	readonly webhookSecrets?: WebhookSecretCipher | null;
 	readonly version?: string;
 	readonly now?: () => number;
 	readonly maxJsonBodyBytes?: number;
@@ -68,6 +73,7 @@ export interface V1Runtime {
 	readonly queue: JobQueue;
 	readonly idempotency: IdempotencyStore;
 	readonly loginLimiter: LoginRateLimiter;
+	readonly webhookSecrets: WebhookSecretCipher | null;
 	/** 首次使用时执行控制面迁移并探测连接；内存控制面为无操作。 */
 	initialize(): Promise<void>;
 	ready(): Promise<V1Ready>;
@@ -149,6 +155,11 @@ export function createV1Runtime(options: V1RuntimeOptions): V1Runtime {
 		tenants,
 		objects,
 		maxStorageBytes,
+		instanceId: env.DRAMATICER_INSTANCE_ID ?? randomUUID(),
+		writerLeaseTtlMs: nonNegativeInteger(
+			env.DRAMATICER_TENANT_WRITER_LEASE_MS,
+			30_000,
+		),
 		onUploadRollback: ({ storageKey, sha256, cleaned, error }) => {
 			telemetry.log(cleaned ? "info" : "warn", "上传对象回滚", {
 				storageKey,
@@ -173,8 +184,13 @@ export function createV1Runtime(options: V1RuntimeOptions): V1Runtime {
 		(database === null
 			? createLoginRateLimiter({ now })
 			: createPostgresLoginRateLimiter(database, { now }));
+	const webhookSecrets =
+		options.webhookSecrets === undefined
+			? createWebhookSecretCipherFromEnv(env)
+			: options.webhookSecrets;
 	const version = options.version ?? env.DRAMATICER_VERSION ?? "0.1.0";
 	const startedAt = now();
+	let closed = false;
 
 	return {
 		dataDir,
@@ -193,6 +209,7 @@ export function createV1Runtime(options: V1RuntimeOptions): V1Runtime {
 		queue,
 		idempotency,
 		loginLimiter,
+		webhookSecrets,
 		initialize,
 		async ready(): Promise<V1Ready> {
 			const checks: { name: string; ok: boolean; detail?: string }[] = [];
@@ -233,7 +250,9 @@ export function createV1Runtime(options: V1RuntimeOptions): V1Runtime {
 			};
 		},
 		async close(): Promise<void> {
-			stories.close();
+			if (closed) return;
+			closed = true;
+			await stories.close();
 			await telemetry.close();
 			queue.close();
 			await pool?.end?.();

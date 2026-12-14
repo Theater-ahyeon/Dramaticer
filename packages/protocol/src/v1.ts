@@ -223,6 +223,49 @@ export const V1StoryAuditPageSchema = v1CursorPageSchema(
 );
 export const V1AssetPageSchema = v1CursorPageSchema(V1AssetSchema);
 
+/** webhook 订阅；列表永不返回明文密钥，只暴露末四位。 */
+export const V1WebhookEndpointSchema = z.object({
+	id: z.string(),
+	orgId: z.string(),
+	url: z.string(),
+	enabled: z.boolean(),
+	secretLast4: z.string().nullable(),
+	createdAt: z.string(),
+	updatedAt: z.string(),
+});
+
+export const V1CreateWebhookEndpointRequestSchema = z.object({
+	url: z.string().url().max(2_048),
+	secret: z.string().min(16).max(256).optional(),
+});
+
+/** 创建响应额外返回一次明文密钥；之后无法再读取。 */
+export const V1CreatedWebhookEndpointSchema = V1WebhookEndpointSchema.extend({
+	secret: z.string(),
+});
+
+export const V1WebhookEndpointPageSchema = v1CursorPageSchema(
+	V1WebhookEndpointSchema,
+);
+
+export const V1WebhookDeliverySchema = z.object({
+	id: z.string(),
+	orgId: z.string(),
+	endpointId: z.string(),
+	eventId: z.string(),
+	kind: z.string(),
+	status: z.enum(["pending", "delivered", "failed"]),
+	attempts: z.number().int().nonnegative(),
+	lastStatusCode: z.number().int().nullable(),
+	lastError: z.string().nullable(),
+	createdAt: z.string(),
+	updatedAt: z.string(),
+});
+
+export const V1WebhookDeliveryPageSchema = v1CursorPageSchema(
+	V1WebhookDeliverySchema,
+);
+
 export const V1UpdateOrgRequestSchema = z
 	.object({
 		name: z.string().min(1).max(80).optional(),
@@ -263,3 +306,13 @@ export type V1StorageUsage = z.infer<typeof V1StorageUsageSchema>;
 export type V1AuditPage = z.infer<typeof V1AuditPageSchema>;
 export type V1MemberPage = z.infer<typeof V1MemberPageSchema>;
 export type V1UpdateOrgRequest = z.infer<typeof V1UpdateOrgRequestSchema>;
+export type V1WebhookEndpoint = z.infer<typeof V1WebhookEndpointSchema>;
+export type V1CreateWebhookEndpointRequest = z.infer<
+	typeof V1CreateWebhookEndpointRequestSchema
+>;
+export type V1CreatedWebhookEndpoint = z.infer<
+	typeof V1CreatedWebhookEndpointSchema
+>;
+export type V1WebhookEndpointPage = z.infer<typeof V1WebhookEndpointPageSchema>;
+export type V1WebhookDelivery = z.infer<typeof V1WebhookDeliverySchema>;
+export type V1WebhookDeliveryPage = z.infer<typeof V1WebhookDeliveryPageSchema>;

@@ -54,6 +54,13 @@ export interface TenantRecord {
 	readonly updatedAt: string;
 }
 
+export interface TenantWriterLease {
+	readonly orgId: string;
+	readonly ownerId: string;
+	readonly fencingToken: number;
+	readonly expiresAt: string;
+}
+
 export interface SubscriptionRecord {
 	readonly id: string;
 	readonly orgId: string;
@@ -156,6 +163,62 @@ export interface AppendAuditInput {
 	readonly metadata?: Readonly<Record<string, unknown>>;
 }
 
+export type WebhookDeliveryStatus = "pending" | "delivered" | "failed";
+
+export interface WebhookEndpointRecord {
+	readonly id: string;
+	readonly orgId: string;
+	readonly url: string;
+	readonly secretKeyId: string;
+	readonly secretLast4: string | null;
+	readonly enabled: boolean;
+	readonly createdAt: string;
+	readonly updatedAt: string;
+	readonly disabledAt: string | null;
+}
+
+export interface CreateWebhookEndpointInput {
+	readonly id?: string;
+	readonly orgId: string;
+	readonly url: string;
+	readonly secretCiphertext: string;
+	readonly secretKeyId: string;
+	readonly secretLast4?: string | null;
+}
+
+export interface WebhookDeliveryRecord {
+	readonly id: string;
+	readonly orgId: string;
+	readonly endpointId: string;
+	readonly eventId: string;
+	readonly kind: string;
+	readonly status: WebhookDeliveryStatus;
+	readonly attempts: number;
+	readonly lastStatusCode: number | null;
+	readonly lastError: string | null;
+	readonly createdAt: string;
+	readonly updatedAt: string;
+}
+
+/** 只供 worker 解密投递使用；列表/API 不返回密文。 */
+export interface WebhookEndpointSecretRecord {
+	readonly id: string;
+	readonly orgId: string;
+	readonly url: string;
+	readonly secretCiphertext: string;
+	readonly secretKeyId: string;
+}
+
+export interface RecordWebhookDeliveryInput {
+	readonly orgId: string;
+	readonly endpointId: string;
+	readonly eventId: string;
+	readonly kind: string;
+	readonly status: "delivered" | "failed";
+	readonly lastStatusCode?: number | null;
+	readonly lastError?: string | null;
+}
+
 /** 控制面仓储的最小接口；生产实现走 Postgres，测试用内存实现。 */
 export interface ControlPlaneStore {
 	createUser(input: CreateUserInput): Promise<UserRecord>;
@@ -184,6 +247,23 @@ export interface ControlPlaneStore {
 	listMemberships(orgId: string): Promise<readonly MembershipRecord[]>;
 	createTenant(input: CreateTenantInput): Promise<TenantRecord>;
 	getTenant(orgId: string): Promise<TenantRecord | null>;
+	/** 租户库单写者租约；被其他实例持有时返回 null。 */
+	acquireTenantWriterLease(
+		orgId: string,
+		ownerId: string,
+		ttlMs: number,
+	): Promise<TenantWriterLease | null>;
+	renewTenantWriterLease(
+		orgId: string,
+		ownerId: string,
+		fencingToken: number,
+		ttlMs: number,
+	): Promise<TenantWriterLease | null>;
+	releaseTenantWriterLease(
+		orgId: string,
+		ownerId: string,
+		fencingToken: number,
+	): Promise<void>;
 	recordUsage(input: RecordUsageInput): Promise<UsageEventRecord>;
 	listUsage(
 		orgId: string,
@@ -202,4 +282,30 @@ export interface ControlPlaneStore {
 			readonly beforeId?: string | null;
 		},
 	): Promise<readonly AuditEventRecord[]>;
+	createWebhookEndpoint(
+		input: CreateWebhookEndpointInput,
+	): Promise<WebhookEndpointRecord>;
+	listWebhookEndpoints(
+		orgId: string,
+		options?: { readonly includeDisabled?: boolean },
+	): Promise<readonly WebhookEndpointRecord[]>;
+	getWebhookEndpoint(
+		orgId: string,
+		id: string,
+	): Promise<WebhookEndpointRecord | null>;
+	listWebhookEndpointSecrets(
+		orgId: string,
+	): Promise<readonly WebhookEndpointSecretRecord[]>;
+	disableWebhookEndpoint(
+		orgId: string,
+		id: string,
+	): Promise<WebhookEndpointRecord | null>;
+	recordWebhookDelivery(
+		input: RecordWebhookDeliveryInput,
+	): Promise<WebhookDeliveryRecord>;
+	listWebhookDeliveries(
+		orgId: string,
+		endpointId: string,
+		options?: { readonly limit?: number },
+	): Promise<readonly WebhookDeliveryRecord[]>;
 }

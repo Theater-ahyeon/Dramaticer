@@ -8,13 +8,19 @@ import type {
 	CreateOrgInput,
 	CreateTenantInput,
 	CreateUserInput,
+	CreateWebhookEndpointInput,
 	MembershipRecord,
 	OrgRecord,
 	RecordUsageInput,
+	RecordWebhookDeliveryInput,
 	TenantRecord,
+	TenantWriterLease,
 	UpdateOrgInput,
 	UsageEventRecord,
 	UserRecord,
+	WebhookDeliveryRecord,
+	WebhookEndpointRecord,
+	WebhookEndpointSecretRecord,
 } from "./types.js";
 
 type Row = Readonly<Record<string, unknown>>;
@@ -120,6 +126,21 @@ function mapTenant(row: Row): TenantRecord {
 	};
 }
 
+function mapTenantLease(row: Row): TenantWriterLease {
+	return {
+		orgId: text(row.org_id, "tenant_databases.org_id"),
+		ownerId: text(row.lease_owner, "tenant_databases.lease_owner"),
+		fencingToken: integer(
+			row.lease_fencing_token,
+			"tenant_databases.lease_fencing_token",
+		),
+		expiresAt: timestamp(
+			row.lease_expires_at,
+			"tenant_databases.lease_expires_at",
+		),
+	};
+}
+
 function mapUsage(row: Row): UsageEventRecord {
 	return {
 		id: text(row.id, "usage_events.id"),
@@ -172,6 +193,45 @@ function mapAudit(row: Row): AuditEventRecord {
 		userAgent: nullableText(row.user_agent),
 		metadata: parseMetadata(row.metadata),
 		createdAt: timestamp(row.created_at, "audit_events.created_at"),
+	};
+}
+
+function mapWebhookEndpoint(row: Row): WebhookEndpointRecord {
+	return {
+		id: text(row.id, "webhook_endpoints.id"),
+		orgId: text(row.org_id, "webhook_endpoints.org_id"),
+		url: text(row.url, "webhook_endpoints.url"),
+		secretKeyId: text(row.secret_key_id, "webhook_endpoints.secret_key_id"),
+		secretLast4: nullableText(row.secret_last4),
+		enabled: row.enabled === true || row.enabled === "true",
+		createdAt: timestamp(row.created_at, "webhook_endpoints.created_at"),
+		updatedAt: timestamp(row.updated_at, "webhook_endpoints.updated_at"),
+		disabledAt:
+			row.disabled_at === null || row.disabled_at === undefined
+				? null
+				: timestamp(row.disabled_at, "webhook_endpoints.disabled_at"),
+	};
+}
+
+function mapWebhookDelivery(row: Row): WebhookDeliveryRecord {
+	return {
+		id: text(row.id, "webhook_deliveries.id"),
+		orgId: text(row.org_id, "webhook_deliveries.org_id"),
+		endpointId: text(row.endpoint_id, "webhook_deliveries.endpoint_id"),
+		eventId: text(row.event_id, "webhook_deliveries.event_id"),
+		kind: text(row.kind, "webhook_deliveries.kind"),
+		status: text(
+			row.status,
+			"webhook_deliveries.status",
+		) as WebhookDeliveryRecord["status"],
+		attempts: integer(row.attempts, "webhook_deliveries.attempts"),
+		lastStatusCode:
+			row.last_status_code === null || row.last_status_code === undefined
+				? null
+				: integer(row.last_status_code, "webhook_deliveries.last_status_code"),
+		lastError: nullableText(row.last_error),
+		createdAt: timestamp(row.created_at, "webhook_deliveries.created_at"),
+		updatedAt: timestamp(row.updated_at, "webhook_deliveries.updated_at"),
 	};
 }
 
@@ -417,6 +477,65 @@ export class PostgresControlPlaneStore implements ControlPlaneStore {
 		return row === null ? null : mapTenant(row);
 	}
 
+	async acquireTenantWriterLease(
+		orgId: string,
+		ownerId: string,
+		ttlMs: number,
+	): Promise<TenantWriterLease | null> {
+		const row = rowOf(
+			await this.#db.query(
+				`UPDATE tenant_databases
+				 SET lease_owner = $2,
+				     lease_fencing_token = CASE
+				       WHEN lease_owner = $2 THEN lease_fencing_token
+				       ELSE lease_fencing_token + 1
+				     END,
+				     lease_expires_at = now() + ($3::text)::interval,
+				     updated_at = now()
+				 WHERE org_id = $1
+				   AND (lease_owner IS NULL
+				        OR lease_owner = $2
+				        OR lease_expires_at IS NULL
+				        OR lease_expires_at <= now())
+				 RETURNING *`,
+				[orgId, ownerId, `${Math.max(1, ttlMs)} milliseconds`],
+			),
+		);
+		return row === null ? null : mapTenantLease(row);
+	}
+
+	async renewTenantWriterLease(
+		orgId: string,
+		ownerId: string,
+		fencingToken: number,
+		ttlMs: number,
+	): Promise<TenantWriterLease | null> {
+		const row = rowOf(
+			await this.#db.query(
+				`UPDATE tenant_databases
+				 SET lease_expires_at = now() + ($4::text)::interval,
+				     updated_at = now()
+				 WHERE org_id = $1 AND lease_owner = $2 AND lease_fencing_token = $3
+				 RETURNING *`,
+				[orgId, ownerId, fencingToken, `${Math.max(1, ttlMs)} milliseconds`],
+			),
+		);
+		return row === null ? null : mapTenantLease(row);
+	}
+
+	async releaseTenantWriterLease(
+		orgId: string,
+		ownerId: string,
+		fencingToken: number,
+	): Promise<void> {
+		await this.#db.query(
+			`UPDATE tenant_databases
+			 SET lease_owner = NULL, lease_expires_at = NULL, updated_at = now()
+			 WHERE org_id = $1 AND lease_owner = $2 AND lease_fencing_token = $3`,
+			[orgId, ownerId, fencingToken],
+		);
+	}
+
 	async recordUsage(input: RecordUsageInput): Promise<UsageEventRecord> {
 		const key = input.idempotencyKey ?? null;
 		if (key !== null) {
@@ -542,6 +661,168 @@ export class PostgresControlPlaneStore implements ControlPlaneStore {
 			params,
 		);
 		return rows.map((row) => mapAudit(row as Row));
+	}
+
+	async createWebhookEndpoint(
+		input: CreateWebhookEndpointInput,
+	): Promise<WebhookEndpointRecord> {
+		const row = rowOf(
+			await this.#db.query(
+				`INSERT INTO webhook_endpoints
+					(id, org_id, url, secret_ciphertext, secret_key_id, secret_last4)
+				 VALUES ($1, $2, $3, $4, $5, $6)
+				 RETURNING *`,
+				[
+					input.id ?? randomUUID(),
+					input.orgId,
+					input.url,
+					input.secretCiphertext,
+					input.secretKeyId,
+					input.secretLast4 ?? null,
+				],
+			),
+		);
+		if (row === null) throw new Error("webhook 订阅写入失败");
+		return mapWebhookEndpoint(row);
+	}
+
+	async listWebhookEndpoints(
+		orgId: string,
+		options: { readonly includeDisabled?: boolean } = {},
+	): Promise<readonly WebhookEndpointRecord[]> {
+		const rows = await this.#db.query(
+			`SELECT * FROM webhook_endpoints
+			 WHERE org_id = $1${options.includeDisabled === true ? "" : " AND enabled"}
+			 ORDER BY created_at DESC, id DESC`,
+			[orgId],
+		);
+		return rows.map((row) => mapWebhookEndpoint(row as Row));
+	}
+
+	async getWebhookEndpoint(
+		orgId: string,
+		id: string,
+	): Promise<WebhookEndpointRecord | null> {
+		const row = rowOf(
+			await this.#db.query(
+				"SELECT * FROM webhook_endpoints WHERE org_id = $1 AND id = $2 LIMIT 1",
+				[orgId, id],
+			),
+		);
+		return row === null ? null : mapWebhookEndpoint(row);
+	}
+
+	async listWebhookEndpointSecrets(
+		orgId: string,
+	): Promise<readonly WebhookEndpointSecretRecord[]> {
+		const rows = await this.#db.query(
+			`SELECT id, org_id, url, secret_ciphertext, secret_key_id
+			 FROM webhook_endpoints
+			 WHERE org_id = $1 AND enabled
+			 ORDER BY created_at DESC, id DESC`,
+			[orgId],
+		);
+		return rows.map((row) => {
+			const record = row as Row;
+			return {
+				id: text(record.id, "webhook_endpoints.id"),
+				orgId: text(record.org_id, "webhook_endpoints.org_id"),
+				url: text(record.url, "webhook_endpoints.url"),
+				secretCiphertext: text(
+					record.secret_ciphertext,
+					"webhook_endpoints.secret_ciphertext",
+				),
+				secretKeyId: text(
+					record.secret_key_id,
+					"webhook_endpoints.secret_key_id",
+				),
+			};
+		});
+	}
+
+	async disableWebhookEndpoint(
+		orgId: string,
+		id: string,
+	): Promise<WebhookEndpointRecord | null> {
+		const row = rowOf(
+			await this.#db.query(
+				`UPDATE webhook_endpoints
+				 SET enabled = false, disabled_at = now(), updated_at = now()
+				 WHERE org_id = $1 AND id = $2 AND enabled
+				 RETURNING *`,
+				[orgId, id],
+			),
+		);
+		return row === null ? null : mapWebhookEndpoint(row);
+	}
+
+	async recordWebhookDelivery(
+		input: RecordWebhookDeliveryInput,
+	): Promise<WebhookDeliveryRecord> {
+		return await this.#db.transaction(async (tx) => {
+			const existing = rowOf(
+				await tx.query(
+					`SELECT * FROM webhook_deliveries
+					 WHERE endpoint_id = $1 AND event_id = $2
+					 LIMIT 1`,
+					[input.endpointId, input.eventId],
+				),
+			);
+			const row =
+				existing === null
+					? rowOf(
+							await tx.query(
+								`INSERT INTO webhook_deliveries
+									(id, org_id, endpoint_id, event_id, kind, status,
+									 attempts, last_status_code, last_error)
+								 VALUES ($1, $2, $3, $4, $5, $6, 1, $7, $8)
+								 RETURNING *`,
+								[
+									randomUUID(),
+									input.orgId,
+									input.endpointId,
+									input.eventId,
+									input.kind,
+									input.status,
+									input.lastStatusCode ?? null,
+									input.lastError ?? null,
+								],
+							),
+						)
+					: rowOf(
+							await tx.query(
+								`UPDATE webhook_deliveries
+								 SET status = $1, attempts = attempts + 1,
+								     last_status_code = $2, last_error = $3, updated_at = now()
+								 WHERE id = $4
+								 RETURNING *`,
+								[
+									input.status,
+									input.lastStatusCode ?? null,
+									input.lastError ?? null,
+									text(existing.id, "webhook_deliveries.id"),
+								],
+							),
+						);
+			if (row === null) throw new Error("webhook 投递记录写入失败");
+			return mapWebhookDelivery(row);
+		});
+	}
+
+	async listWebhookDeliveries(
+		orgId: string,
+		endpointId: string,
+		options: { readonly limit?: number } = {},
+	): Promise<readonly WebhookDeliveryRecord[]> {
+		const limit = Math.max(1, Math.min(options.limit ?? 50, 200));
+		const rows = await this.#db.query(
+			`SELECT * FROM webhook_deliveries
+			 WHERE org_id = $1 AND endpoint_id = $2
+			 ORDER BY created_at DESC, id DESC
+			 LIMIT $3`,
+			[orgId, endpointId, limit],
+		);
+		return rows.map((row) => mapWebhookDelivery(row as Row));
 	}
 
 	async #findUsageByKey(

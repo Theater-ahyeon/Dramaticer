@@ -1,12 +1,23 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import {
+	afterAll,
+	beforeAll,
+	describe,
+	expect,
+	it,
+	onTestFinished,
+} from "vitest";
 import {
 	type ControlPlaneDatabase,
+	InMemoryTelemetry,
 	type PgPool,
 	applyControlPlaneMigrations,
 	createPgPool,
 	createPostgresControlPlaneDatabase,
 	createPostgresControlPlaneStore,
 	createPostgresLoginRateLimiter,
+	createV1Runtime,
 } from "../src/index.js";
 import { createPostgresIdempotencyStore } from "../src/v1/idempotency-pg.js";
 
@@ -55,12 +66,12 @@ suite("真实 PostgreSQL 控制面联调", () => {
 	});
 
 	it("迁移在真实库上幂等且版本连续", async () => {
-		expect(await applyControlPlaneMigrations(db)).toEqual([1, 2]);
-		expect(await applyControlPlaneMigrations(db)).toEqual([1, 2]);
+		expect(await applyControlPlaneMigrations(db)).toEqual([1, 2, 3]);
+		expect(await applyControlPlaneMigrations(db)).toEqual([1, 2, 3]);
 		const rows = await db.query<{ version: number }>(
 			"SELECT version FROM schema_migrations ORDER BY version",
 		);
-		expect(rows.map((row) => row.version)).toEqual([1, 2]);
+		expect(rows.map((row) => row.version)).toEqual([1, 2, 3]);
 	});
 
 	it("组织/成员/租户读写与跨组织隔离", async () => {
@@ -96,6 +107,65 @@ suite("真实 PostgreSQL 控制面联调", () => {
 		});
 		expect((await store.getTenant(org.id))?.volumeId).toBe(tenant.volumeId);
 		expect(await store.getTenant(other.id)).toBeNull();
+	});
+
+	it("ready/live 探针走真实库，close 幂等并结束连接池", async () => {
+		if (connectionString === undefined) return;
+		const dataDir = mkdtempSync(join(import.meta.dirname, ".tmp-v1-ready-"));
+		onTestFinished(() => {
+			rmSync(dataDir, { recursive: true, force: true, maxRetries: 5 });
+		});
+		const probePool = createPgPool({ connectionString, max: 2 });
+		const runtime = createV1Runtime({
+			dataDir,
+			databasePool: probePool,
+			tokenSecret: "real-pg-v1-secret-0123456789abcdef",
+			telemetry: new InMemoryTelemetry({ log: () => {}, otlpEndpoint: null }),
+		});
+		await runtime.initialize();
+		const ready = await runtime.ready();
+		expect(ready.status).toBe("ready");
+		expect(
+			ready.checks.find((check) => check.name === "control_plane")?.ok,
+		).toBe(true);
+
+		await runtime.close();
+		await runtime.close();
+		await expect(probePool.query("SELECT 1")).rejects.toThrow();
+	});
+
+	it("租户写租约在真实库上互斥并递增 fencing token", async () => {
+		const store = createPostgresControlPlaneStore(db);
+		const org = await store.createOrg({
+			slug: `Lease-${Date.now()}`,
+			name: "Lease",
+		});
+		await store.createTenant({ orgId: org.id, schemaVersion: 112 });
+
+		const first = await store.acquireTenantWriterLease(
+			org.id,
+			"real-instance-a",
+			60_000,
+		);
+		expect(first?.fencingToken).toBe(1);
+		expect(
+			await store.acquireTenantWriterLease(org.id, "real-instance-b", 60_000),
+		).toBeNull();
+		const renewed = await store.renewTenantWriterLease(
+			org.id,
+			"real-instance-a",
+			1,
+			60_000,
+		);
+		expect(renewed?.ownerId).toBe("real-instance-a");
+		await store.releaseTenantWriterLease(org.id, "real-instance-a", 1);
+		const second = await store.acquireTenantWriterLease(
+			org.id,
+			"real-instance-b",
+			60_000,
+		);
+		expect(second?.fencingToken).toBe(2);
+		await store.releaseTenantWriterLease(org.id, "real-instance-b", 2);
 	});
 
 	it("事务失败整体回滚", async () => {

@@ -116,6 +116,43 @@ describe("租户存储配额", () => {
 		}
 	});
 
+	it("并发上传在写入事务内比较配额，最多只有一个成功", async () => {
+		const rollbacks: { cleaned: boolean }[] = [];
+		const { service: stories, objects } = service(10, (input) => {
+			rollbacks.push(input);
+		});
+		const story = await stories.create("org-a", "山门", context);
+		const results = await Promise.allSettled([
+			stories.uploadAsset(
+				"org-a",
+				story.id,
+				new Uint8Array([1, 1, 1, 1, 1, 1]),
+				"image/png",
+				context,
+			),
+			stories.uploadAsset(
+				"org-a",
+				story.id,
+				new Uint8Array([2, 2, 2, 2, 2, 2]),
+				"image/png",
+				context,
+			),
+		]);
+		const fulfilled = results.filter((item) => item.status === "fulfilled");
+		const rejected = results.filter(
+			(item): item is PromiseRejectedResult => item.status === "rejected",
+		);
+		expect(fulfilled).toHaveLength(1);
+		expect(rejected).toHaveLength(1);
+		expect((rejected[0]?.reason as ControlPlaneError).code).toBe(
+			"quota_exceeded",
+		);
+		expect(rollbacks).toHaveLength(1);
+		expect(rollbacks[0]?.cleaned).toBe(true);
+		const listing = await objects.list("tenants/org-a", { limit: 100 });
+		expect(listing.keys).toHaveLength(1);
+	});
+
 	it("相同内容跨故事复用同一存储对象", async () => {
 		const { service: stories, objects } = service(0);
 		const first = await stories.create("org-a", "山门", context);

@@ -31,8 +31,8 @@ async function seeded() {
 describe("PostgresControlPlaneStore（pg-mem 真实 SQL 执行）", () => {
 	it("迁移可在 Postgres 语法下执行且重复执行幂等", async () => {
 		const fixture = createPostgresFixture();
-		expect(await applyControlPlaneMigrations(fixture.db)).toEqual([1, 2]);
-		expect(await applyControlPlaneMigrations(fixture.db)).toEqual([1, 2]);
+		expect(await applyControlPlaneMigrations(fixture.db)).toEqual([1, 2, 3]);
+		expect(await applyControlPlaneMigrations(fixture.db)).toEqual([1, 2, 3]);
 	});
 
 	it("用户邮箱大小写归一且重复注册被拒绝", async () => {
@@ -107,6 +107,42 @@ describe("PostgresControlPlaneStore（pg-mem 真实 SQL 执行）", () => {
 		expect(second.schemaVersion).toBe(110);
 		expect(second.status).toBe("ready");
 		expect(await store.getTenant("missing-org")).toBeNull();
+	});
+
+	it("租户库写租约只允许一个持有者，释放后 fencing token 递增", async () => {
+		const { store, org } = await seeded();
+		await store.createTenant({ orgId: org.id, schemaVersion: 1 });
+
+		const first = await store.acquireTenantWriterLease(
+			org.id,
+			"instance-a",
+			60_000,
+		);
+		expect(first).toMatchObject({ orgId: org.id, ownerId: "instance-a" });
+		expect(first?.fencingToken).toBe(1);
+		expect(
+			await store.acquireTenantWriterLease(org.id, "instance-b", 60_000),
+		).toBeNull();
+		expect(
+			await store.renewTenantWriterLease(
+				org.id,
+				"instance-a",
+				first?.fencingToken ?? 0,
+				60_000,
+			),
+		).not.toBeNull();
+		await store.releaseTenantWriterLease(
+			org.id,
+			"instance-a",
+			first?.fencingToken ?? 0,
+		);
+		const second = await store.acquireTenantWriterLease(
+			org.id,
+			"instance-b",
+			60_000,
+		);
+		expect(second?.ownerId).toBe("instance-b");
+		expect(second?.fencingToken).toBe(2);
 	});
 
 	it("用量幂等键命中已有记录且分页按时间倒序", async () => {

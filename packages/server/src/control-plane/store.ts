@@ -7,12 +7,18 @@ import type {
 	CreateOrgInput,
 	CreateTenantInput,
 	CreateUserInput,
+	CreateWebhookEndpointInput,
 	MembershipRecord,
 	OrgRecord,
 	RecordUsageInput,
+	RecordWebhookDeliveryInput,
 	TenantRecord,
+	TenantWriterLease,
 	UsageEventRecord,
 	UserRecord,
+	WebhookDeliveryRecord,
+	WebhookEndpointRecord,
+	WebhookEndpointSecretRecord,
 } from "./types.js";
 
 function now(): string {
@@ -61,6 +67,9 @@ export class InMemoryControlPlaneStore implements ControlPlaneStore {
 	readonly #usage = new Map<string, UsageEventRecord>();
 	readonly #usageByIdempotency = new Map<string, string>();
 	readonly #audit = new Map<string, AuditEventRecord>();
+	readonly #webhooks = new Map<string, WebhookEndpointRecord>();
+	readonly #ciphertexts = new Map<string, string>();
+	readonly #deliveries = new Map<string, WebhookDeliveryRecord>();
 
 	async createUser(input: CreateUserInput): Promise<UserRecord> {
 		const email = normalizeEmail(input.email);
@@ -227,6 +236,85 @@ export class InMemoryControlPlaneStore implements ControlPlaneStore {
 		return this.#tenants.get(orgId) ?? null;
 	}
 
+	async acquireTenantWriterLease(
+		orgId: string,
+		ownerId: string,
+		ttlMs: number,
+	): Promise<TenantWriterLease | null> {
+		const tenant = this.#tenants.get(orgId);
+		if (tenant === undefined) return null;
+		const current = now();
+		const currentMs = Date.parse(current);
+		const expiresMs =
+			tenant.leaseExpiresAt === null ? 0 : Date.parse(tenant.leaseExpiresAt);
+		const heldByOther =
+			tenant.leaseOwner !== null &&
+			tenant.leaseOwner !== ownerId &&
+			expiresMs > currentMs;
+		if (heldByOther) return null;
+		const fencingToken =
+			tenant.leaseOwner === ownerId
+				? tenant.leaseFencingToken
+				: tenant.leaseFencingToken + 1;
+		const expiresAt = new Date(currentMs + Math.max(1, ttlMs)).toISOString();
+		const updated: TenantRecord = {
+			...tenant,
+			leaseOwner: ownerId,
+			leaseFencingToken: fencingToken,
+			leaseExpiresAt: expiresAt,
+			updatedAt: current,
+		};
+		this.#tenants.set(orgId, updated);
+		return { orgId, ownerId, fencingToken, expiresAt };
+	}
+
+	async renewTenantWriterLease(
+		orgId: string,
+		ownerId: string,
+		fencingToken: number,
+		ttlMs: number,
+	): Promise<TenantWriterLease | null> {
+		const tenant = this.#tenants.get(orgId);
+		if (
+			tenant === undefined ||
+			tenant.leaseOwner !== ownerId ||
+			tenant.leaseFencingToken !== fencingToken
+		) {
+			return null;
+		}
+		const current = now();
+		const expiresAt = new Date(
+			Date.parse(current) + Math.max(1, ttlMs),
+		).toISOString();
+		this.#tenants.set(orgId, {
+			...tenant,
+			leaseExpiresAt: expiresAt,
+			updatedAt: current,
+		});
+		return { orgId, ownerId, fencingToken, expiresAt };
+	}
+
+	async releaseTenantWriterLease(
+		orgId: string,
+		ownerId: string,
+		fencingToken: number,
+	): Promise<void> {
+		const tenant = this.#tenants.get(orgId);
+		if (
+			tenant === undefined ||
+			tenant.leaseOwner !== ownerId ||
+			tenant.leaseFencingToken !== fencingToken
+		) {
+			return;
+		}
+		this.#tenants.set(orgId, {
+			...tenant,
+			leaseOwner: null,
+			leaseExpiresAt: null,
+			updatedAt: now(),
+		});
+	}
+
 	async recordUsage(input: RecordUsageInput): Promise<UsageEventRecord> {
 		if (!this.#orgs.has(input.orgId)) throw new Error("组织不存在");
 		const idempotency =
@@ -317,6 +405,128 @@ export class InMemoryControlPlaneStore implements ControlPlaneStore {
 			options.beforeId,
 		);
 		return filtered.slice(0, limit);
+	}
+
+	async createWebhookEndpoint(
+		input: CreateWebhookEndpointInput,
+	): Promise<WebhookEndpointRecord> {
+		if (!this.#orgs.has(input.orgId)) throw new Error("组织不存在");
+		const timestamp = now();
+		const endpoint: WebhookEndpointRecord = {
+			id: input.id ?? randomUUID(),
+			orgId: input.orgId,
+			url: input.url,
+			secretKeyId: input.secretKeyId,
+			secretLast4: input.secretLast4 ?? null,
+			enabled: true,
+			createdAt: timestamp,
+			updatedAt: timestamp,
+			disabledAt: null,
+		};
+		this.#webhooks.set(endpoint.id, endpoint);
+		this.#ciphertexts.set(endpoint.id, input.secretCiphertext);
+		return endpoint;
+	}
+
+	async listWebhookEndpoints(
+		orgId: string,
+		options: { readonly includeDisabled?: boolean } = {},
+	): Promise<readonly WebhookEndpointRecord[]> {
+		return [...this.#webhooks.values()]
+			.filter(
+				(endpoint) =>
+					endpoint.orgId === orgId &&
+					(options.includeDisabled === true || endpoint.enabled),
+			)
+			.sort(byCreatedDesc);
+	}
+
+	async getWebhookEndpoint(
+		orgId: string,
+		id: string,
+	): Promise<WebhookEndpointRecord | null> {
+		const endpoint = this.#webhooks.get(id);
+		return endpoint !== undefined && endpoint.orgId === orgId ? endpoint : null;
+	}
+
+	async listWebhookEndpointSecrets(
+		orgId: string,
+	): Promise<readonly WebhookEndpointSecretRecord[]> {
+		return [...this.#webhooks.values()]
+			.filter((endpoint) => endpoint.orgId === orgId && endpoint.enabled)
+			.sort(byCreatedDesc)
+			.map((endpoint) => ({
+				id: endpoint.id,
+				orgId: endpoint.orgId,
+				url: endpoint.url,
+				secretCiphertext: this.#ciphertexts.get(endpoint.id) ?? "",
+				secretKeyId: endpoint.secretKeyId,
+			}))
+			.filter((record) => record.secretCiphertext.length > 0);
+	}
+
+	async disableWebhookEndpoint(
+		orgId: string,
+		id: string,
+	): Promise<WebhookEndpointRecord | null> {
+		const existing = await this.getWebhookEndpoint(orgId, id);
+		if (existing === null || !existing.enabled) return null;
+		const timestamp = now();
+		const updated: WebhookEndpointRecord = {
+			...existing,
+			enabled: false,
+			updatedAt: timestamp,
+			disabledAt: timestamp,
+		};
+		this.#webhooks.set(id, updated);
+		return updated;
+	}
+
+	async recordWebhookDelivery(
+		input: RecordWebhookDeliveryInput,
+	): Promise<WebhookDeliveryRecord> {
+		const key = `${input.endpointId}:${input.eventId}`;
+		const existing = this.#deliveries.get(key);
+		const timestamp = now();
+		const record: WebhookDeliveryRecord =
+			existing === undefined
+				? {
+						id: randomUUID(),
+						orgId: input.orgId,
+						endpointId: input.endpointId,
+						eventId: input.eventId,
+						kind: input.kind,
+						status: input.status,
+						attempts: 1,
+						lastStatusCode: input.lastStatusCode ?? null,
+						lastError: input.lastError ?? null,
+						createdAt: timestamp,
+						updatedAt: timestamp,
+					}
+				: {
+						...existing,
+						status: input.status,
+						attempts: existing.attempts + 1,
+						lastStatusCode: input.lastStatusCode ?? null,
+						lastError: input.lastError ?? null,
+						updatedAt: timestamp,
+					};
+		this.#deliveries.set(key, record);
+		return record;
+	}
+
+	async listWebhookDeliveries(
+		orgId: string,
+		endpointId: string,
+		options: { readonly limit?: number } = {},
+	): Promise<readonly WebhookDeliveryRecord[]> {
+		const limit = Math.max(1, Math.min(options.limit ?? 50, 200));
+		return [...this.#deliveries.values()]
+			.filter(
+				(record) => record.orgId === orgId && record.endpointId === endpointId,
+			)
+			.sort(byCreatedDesc)
+			.slice(0, limit);
 	}
 }
 

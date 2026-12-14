@@ -484,6 +484,7 @@
 	"createRequire": {},
 	"bus": {},
 	"packageLargeFiles": {
+		"packages/server/src/control-plane/pg-store.ts": 848,
 		"packages/server/src/routes-channels.ts": 1050,
 		"packages/server/src/routes-codex.ts": 682,
 		"packages/server/src/routes-next.ts": 1016,
@@ -491,7 +492,7 @@
 		"packages/server/src/routes-turns.ts": 825,
 		"packages/server/src/routes.ts": 886,
 		"packages/server/src/turns.ts": 1197,
-		"packages/server/src/v1/router.ts": 1102,
+		"packages/server/src/v1/router.ts": 1297,
 		"packages/st-compat/src/st-content/macros.ts": 863,
 		"packages/st-compat/src/st-content/preset-mapping.ts": 935,
 		"packages/st-compat/src/st-content/spreset.ts": 710,

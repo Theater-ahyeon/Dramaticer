@@ -23,3 +23,10 @@ export function getDefaultV1Runtime(
 	runtimes.set(cacheKey, runtime);
 	return runtime;
 }
+
+/** 优雅停机：关闭并清空所有懒创建的 v1 运行时（含数据库连接池）。 */
+export async function closeDefaultV1Runtimes(): Promise<void> {
+	const all = [...runtimes.values()];
+	runtimes.clear();
+	await Promise.all(all.map((runtime) => runtime.close().catch(() => {})));
+}

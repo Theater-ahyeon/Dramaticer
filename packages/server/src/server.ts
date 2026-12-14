@@ -535,6 +535,9 @@ export async function startServer(
 			scopeManager,
 			server,
 			store,
+			...(options.v1Runtime === undefined
+				? {}
+				: { v1Runtime: options.v1Runtime }),
 		});
 	};
 	closeSelf = close;

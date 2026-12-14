@@ -15,6 +15,8 @@ export const CONTROL_PLANE_PERMISSIONS = [
 	"billing:write",
 	"plugin:read",
 	"plugin:write",
+	"webhook:read",
+	"webhook:write",
 ] as const;
 
 export type ControlPlanePermission = (typeof CONTROL_PLANE_PERMISSIONS)[number];
@@ -36,6 +38,8 @@ const ROLE_PERMISSIONS: Readonly<
 		"audit:read",
 		"plugin:read",
 		"plugin:write",
+		"webhook:read",
+		"webhook:write",
 	]),
 	editor: new Set([
 		"org:read",
@@ -45,7 +49,13 @@ const ROLE_PERMISSIONS: Readonly<
 		"usage:read",
 		"plugin:read",
 	]),
-	viewer: new Set(["org:read", "story:read", "usage:read", "plugin:read"]),
+	viewer: new Set([
+		"org:read",
+		"story:read",
+		"usage:read",
+		"plugin:read",
+		"webhook:read",
+	]),
 	billing: new Set(["org:read", "usage:read", "billing:read", "billing:write"]),
 };
 

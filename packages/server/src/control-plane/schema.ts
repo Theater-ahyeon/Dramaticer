@@ -222,6 +222,40 @@ export const CONTROL_PLANE_MIGRATIONS: readonly Migration[] = [
 			"CREATE INDEX IF NOT EXISTS login_failures_time_idx ON login_failures (failure_at)",
 		],
 	},
+	{
+		version: 3,
+		description: "webhook 订阅与投递记录：密钥只存信封加密密文与末四位",
+		statements: [
+			`CREATE TABLE IF NOT EXISTS webhook_endpoints (
+				id text PRIMARY KEY,
+				org_id text NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+				url text NOT NULL,
+				secret_ciphertext text NOT NULL,
+				secret_key_id text NOT NULL,
+				secret_last4 text,
+				enabled boolean NOT NULL DEFAULT true,
+				created_at timestamptz NOT NULL DEFAULT now(),
+				updated_at timestamptz NOT NULL DEFAULT now(),
+				disabled_at timestamptz
+			)`,
+			"CREATE INDEX IF NOT EXISTS webhook_endpoints_org_idx ON webhook_endpoints (org_id, created_at DESC)",
+			`CREATE TABLE IF NOT EXISTS webhook_deliveries (
+				id text PRIMARY KEY,
+				org_id text NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+				endpoint_id text NOT NULL REFERENCES webhook_endpoints(id) ON DELETE CASCADE,
+				event_id text NOT NULL,
+				kind text NOT NULL,
+				status text NOT NULL CHECK (status IN ('pending','delivered','failed')),
+				attempts integer NOT NULL DEFAULT 0,
+				last_status_code integer,
+				last_error text,
+				created_at timestamptz NOT NULL DEFAULT now(),
+				updated_at timestamptz NOT NULL DEFAULT now(),
+				UNIQUE (endpoint_id, event_id)
+			)`,
+			"CREATE INDEX IF NOT EXISTS webhook_deliveries_org_idx ON webhook_deliveries (org_id, endpoint_id, created_at DESC)",
+		],
+	},
 ];
 
 /** 生成给 DBA/迁移工具的纯 SQL 文本（不含参数）。 */

@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import {
@@ -15,6 +15,7 @@ import {
 } from "@dramaticer/core";
 import { ControlPlaneError } from "../control-plane/auth.js";
 import type { TenantBinding } from "../control-plane/tenant-resolver.js";
+import type { TenantWriterLease } from "../control-plane/types.js";
 import type { ObjectStore } from "../storage/object-store.js";
 
 export interface TenantStoryAuditContext {
@@ -25,12 +26,32 @@ export interface TenantStoryAuditContext {
 export interface TenantStoryServiceOptions {
 	readonly tenants: {
 		resolve(orgId: string): Promise<TenantBinding>;
+		acquireWriter?(
+			orgId: string,
+			ownerId: string,
+			ttlMs: number,
+		): Promise<TenantWriterLease | null>;
+		renewWriter?(
+			orgId: string,
+			ownerId: string,
+			fencingToken: number,
+			ttlMs: number,
+		): Promise<TenantWriterLease | null>;
+		releaseWriter?(
+			orgId: string,
+			ownerId: string,
+			fencingToken: number,
+		): Promise<void>;
 	};
 	readonly objects: ObjectStore;
 	/** 同时打开的租户库上限；超出时关闭最早打开的一个。 */
 	readonly maxOpenTenants?: number;
 	/** 租户对象总字节上限；0 表示不限制。 */
 	readonly maxStorageBytes?: number;
+	/** 多实例共享控制面时的实例标识；默认进程内随机值。 */
+	readonly instanceId?: string;
+	/** 租户库写租约时长；默认 30 秒，按三分之一周期续约。 */
+	readonly writerLeaseTtlMs?: number;
 	/** 对象已写入但数据库提交失败时的清理回调；用于记录是否回滚成功。 */
 	readonly onUploadRollback?: (input: {
 		readonly storageKey: string;
@@ -73,6 +94,39 @@ function assertAssetMime(mime: string): void {
 	throw new ControlPlaneError(400, "bad_request", `不支持的对象类型：${mime}`);
 }
 
+/**
+ * 在写入事务内登记对象并强制配额：调用方必须处于 `BEGIN IMMEDIATE`
+ * 事务中，因此跨进程的检查与插入是原子的，并发上传不会突破上限。
+ */
+function upsertObjectRefWithinQuota(
+	port: Parameters<typeof upsertObjectRef>[0],
+	stored: {
+		readonly key: string;
+		readonly size: number;
+		readonly contentType: string;
+		readonly sha256: string;
+	},
+	maxBytes: number,
+) {
+	if (maxBytes > 0) {
+		const usage = tenantStorageUsage(port);
+		if (usage.bytes + stored.size > maxBytes) {
+			throw new ControlPlaneError(
+				409,
+				"quota_exceeded",
+				"租户对象存储配额已用尽",
+				{ usedBytes: usage.bytes, limitBytes: maxBytes },
+			);
+		}
+	}
+	return upsertObjectRef(port, {
+		sha256: stored.sha256,
+		sizeBytes: stored.size,
+		mime: stored.contentType,
+		storageKey: stored.key,
+	});
+}
+
 function digest(story: Story | null): string | null {
 	if (story === null) return null;
 	return createHash("sha256")
@@ -95,6 +149,14 @@ export class TenantStoryService {
 	readonly #maxStorageBytes: number;
 	readonly #onUploadRollback: TenantStoryServiceOptions["onUploadRollback"];
 	readonly #stores = new Map<string, StoryStore>();
+	readonly #instanceId: string;
+	readonly #writerLeaseTtlMs: number;
+	readonly #leases = new Map<
+		string,
+		{ readonly orgId: string; readonly fencingToken: number; expiresAt: number }
+	>();
+	readonly #lostLeases = new Set<string>();
+	#leaseTimer: ReturnType<typeof setInterval> | null = null;
 
 	constructor(options: TenantStoryServiceOptions) {
 		this.#tenants = options.tenants;
@@ -102,18 +164,124 @@ export class TenantStoryService {
 		this.#maxOpenTenants = Math.max(1, options.maxOpenTenants ?? 16);
 		this.#maxStorageBytes = Math.max(0, options.maxStorageBytes ?? 0);
 		this.#onUploadRollback = options.onUploadRollback;
+		this.#instanceId = options.instanceId ?? randomUUID();
+		this.#writerLeaseTtlMs = Math.max(
+			1_000,
+			options.writerLeaseTtlMs ?? 30_000,
+		);
+	}
+
+	async #acquireWriterLease(
+		orgId: string,
+		databasePath: string,
+	): Promise<void> {
+		const acquire = this.#tenants.acquireWriter;
+		if (acquire === undefined) return;
+		const lease = await acquire.call(
+			this.#tenants,
+			orgId,
+			this.#instanceId,
+			this.#writerLeaseTtlMs,
+		);
+		if (lease === null) {
+			throw new ControlPlaneError(
+				503,
+				"tenant_unavailable",
+				"租户数据库正被另一个实例写入，本实例拒绝并发打开",
+			);
+		}
+		this.#leases.set(databasePath, {
+			orgId,
+			fencingToken: lease.fencingToken,
+			expiresAt: Date.parse(lease.expiresAt),
+		});
+		this.#lostLeases.delete(databasePath);
+		this.#ensureLeaseTimer();
+	}
+
+	#ensureLeaseTimer(): void {
+		if (this.#leaseTimer !== null || this.#tenants.renewWriter === undefined) {
+			return;
+		}
+		const interval = Math.max(500, Math.floor(this.#writerLeaseTtlMs / 3));
+		this.#leaseTimer = setInterval(() => {
+			void this.#renewLeases();
+		}, interval);
+		this.#leaseTimer.unref?.();
+	}
+
+	async #renewLeases(): Promise<void> {
+		const renew = this.#tenants.renewWriter;
+		if (renew === undefined) return;
+		for (const [databasePath, lease] of [...this.#leases]) {
+			let renewed: TenantWriterLease | null = null;
+			try {
+				renewed = await renew.call(
+					this.#tenants,
+					lease.orgId,
+					this.#instanceId,
+					lease.fencingToken,
+					this.#writerLeaseTtlMs,
+				);
+			} catch {
+				renewed = null;
+			}
+			if (renewed === null) {
+				this.#lostLeases.add(databasePath);
+				this.#leases.delete(databasePath);
+				this.#stores.get(databasePath)?.close();
+				this.#stores.delete(databasePath);
+			} else {
+				lease.expiresAt = Date.parse(renewed.expiresAt);
+			}
+		}
 	}
 
 	async #storeFor(orgId: string): Promise<StoryStore> {
 		const binding = await this.#tenants.resolve(orgId);
 		const existing = this.#stores.get(binding.databasePath);
 		if (existing !== undefined) {
+			if (this.#lostLeases.has(binding.databasePath)) {
+				throw new ControlPlaneError(
+					503,
+					"tenant_unavailable",
+					"租户库写租约已丢失，本实例停止写入",
+				);
+			}
+			const lease = this.#leases.get(binding.databasePath);
+			if (
+				lease !== undefined &&
+				lease.expiresAt <= Date.now() &&
+				this.#tenants.renewWriter !== undefined
+			) {
+				const renewed = await this.#tenants.renewWriter(
+					lease.orgId,
+					this.#instanceId,
+					lease.fencingToken,
+					this.#writerLeaseTtlMs,
+				);
+				if (renewed === null) {
+					this.#lostLeases.add(binding.databasePath);
+					this.#stores.get(binding.databasePath)?.close();
+					this.#stores.delete(binding.databasePath);
+					throw new ControlPlaneError(
+						503,
+						"tenant_unavailable",
+						"租户库写租约已丢失，本实例停止写入",
+					);
+				}
+				lease.expiresAt = Date.parse(renewed.expiresAt);
+			}
 			// 重新插入以维持最近使用顺序。
 			this.#stores.delete(binding.databasePath);
 			this.#stores.set(binding.databasePath, existing);
 			return existing;
 		}
 		mkdirSync(dirname(binding.databasePath), { recursive: true });
+		if (this.#lostLeases.has(binding.databasePath)) {
+			this.#lostLeases.delete(binding.databasePath);
+		}
+		await this.#acquireWriterLease(orgId, binding.databasePath);
 		const store = StoryStore.open(binding.databasePath);
 		this.#stores.set(binding.databasePath, store);
 		while (this.#stores.size > this.#maxOpenTenants) {
@@ -121,8 +289,19 @@ export class TenantStoryService {
 			if (oldest === undefined) break;
 			this.#stores.get(oldest)?.close();
 			this.#stores.delete(oldest);
+			this.#releaseLease(oldest);
 		}
 		return store;
+	}
+
+	#releaseLease(databasePath: string): void {
+		const lease = this.#leases.get(databasePath);
+		const release = this.#tenants.releaseWriter;
+		if (lease === undefined || release === undefined) return;
+		this.#leases.delete(databasePath);
+		void release
+			.call(this.#tenants, lease.orgId, this.#instanceId, lease.fencingToken)
+			.catch(() => {});
 	}
 
 	#recordAudit(
@@ -230,17 +409,6 @@ export class TenantStoryService {
 		const existingRef = store.uow.run((ports) =>
 			findObjectRefBySha(ports.sqlite, sha256),
 		);
-		if (existingRef === null && this.#maxStorageBytes > 0) {
-			const usage = store.uow.run((ports) => tenantStorageUsage(ports.sqlite));
-			if (usage.bytes + body.byteLength > this.#maxStorageBytes) {
-				throw new ControlPlaneError(
-					409,
-					"quota_exceeded",
-					"租户对象存储配额已用尽",
-					{ usedBytes: usage.bytes, limitBytes: this.#maxStorageBytes },
-				);
-			}
-		}
 		const storageKey = `tenants/${orgId}/stories/${storyId}/assets/${sha256}`;
 		let stored: {
 			key: string;
@@ -265,12 +433,13 @@ export class TenantStoryService {
 		let record: ReturnType<typeof attachStoryAsset>;
 		try {
 			record = store.uow.run((ports) => {
-				const ref = upsertObjectRef(ports.sqlite, {
-					sha256: stored.sha256,
-					sizeBytes: stored.size,
-					mime: stored.contentType,
-					storageKey: stored.key,
-				});
+				const ref =
+					findObjectRefBySha(ports.sqlite, stored.sha256) ??
+					upsertObjectRefWithinQuota(
+						ports.sqlite,
+						stored,
+						this.#maxStorageBytes,
+					);
 				const asset = attachStoryAsset(ports.sqlite, {
 					storyId,
 					objectRefId: ref.id,
@@ -397,10 +566,30 @@ export class TenantStoryService {
 		);
 	}
 
-	close(): void {
+	async close(): Promise<void> {
+		if (this.#leaseTimer !== null) {
+			clearInterval(this.#leaseTimer);
+			this.#leaseTimer = null;
+		}
 		for (const store of this.#stores.values()) {
 			store.close();
 		}
 		this.#stores.clear();
+		const release = this.#tenants.releaseWriter;
+		const leases = [...this.#leases];
+		this.#leases.clear();
+		if (release === undefined) return;
+		await Promise.all(
+			leases.map(([, lease]) =>
+				release
+					.call(
+						this.#tenants,
+						lease.orgId,
+						this.#instanceId,
+						lease.fencingToken,
+					)
+					.catch(() => {}),
+			),
+		);
 	}
 }

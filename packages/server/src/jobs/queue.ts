@@ -91,7 +91,14 @@ function toRecord(job: MutableJob): JobRecord {
 
 /**
  * 进程内队列：优先级（大者先）、延迟、租约、重试与死信。
- * 生产环境用同一接口接 Postgres/Redis，worker 进程可独立伸缩。
+ *
+ * 跨进程边界（明确契约）：
+ * - 状态只在当前进程内存中，进程崩溃即丢失，多实例之间互不可见；
+ * - 需要跨进程/跨重启的可靠任务必须写入租户库 outbox（tenant-data 的
+ *   outbox API），由 `worker-cli` 的 outbox 轮询（至少一次投递）消费，
+ *   处理端必须幂等；
+ * - 不要把本队列当作多实例共享调度器；生产多实例部署时，定时/后台任务
+ *   要么每个实例使用幂等键重复执行，要么进 outbox 由单个 worker 认领。
  */
 export class InMemoryJobQueue implements JobQueue {
 	readonly #jobs = new Map<string, MutableJob>();

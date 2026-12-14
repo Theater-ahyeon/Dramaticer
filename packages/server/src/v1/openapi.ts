@@ -6,6 +6,8 @@ import {
 	V1AuthTokenSchema,
 	V1CreateMemberRequestSchema,
 	V1CreateStoryRequestSchema,
+	V1CreateWebhookEndpointRequestSchema,
+	V1CreatedWebhookEndpointSchema,
 	V1ErrorSchema,
 	V1HealthSchema,
 	V1LoginRequestSchema,
@@ -28,6 +30,10 @@ import {
 	V1UsageEventSchema,
 	V1UsagePageSchema,
 	V1UserSchema,
+	V1WebhookDeliveryPageSchema,
+	V1WebhookDeliverySchema,
+	V1WebhookEndpointPageSchema,
+	V1WebhookEndpointSchema,
 } from "@dramaticer/protocol";
 import { z } from "zod";
 
@@ -76,6 +82,12 @@ const SCHEMAS = {
 	V1RecordUsageRequest: V1RecordUsageRequestSchema,
 	V1AuditEvent: V1AuditEventSchema,
 	V1AuditPage: V1AuditPageSchema,
+	V1WebhookEndpoint: V1WebhookEndpointSchema,
+	V1WebhookEndpointPage: V1WebhookEndpointPageSchema,
+	V1CreatedWebhookEndpoint: V1CreatedWebhookEndpointSchema,
+	V1CreateWebhookEndpointRequest: V1CreateWebhookEndpointRequestSchema,
+	V1WebhookDelivery: V1WebhookDeliverySchema,
+	V1WebhookDeliveryPage: V1WebhookDeliveryPageSchema,
 } as const;
 
 function jsonSchema(schema: z.ZodType): Record<string, unknown> {
@@ -166,6 +178,13 @@ const STORY_ID = {
 
 const ASSET_ID = {
 	name: "assetId",
+	in: "path",
+	required: true,
+	schema: { type: "string", minLength: 1 },
+} as const;
+
+const WEBHOOK_ID = {
+	name: "webhookId",
 	in: "path",
 	required: true,
 	schema: { type: "string", minLength: 1 },
@@ -443,6 +462,41 @@ export function buildOpenApiDocument(
 				get: protectedOperation("列出审计事件", {
 					response: "V1AuditPage",
 					parameters: [ORG_ID, ...CURSOR_PARAMS],
+				}),
+			},
+			"/api/v1/orgs/{orgId}/webhooks": {
+				get: protectedOperation("列出 webhook 订阅", {
+					response: "V1WebhookEndpointPage",
+					parameters: [ORG_ID, ...CURSOR_PARAMS],
+				}),
+				post: protectedOperation("创建 webhook 订阅（密钥仅返回一次）", {
+					body: "V1CreateWebhookEndpointRequest",
+					response: "V1CreatedWebhookEndpoint",
+					responseDescription: "订阅已创建",
+					parameters: [ORG_ID],
+					status: "201",
+					errors: ["400", "401", "403", "404", "503", "500"],
+				}),
+			},
+			"/api/v1/orgs/{orgId}/webhooks/{webhookId}": {
+				get: protectedOperation("读取 webhook 订阅", {
+					response: "V1WebhookEndpoint",
+					parameters: [ORG_ID, WEBHOOK_ID],
+				}),
+				delete: {
+					summary: "停用 webhook 订阅",
+					security: [{ bearerAuth: [] }],
+					parameters: [ORG_ID, WEBHOOK_ID],
+					responses: {
+						"204": { description: "订阅已停用" },
+						...errorResponses("401", "403", "404", "500"),
+					},
+				},
+			},
+			"/api/v1/orgs/{orgId}/webhooks/{webhookId}/deliveries": {
+				get: protectedOperation("列出 webhook 投递记录", {
+					response: "V1WebhookDeliveryPage",
+					parameters: [ORG_ID, WEBHOOK_ID],
 				}),
 			},
 			"/api/v1/metrics": {

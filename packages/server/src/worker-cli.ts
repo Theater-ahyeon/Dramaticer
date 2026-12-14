@@ -9,12 +9,21 @@ import {
 	markOutboxDelivered,
 	rescheduleOutboxEvent,
 } from "@dramaticer/core";
+import {
+	type PgPool,
+	applyControlPlaneMigrations,
+	createPgPoolFromEnv,
+	createPostgresControlPlaneDatabase,
+	createPostgresControlPlaneStore,
+} from "./control-plane/index.js";
 import { runObjectGcPass } from "./jobs/object-gc.js";
 import {
 	OutboxDispatcher,
 	type OutboxDispatcherPort,
 } from "./jobs/outbox-dispatcher.js";
-import { tenantDatabasePaths } from "./jobs/tenant-paths.js";
+import { tenantDatabasePaths, tenantOrgId } from "./jobs/tenant-paths.js";
+import { StoreWebhookTarget } from "./jobs/webhook-store-target.js";
+import type { StoredWebhookPort } from "./jobs/webhook-store-target.js";
 import {
 	WebhookDispatchTarget,
 	type WebhookTargetOptions,
@@ -24,6 +33,15 @@ import {
 	initTelemetryFromEnv,
 } from "./observability/telemetry.js";
 import { createObjectStoreFromEnv } from "./storage/create-from-env.js";
+import {
+	type WebhookSecretCipher,
+	createWebhookSecretCipherFromEnv,
+} from "./webhooks/secret-cipher.js";
+
+export interface StoredWebhookOptions {
+	readonly port: StoredWebhookPort;
+	readonly cipher: WebhookSecretCipher;
+}
 
 export interface OutboxWorkerOptions {
 	readonly dataDir: string;
@@ -35,6 +53,8 @@ export interface OutboxWorkerOptions {
 	readonly now?: () => number;
 	/** 配置后 `kind=webhook` 的事件 POST 到接收方；未配置则按投递失败重试。 */
 	readonly webhook?: WebhookTargetOptions;
+	/** 优先使用控制面持久化订阅（按组织），与环境变量接收方二选一。 */
+	readonly storedWebhook?: StoredWebhookOptions;
 }
 
 export interface OutboxPassResult {
@@ -95,6 +115,14 @@ export async function runOutboxPass(
 		options.webhook === undefined
 			? null
 			: new WebhookDispatchTarget(options.webhook);
+	const storedWebhook =
+		options.storedWebhook === undefined
+			? null
+			: new StoreWebhookTarget({
+					port: options.storedWebhook.port,
+					cipher: options.storedWebhook.cipher,
+					telemetry,
+				});
 	const totals = {
 		tenants: 0,
 		scanned: 0,
@@ -107,11 +135,22 @@ export async function runOutboxPass(
 	for (const path of tenantDatabasePaths(options.dataDir)) {
 		const store = StoryStore.open(path);
 		try {
+			const orgId = tenantOrgId(path);
+			const target =
+				storedWebhook !== null && orgId !== null
+					? {
+							deliver: (event: OutboxEvent) =>
+								event.kind === "webhook"
+									? storedWebhook.deliver(orgId, event)
+									: undefined,
+						}
+					: {
+							deliver: (event: OutboxEvent) =>
+								deliverTenantEvent(event, webhook),
+						};
 			const dispatcher = new OutboxDispatcher({
 				port: tenantOutboxPort(store),
-				target: {
-					deliver: (event) => deliverTenantEvent(event, webhook),
-				},
+				target,
 				telemetry,
 				now,
 				batchSize,
@@ -246,12 +285,51 @@ export function parseWorkerArgs(argv: readonly string[]): WorkerCliOptions {
 	};
 }
 
+async function createStoredWebhookRuntime(telemetry: Telemetry): Promise<{
+	readonly options: StoredWebhookOptions;
+	close(): Promise<void>;
+} | null> {
+	const pool = createPgPoolFromEnv(process.env);
+	const cipher = createWebhookSecretCipherFromEnv(process.env);
+	if (pool === null || cipher === null) {
+		await pool?.end?.();
+		if (pool !== null) {
+			telemetry.log(
+				"warn",
+				"未配置 DRAMATICER_WEBHOOK_SECRET_KEYS，webhook 订阅不可投递",
+			);
+		}
+		return null;
+	}
+	try {
+		const database = createPostgresControlPlaneDatabase(pool);
+		if (process.env.DRAMATICER_DB_MIGRATE !== "off") {
+			await applyControlPlaneMigrations(database);
+		}
+		const store = createPostgresControlPlaneStore(database);
+		telemetry.log("info", "webhook 使用控制面持久化订阅", {
+			source: "postgres",
+		});
+		return {
+			options: { port: store, cipher },
+			close: async () => {
+				await pool.end?.();
+			},
+		};
+	} catch (error) {
+		await pool.end?.();
+		throw error;
+	}
+}
+
 async function runOutboxTask(options: WorkerCliOptions): Promise<void> {
 	const telemetry = initTelemetryFromEnv(process.env);
+	const stored = await createStoredWebhookRuntime(telemetry);
 	telemetry.log("info", "outbox worker 启动", {
 		dataDir: options.dataDir,
 		once: options.once,
 		intervalMs: options.intervalMs,
+		webhookSource: stored === null ? "env" : "store",
 	});
 	let stopping = false;
 	const stop = (): void => {
@@ -267,12 +345,14 @@ async function runOutboxTask(options: WorkerCliOptions): Promise<void> {
 				maxAttempts: options.maxAttempts,
 				telemetry,
 				...(options.webhook === null ? {} : { webhook: options.webhook }),
+				...(stored === null ? {} : { storedWebhook: stored.options }),
 			});
 			telemetry.log("info", "outbox 扫描完成", { ...result });
 			if (options.once) break;
 			await waitForInterval(options.intervalMs, () => stopping);
 		} while (!stopping);
 	} finally {
+		await stored?.close();
 		await telemetry.close();
 	}
 }

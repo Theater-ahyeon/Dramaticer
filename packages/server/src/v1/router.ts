@@ -1,8 +1,10 @@
+import { randomBytes, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { URL } from "node:url";
+import { URL } from "node:url";
 import {
 	V1CreateMemberRequestSchema,
 	V1CreateStoryRequestSchema,
+	V1CreateWebhookEndpointRequestSchema,
 	type V1Error,
 	V1HealthSchema,
 	V1LoginRequestSchema,
@@ -13,6 +15,7 @@ import {
 	V1UpdateOrgRequestSchema,
 	V1UpdateStoryRequestSchema,
 	type V1User,
+	type V1WebhookEndpoint,
 } from "@dramaticer/protocol";
 import type { z } from "zod";
 import {
@@ -20,6 +23,7 @@ import {
 	ControlPlaneError,
 	type ControlPlanePermission,
 	type OrgContext,
+	type WebhookEndpointRecord,
 } from "../control-plane/index.js";
 import {
 	HttpError,
@@ -728,6 +732,183 @@ async function handleAsset(
 	}
 }
 
+function publicWebhookEndpoint(
+	endpoint: WebhookEndpointRecord,
+): V1WebhookEndpoint {
+	return {
+		id: endpoint.id,
+		orgId: endpoint.orgId,
+		url: endpoint.url,
+		enabled: endpoint.enabled,
+		secretLast4: endpoint.secretLast4,
+		createdAt: endpoint.createdAt,
+		updatedAt: endpoint.updatedAt,
+	};
+}
+
+function assertWebhookUrl(raw: string): string {
+	let parsed: URL;
+	try {
+		parsed = new URL(raw);
+	} catch {
+		throw new V1HttpError(400, "bad_request", "webhook 地址不是合法 URL");
+	}
+	if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+		throw new V1HttpError(400, "bad_request", "webhook 地址仅支持 http/https");
+	}
+	if (parsed.username.length > 0 || parsed.password.length > 0) {
+		throw new V1HttpError(400, "bad_request", "webhook 地址不能包含凭据");
+	}
+	return parsed.toString();
+}
+
+async function handleWebhooks(ctx: RouteContext, orgId: string): Promise<void> {
+	if (methodIs(ctx.method, ["GET"])) {
+		await requireOrg(ctx, orgId, "webhook:read");
+		const limit = parseLimit(ctx.url, 50, 200);
+		const cursor = parseCursor(ctx.url);
+		const all = await ctx.runtime.store.listWebhookEndpoints(orgId, {
+			includeDisabled: true,
+		});
+		const filtered = all.filter((endpoint) =>
+			isAfterCursor({ createdAt: endpoint.createdAt, id: endpoint.id }, cursor),
+		);
+		const page = filtered.slice(0, limit);
+		const last = page[page.length - 1];
+		sendV1Json(
+			ctx.res,
+			200,
+			{
+				items: page.map(publicWebhookEndpoint),
+				nextCursor:
+					filtered.length > limit && last !== undefined
+						? encodeCursor(last.createdAt, last.id)
+						: null,
+			},
+			ctx.requestId,
+		);
+		return;
+	}
+	if (methodIs(ctx.method, ["POST"])) {
+		const current = await requireOrg(ctx, orgId, "webhook:write");
+		const cipher = ctx.runtime.webhookSecrets;
+		if (cipher === null) {
+			throw new V1HttpError(
+				503,
+				"internal",
+				"webhook 密钥加密未配置（DRAMATICER_WEBHOOK_SECRET_KEYS）",
+			);
+		}
+		const body = parseBody(
+			V1CreateWebhookEndpointRequestSchema,
+			await readBody(ctx.req, ctx.runtime),
+		);
+		const url = assertWebhookUrl(body.url);
+		const endpointId = randomUUID();
+		const secret = body.secret ?? randomBytes(32).toString("base64url");
+		const encrypted = cipher.encrypt(secret, { orgId, endpointId });
+		const endpoint = await ctx.runtime.store.createWebhookEndpoint({
+			id: endpointId,
+			orgId,
+			url,
+			secretCiphertext: encrypted.ciphertext,
+			secretKeyId: encrypted.keyId,
+			secretLast4: encrypted.last4,
+		});
+		await ctx.runtime.store.appendAudit({
+			orgId,
+			actorUserId: current.auth.user.id,
+			actorType: "user",
+			action: "webhook.endpoint.create",
+			targetType: "webhook_endpoint",
+			targetId: endpoint.id,
+			requestId: ctx.requestId,
+		});
+		ctx.runtime.telemetry.log("info", "webhook 订阅创建", {
+			orgId,
+			endpointId: endpoint.id,
+			requestId: ctx.requestId,
+		});
+		sendV1Json(
+			ctx.res,
+			201,
+			{ ...publicWebhookEndpoint(endpoint), secret },
+			ctx.requestId,
+		);
+		return;
+	}
+	rejectMethod(ctx.method, ["GET", "POST"]);
+}
+
+async function handleWebhook(
+	ctx: RouteContext,
+	orgId: string,
+	endpointId: string,
+): Promise<void> {
+	if (methodIs(ctx.method, ["GET"])) {
+		await requireOrg(ctx, orgId, "webhook:read");
+		const endpoint = await ctx.runtime.store.getWebhookEndpoint(
+			orgId,
+			endpointId,
+		);
+		if (endpoint === null) {
+			throw new V1HttpError(404, "not_found", "webhook 订阅不存在");
+		}
+		sendV1Json(ctx.res, 200, publicWebhookEndpoint(endpoint), ctx.requestId);
+		return;
+	}
+	if (methodIs(ctx.method, ["DELETE"])) {
+		const current = await requireOrg(ctx, orgId, "webhook:write");
+		const endpoint = await ctx.runtime.store.disableWebhookEndpoint(
+			orgId,
+			endpointId,
+		);
+		if (endpoint === null) {
+			throw new V1HttpError(404, "not_found", "webhook 订阅不存在");
+		}
+		await ctx.runtime.store.appendAudit({
+			orgId,
+			actorUserId: current.auth.user.id,
+			actorType: "user",
+			action: "webhook.endpoint.disable",
+			targetType: "webhook_endpoint",
+			targetId: endpoint.id,
+			requestId: ctx.requestId,
+		});
+		ctx.runtime.telemetry.log("info", "webhook 订阅停用", {
+			orgId,
+			endpointId: endpoint.id,
+			requestId: ctx.requestId,
+		});
+		sendEmpty(ctx.res, 204, { "X-Request-Id": ctx.requestId });
+		return;
+	}
+	rejectMethod(ctx.method, ["GET", "DELETE"]);
+}
+
+async function handleWebhookDeliveries(
+	ctx: RouteContext,
+	orgId: string,
+	endpointId: string,
+): Promise<void> {
+	if (!methodIs(ctx.method, ["GET"])) rejectMethod(ctx.method, ["GET"]);
+	await requireOrg(ctx, orgId, "webhook:read");
+	const endpoint = await ctx.runtime.store.getWebhookEndpoint(
+		orgId,
+		endpointId,
+	);
+	if (endpoint === null) {
+		throw new V1HttpError(404, "not_found", "webhook 订阅不存在");
+	}
+	const limit = parseLimit(ctx.url, 50, 200);
+	const items = await ctx.runtime.store.listWebhookDeliveries(
+		orgId,
+		endpointId,
+		{ limit },
+	);
+	sendV1Json(ctx.res, 200, { items, nextCursor: null }, ctx.requestId);
+}
+
 async function handleTenant(ctx: RouteContext, orgId: string): Promise<void> {
 	if (!methodIs(ctx.method, ["GET"])) rejectMethod(ctx.method, ["GET"]);
 	await requireOrg(ctx, orgId, "tenant:read");
@@ -1036,6 +1217,20 @@ async function route(ctx: RouteContext): Promise<void> {
 		if (third === "audit") {
 			await handleAudit(ctx, orgId);
 			return;
+		}
+		if (third === "webhooks") {
+			if (fourth === undefined) {
+				await handleWebhooks(ctx, orgId);
+				return;
+			}
+			if (fifth === undefined) {
+				await handleWebhook(ctx, orgId, fourth);
+				return;
+			}
+			if (fifth === "deliveries") {
+				await handleWebhookDeliveries(ctx, orgId, fourth);
+				return;
+			}
 		}
 	}
 	throw new V1HttpError(404, "not_found", "没有这个接口");

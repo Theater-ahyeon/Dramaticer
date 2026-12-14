@@ -1,6 +1,11 @@
 import { join, resolve } from "node:path";
 import { ControlPlaneError } from "./auth.js";
-import type { ControlPlaneStore, OrgRecord, TenantRecord } from "./types.js";
+import type {
+	ControlPlaneStore,
+	OrgRecord,
+	TenantRecord,
+	TenantWriterLease,
+} from "./types.js";
 
 export interface TenantBinding {
 	readonly org: OrgRecord;
@@ -62,5 +67,40 @@ export class ControlPlaneTenantResolver {
 			tenant,
 			databasePath: join(this.#dataDir, "tenants", safeOrgId, "story.sqlite"),
 		};
+	}
+
+	/**
+	 * 申请租户库单写者租约。多实例共享同一租户 SQLite 时，只有拿到租约的
+	 * 实例可以打开数据库；其余实例收到明确拒绝而不是静默双写。
+	 */
+	async acquireWriter(
+		orgId: string,
+		ownerId: string,
+		ttlMs: number,
+	): Promise<TenantWriterLease | null> {
+		const safeOrgId = assertSafeSegment(orgId);
+		return this.#store.acquireTenantWriterLease(safeOrgId, ownerId, ttlMs);
+	}
+
+	async renewWriter(
+		orgId: string,
+		ownerId: string,
+		fencingToken: number,
+		ttlMs: number,
+	): Promise<TenantWriterLease | null> {
+		return this.#store.renewTenantWriterLease(
+			orgId,
+			ownerId,
+			fencingToken,
+			ttlMs,
+		);
+	}
+
+	async releaseWriter(
+		orgId: string,
+		ownerId: string,
+		fencingToken: number,
+	): Promise<void> {
+		await this.#store.releaseTenantWriterLease(orgId, ownerId, fencingToken);
 	}
 }

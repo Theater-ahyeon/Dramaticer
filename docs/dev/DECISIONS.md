@@ -2763,3 +2763,8 @@
 - **背景**：终态控制面需要多实例共享登录限流与幂等键；v1 路由作为唯一 HTTP 入口集中处理 26 个操作，新增存储用量与配额后单文件 1102 行；core 新增租户存储/GC API 使 `store/` 行数增长。
 - **决定**：① `packages/server` 以 `pg` 连接控制面 Postgres，`pg-mem` 仅用于离线真实 SQL 测试（均登记 I3）；② 保留 `v1/router.ts` 作为路由/分发组合根，不拆分处理器（拆分会在 handler 与 dispatch 间引入更多跨文件上下文），以 `scripts/gate-baseline.json` 重锁其 1102 行上限并吸收前序终态提交造成的既有行数漂移；③ 同一基线重锁 core `store/` 与 `index.ts` 的租户平台 API 导出增长，后续只允许下降或持平。
 - **影响**：G3 仍是单调棘轮（不得再增）；G9 维持 0；路由集中在单一文件，审阅 v1 鉴权与租户边界时无需跨文件追踪。
+
+## ADR-0181：webhook 密钥信封加密、租户单写者租约与跨进程队列边界（2026-12-14）
+- **背景**：webhook 订阅需要持久化接收方 secret，而控制面数据库可能泄露；多实例共享同一租户 SQLite 会双写；内存 JobQueue 常被误当作多实例调度器；并发上传可能同时通过配额检查。
+- **决定**：① webhook secret 用 AES-256-GCM 信封加密后落库，AAD 绑定 `orgId+endpointId`，主密钥仅从 `DRAMATICER_WEBHOOK_SECRET_KEYS`（首键加密、其余解密）注入，库内只存密文/keyId/last4，轮换靠多键共存；创建时明文只返回一次。② 租户库写入前通过控制面 `tenant_databases` 的 lease 列申请单写者租约（30s TTL、1/3 周期续约、fencing token），拿不到租约的实例返回 503 而不是并发打开 SQLite；关闭时释放租赁。③ 配额检查移入 `BEGIN IMMEDIATE` 写事务内，与对象引用插入原子化，跨进程也不超限。④ 明确 `InMemoryJobQueue` 仅进程内，跨进程可靠任务走租户库 outbox + `worker-cli`；⑤ v1 运行时 `close()` 幂等，宿主停机时统一关闭注入与懒创建的运行时（含连接池）。
+- **影响**：控制面新增 webhook 表（migration 3）与租约列使用；`pg-store.ts`、`v1/router.ts` 行数增长，按 G3 重锁基线；后续只允许下降或持平。

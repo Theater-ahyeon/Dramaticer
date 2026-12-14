@@ -41,6 +41,7 @@ import {
 	prepareImportedCardMediaFile,
 } from "./story-media.js";
 import type { TurnCoordinator } from "./turns.js";
+import { closeDefaultV1Runtimes } from "./v1/default-runtime.js";
 import type { V1Runtime } from "./v1/runtime.js";
 
 /** 角色卡以 base64 JSON 上传，这个上限要能装下一张卡。 */
@@ -299,6 +300,7 @@ export async function closeServerResources(input: {
 	readonly scopeManager: StoryRuntimeManager;
 	readonly server: http.Server;
 	readonly store: StoryStore;
+	readonly v1Runtime?: V1Runtime | null;
 }): Promise<void> {
 	input.loginRateLimiter.clear();
 	await input.lanAccess.close();
@@ -325,6 +327,8 @@ export async function closeServerResources(input: {
 		}
 	}
 	input.store.close();
+	await input.v1Runtime?.close();
+	await closeDefaultV1Runtimes();
 }
 
 const CHANNELS_ENV_VERSIONS = new WeakMap<object, number>();
