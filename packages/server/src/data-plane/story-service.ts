@@ -6,9 +6,11 @@ import {
 	StoryStore,
 	appendStoryAudit,
 	attachStoryAsset,
+	findObjectRefBySha,
 	findStoryAsset,
 	listStoryAssets,
 	listStoryAudit,
+	tenantStorageUsage,
 	upsertObjectRef,
 } from "@dramaticer/core";
 import { ControlPlaneError } from "../control-plane/auth.js";
@@ -27,6 +29,8 @@ export interface TenantStoryServiceOptions {
 	readonly objects: ObjectStore;
 	/** 同时打开的租户库上限；超出时关闭最早打开的一个。 */
 	readonly maxOpenTenants?: number;
+	/** 租户对象总字节上限；0 表示不限制。 */
+	readonly maxStorageBytes?: number;
 }
 
 export interface StoryAsset {
@@ -81,12 +85,14 @@ export class TenantStoryService {
 	readonly #tenants: TenantStoryServiceOptions["tenants"];
 	readonly #objects: ObjectStore;
 	readonly #maxOpenTenants: number;
+	readonly #maxStorageBytes: number;
 	readonly #stores = new Map<string, StoryStore>();
 
 	constructor(options: TenantStoryServiceOptions) {
 		this.#tenants = options.tenants;
 		this.#objects = options.objects;
 		this.#maxOpenTenants = Math.max(1, options.maxOpenTenants ?? 16);
+		this.#maxStorageBytes = Math.max(0, options.maxStorageBytes ?? 0);
 	}
 
 	async #storeFor(orgId: string): Promise<StoryStore> {
@@ -204,6 +210,20 @@ export class TenantStoryService {
 			throw new ControlPlaneError(404, "not_found", "故事不存在");
 		}
 		const sha256 = createHash("sha256").update(body).digest("hex");
+		const existingRef = store.uow.run((ports) =>
+			findObjectRefBySha(ports.sqlite, sha256),
+		);
+		if (existingRef === null && this.#maxStorageBytes > 0) {
+			const usage = store.uow.run((ports) => tenantStorageUsage(ports.sqlite));
+			if (usage.bytes + body.byteLength > this.#maxStorageBytes) {
+				throw new ControlPlaneError(
+					409,
+					"quota_exceeded",
+					"租户对象存储配额已用尽",
+					{ usedBytes: usage.bytes, limitBytes: this.#maxStorageBytes },
+				);
+			}
+		}
 		const storageKey = `tenants/${orgId}/stories/${storyId}/assets/${sha256}`;
 		const stored = await this.#objects.put(storageKey, body, {
 			contentType: mime,

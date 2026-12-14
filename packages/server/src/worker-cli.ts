@@ -1,5 +1,4 @@
-import { existsSync, readdirSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
 	type OutboxEvent,
@@ -10,10 +9,12 @@ import {
 	markOutboxDelivered,
 	rescheduleOutboxEvent,
 } from "@dramaticer/core";
+import { runObjectGcPass } from "./jobs/object-gc.js";
 import {
 	OutboxDispatcher,
 	type OutboxDispatcherPort,
 } from "./jobs/outbox-dispatcher.js";
+import { tenantDatabasePaths } from "./jobs/tenant-paths.js";
 import {
 	WebhookDispatchTarget,
 	type WebhookTargetOptions,
@@ -22,6 +23,7 @@ import {
 	type Telemetry,
 	initTelemetryFromEnv,
 } from "./observability/telemetry.js";
+import { createObjectStoreFromEnv } from "./storage/create-from-env.js";
 
 export interface OutboxWorkerOptions {
 	readonly dataDir: string;
@@ -42,18 +44,6 @@ export interface OutboxPassResult {
 	readonly retried: number;
 	readonly deadLettered: number;
 	readonly skipped: number;
-}
-
-function tenantDatabasePaths(dataDir: string): readonly string[] {
-	const tenantsDir = join(dataDir, "tenants");
-	if (!existsSync(tenantsDir)) return [];
-	const paths: string[] = [];
-	for (const entry of readdirSync(tenantsDir, { withFileTypes: true })) {
-		if (!entry.isDirectory()) continue;
-		const path = join(tenantsDir, entry.name, "story.sqlite");
-		if (existsSync(path)) paths.push(path);
-	}
-	return paths;
 }
 
 /** 把租户库的 outbox API 包成派发器端口；claim 防止多 worker 重复投递。 */
@@ -144,21 +134,34 @@ export async function runOutboxPass(
 	return totals;
 }
 
+export type WorkerTask = "outbox" | "gc";
+
 export interface WorkerCliOptions {
 	readonly dataDir: string;
+	readonly task: WorkerTask;
 	readonly once: boolean;
 	readonly intervalMs: number;
 	readonly leaseMs: number;
 	readonly maxAttempts: number;
 	readonly webhook: WebhookTargetOptions | null;
+	readonly gcGraceMs: number;
+	readonly gcBatchSize: number;
+	readonly objectStoreKind: "local" | "s3";
 }
+
+const DEFAULT_GC_GRACE_MS = 24 * 60 * 60 * 1_000;
 
 export function parseWorkerArgs(argv: readonly string[]): WorkerCliOptions {
 	let dataDir = process.env.DRAMATICER_DATA_DIR ?? "";
+	let task: WorkerTask = "outbox";
 	let once = false;
 	let intervalMs = 5_000;
 	let leaseMs = 60_000;
 	let maxAttempts = 5;
+	let gcGraceMs = Number(
+		process.env.DRAMATICER_OBJECT_GC_GRACE_MS ?? DEFAULT_GC_GRACE_MS,
+	);
+	let gcBatchSize = 100;
 	for (let index = 0; index < argv.length; index += 1) {
 		const arg = argv[index];
 		const next = (): string => {
@@ -168,13 +171,21 @@ export function parseWorkerArgs(argv: readonly string[]): WorkerCliOptions {
 			return value;
 		};
 		if (arg === "--data-dir") dataDir = next();
-		else if (arg === "--once") once = true;
+		else if (arg === "--task") {
+			const value = next();
+			if (value !== "outbox" && value !== "gc") {
+				throw new Error("--task 只能是 outbox 或 gc");
+			}
+			task = value;
+		} else if (arg === "--once") once = true;
 		else if (arg === "--interval-ms") intervalMs = Number(next());
 		else if (arg === "--lease-ms") leaseMs = Number(next());
 		else if (arg === "--max-attempts") maxAttempts = Number(next());
+		else if (arg === "--gc-grace-ms") gcGraceMs = Number(next());
+		else if (arg === "--gc-batch-size") gcBatchSize = Number(next());
 		else if (arg === "--help" || arg === "-h") {
 			throw new Error(
-				"用法：dramaticer-worker --data-dir <dir> [--once] [--interval-ms 5000] [--lease-ms 60000] [--max-attempts 5]",
+				"用法：dramaticer-worker --data-dir <dir> [--task outbox|gc] [--once] [--interval-ms 5000] [--lease-ms 60000] [--max-attempts 5] [--gc-grace-ms 86400000] [--gc-batch-size 100]",
 			);
 		} else {
 			throw new Error(`未知参数：${arg}`);
@@ -192,35 +203,50 @@ export function parseWorkerArgs(argv: readonly string[]): WorkerCliOptions {
 	if (!Number.isInteger(maxAttempts) || maxAttempts < 1) {
 		throw new Error("--max-attempts 必须是 >= 1 的整数");
 	}
+	if (!Number.isSafeInteger(gcGraceMs) || gcGraceMs < 0) {
+		throw new Error("--gc-grace-ms 必须是非负整数");
+	}
+	if (!Number.isInteger(gcBatchSize) || gcBatchSize < 1) {
+		throw new Error("--gc-batch-size 必须是 >= 1 的整数");
+	}
 	const webhookUrl = process.env.DRAMATICER_WEBHOOK_URL;
 	const webhookSecret = process.env.DRAMATICER_WEBHOOK_SECRET;
-	if ((webhookUrl === undefined) !== (webhookSecret === undefined)) {
-		throw new Error(
-			"DRAMATICER_WEBHOOK_URL 与 DRAMATICER_WEBHOOK_SECRET 必须同时设置",
-		);
+	let webhook: WebhookTargetOptions | null = null;
+	if (task === "outbox") {
+		if ((webhookUrl === undefined) !== (webhookSecret === undefined)) {
+			throw new Error(
+				"DRAMATICER_WEBHOOK_URL 与 DRAMATICER_WEBHOOK_SECRET 必须同时设置",
+			);
+		}
+		webhook =
+			webhookUrl === undefined || webhookSecret === undefined
+				? null
+				: {
+						endpoints: [{ url: webhookUrl, secret: webhookSecret }],
+						outbound: {
+							allowPrivateNetworks:
+								process.env.DRAMATICER_WEBHOOK_ALLOW_PRIVATE === "true",
+						},
+					};
 	}
-	const webhook =
-		webhookUrl === undefined || webhookSecret === undefined
-			? null
-			: {
-					endpoints: [{ url: webhookUrl, secret: webhookSecret }],
-					outbound: {
-						allowPrivateNetworks:
-							process.env.DRAMATICER_WEBHOOK_ALLOW_PRIVATE === "true",
-					},
-				};
 	return {
 		dataDir: resolve(dataDir),
+		task,
 		once,
 		intervalMs,
 		leaseMs,
 		maxAttempts,
 		webhook,
+		gcGraceMs,
+		gcBatchSize,
+		objectStoreKind:
+			process.env.DRAMATICER_OBJECT_STORE?.toLowerCase() === "s3"
+				? "s3"
+				: "local",
 	};
 }
 
-async function main(): Promise<void> {
-	const options = parseWorkerArgs(process.argv.slice(2));
+async function runOutboxTask(options: WorkerCliOptions): Promise<void> {
 	const telemetry = initTelemetryFromEnv(process.env);
 	telemetry.log("info", "outbox worker 启动", {
 		dataDir: options.dataDir,
@@ -244,14 +270,67 @@ async function main(): Promise<void> {
 			});
 			telemetry.log("info", "outbox 扫描完成", { ...result });
 			if (options.once) break;
-			const deadline = Date.now() + options.intervalMs;
-			while (!stopping && Date.now() < deadline) {
-				await new Promise((resolveSleep) => setTimeout(resolveSleep, 100));
-			}
+			await waitForInterval(options.intervalMs, () => stopping);
 		} while (!stopping);
 	} finally {
 		await telemetry.close();
 	}
+}
+
+async function runGcTask(options: WorkerCliOptions): Promise<void> {
+	const telemetry = initTelemetryFromEnv(process.env);
+	const objects = createObjectStoreFromEnv(
+		options.objectStoreKind,
+		process.env,
+		options.dataDir,
+	);
+	telemetry.log("info", "对象 GC worker 启动", {
+		dataDir: options.dataDir,
+		once: options.once,
+		intervalMs: options.intervalMs,
+		graceMs: options.gcGraceMs,
+	});
+	let stopping = false;
+	const stop = (): void => {
+		stopping = true;
+	};
+	process.once("SIGINT", stop);
+	process.once("SIGTERM", stop);
+	try {
+		do {
+			const result = await runObjectGcPass({
+				dataDir: options.dataDir,
+				objects,
+				graceMs: options.gcGraceMs,
+				batchSize: options.gcBatchSize,
+				telemetry,
+			});
+			telemetry.log("info", "对象 GC 扫描完成", { ...result });
+			if (options.once) break;
+			await waitForInterval(options.intervalMs, () => stopping);
+		} while (!stopping);
+	} finally {
+		await telemetry.close();
+	}
+}
+
+async function waitForInterval(
+	intervalMs: number,
+	stopped: () => boolean,
+): Promise<void> {
+	const deadline = Date.now() + intervalMs;
+	while (!stopped() && Date.now() < deadline) {
+		await new Promise((resolveSleep) => setTimeout(resolveSleep, 100));
+	}
+}
+
+async function main(): Promise<void> {
+	const options = parseWorkerArgs(process.argv.slice(2));
+	if (options.task === "gc") {
+		await runGcTask(options);
+		return;
+	}
+	await runOutboxTask(options);
 }
 
 const entry = process.argv[1];

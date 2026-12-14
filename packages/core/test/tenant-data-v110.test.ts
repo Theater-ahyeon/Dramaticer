@@ -8,8 +8,10 @@ import {
 	appendStoryAudit,
 	attachStoryAsset,
 	claimOutboxEvent,
+	deleteObjectRef,
 	findObjectRefBySha,
 	findStoryAsset,
+	listOrphanObjectRefs,
 	listPendingOutboxEvents,
 	listStoryAssets,
 	listStoryAudit,
@@ -18,6 +20,7 @@ import {
 	markOutboxDelivered,
 	readTenantMeta,
 	rescheduleOutboxEvent,
+	tenantStorageUsage,
 	upsertObjectRef,
 	writeTenantMeta,
 } from "../src/index.js";
@@ -276,6 +279,68 @@ describe("v110 租户平台表", () => {
 					"2026-01-02T00:00:00.000Z",
 				),
 			).toBe(false);
+		});
+	});
+
+	it("对象用量统计与孤儿引用回收", () => {
+		const { store } = openStore();
+		store.uow.run((ports) => {
+			const orphanOld = upsertObjectRef(ports.sqlite, {
+				sha256: "orphan-old",
+				sizeBytes: 10,
+				mime: "image/png",
+				storageKey: "objects/orphan-old",
+				id: "ref-orphan-old",
+				createdAt: "2026-01-01T00:00:00.000Z",
+			});
+			const attached = upsertObjectRef(ports.sqlite, {
+				sha256: "attached",
+				sizeBytes: 20,
+				mime: "image/png",
+				storageKey: "objects/attached",
+				id: "ref-attached",
+				createdAt: "2026-01-02T00:00:00.000Z",
+			});
+			upsertObjectRef(ports.sqlite, {
+				sha256: "orphan-new",
+				sizeBytes: 30,
+				mime: "image/png",
+				storageKey: "objects/orphan-new",
+				id: "ref-orphan-new",
+				createdAt: "2026-03-01T00:00:00.000Z",
+			});
+			attachStoryAsset(ports.sqlite, {
+				storyId: "story-1",
+				objectRefId: attached.id,
+				createdAt: "2026-01-02T00:00:00.000Z",
+			});
+
+			expect(tenantStorageUsage(ports.sqlite)).toEqual({
+				bytes: 60,
+				objects: 3,
+			});
+			expect(
+				listOrphanObjectRefs(ports.sqlite, {
+					olderThan: "2026-02-01T00:00:00.000Z",
+				}).map((ref) => ref.id),
+			).toEqual([orphanOld.id]);
+			expect(
+				listOrphanObjectRefs(ports.sqlite, {
+					olderThan: "2026-01-01T00:00:00.000Z",
+				}).map((ref) => ref.id),
+			).toEqual([orphanOld.id]);
+
+			expect(deleteObjectRef(ports.sqlite, orphanOld.id)).toBe(true);
+			expect(deleteObjectRef(ports.sqlite, orphanOld.id)).toBe(false);
+			expect(tenantStorageUsage(ports.sqlite)).toEqual({
+				bytes: 50,
+				objects: 2,
+			});
+			expect(
+				listOrphanObjectRefs(ports.sqlite, {
+					olderThan: "2026-04-01T00:00:00.000Z",
+				}).map((ref) => ref.id),
+			).toEqual(["ref-orphan-new"]);
 		});
 	});
 
