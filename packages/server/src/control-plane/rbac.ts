@@ -6,6 +6,7 @@ export const CONTROL_PLANE_PERMISSIONS = [
 	"member:read",
 	"member:write",
 	"tenant:read",
+	"story:read",
 	"story:write",
 	"usage:read",
 	"usage:write",
@@ -28,6 +29,7 @@ const ROLE_PERMISSIONS: Readonly<
 		"member:read",
 		"member:write",
 		"tenant:read",
+		"story:read",
 		"story:write",
 		"usage:read",
 		"usage:write",
@@ -38,11 +40,12 @@ const ROLE_PERMISSIONS: Readonly<
 	editor: new Set([
 		"org:read",
 		"tenant:read",
+		"story:read",
 		"story:write",
 		"usage:read",
 		"plugin:read",
 	]),
-	viewer: new Set(["org:read", "usage:read", "plugin:read"]),
+	viewer: new Set(["org:read", "story:read", "usage:read", "plugin:read"]),
 	billing: new Set(["org:read", "usage:read", "billing:read", "billing:write"]),
 };
 

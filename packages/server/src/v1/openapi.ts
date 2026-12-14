@@ -3,6 +3,7 @@ import {
 	V1AuditPageSchema,
 	V1AuthTokenSchema,
 	V1CreateMemberRequestSchema,
+	V1CreateStoryRequestSchema,
 	V1ErrorSchema,
 	V1HealthSchema,
 	V1LoginRequestSchema,
@@ -14,9 +15,13 @@ import {
 	V1ReadySchema,
 	V1RecordUsageRequestSchema,
 	V1RegisterRequestSchema,
+	V1StoryAuditPageSchema,
+	V1StoryPageSchema,
+	V1StorySchema,
 	V1TenantRecordSchema,
 	V1UpdateMemberRequestSchema,
 	V1UpdateOrgRequestSchema,
+	V1UpdateStoryRequestSchema,
 	V1UsageEventSchema,
 	V1UsagePageSchema,
 	V1UserSchema,
@@ -54,6 +59,11 @@ const SCHEMAS = {
 	V1UpdateOrgRequest: V1UpdateOrgRequestSchema,
 	V1Membership: V1MembershipSchema,
 	V1MemberPage: V1MemberPageSchema,
+	V1Story: V1StorySchema,
+	V1StoryPage: V1StoryPageSchema,
+	V1StoryAuditPage: V1StoryAuditPageSchema,
+	V1CreateStoryRequest: V1CreateStoryRequestSchema,
+	V1UpdateStoryRequest: V1UpdateStoryRequestSchema,
 	V1TenantRecord: V1TenantRecordSchema,
 	V1UsageEvent: V1UsageEventSchema,
 	V1UsagePage: V1UsagePageSchema,
@@ -105,6 +115,7 @@ function protectedOperation(
 		readonly responseDescription?: string;
 		readonly errors?: readonly string[];
 		readonly parameters?: readonly unknown[];
+		readonly status?: string;
 	} = {},
 ) {
 	return {
@@ -115,7 +126,7 @@ function protectedOperation(
 			: { parameters: options.parameters }),
 		...(options.body === undefined ? {} : { requestBody: body(options.body) }),
 		responses: {
-			"200": jsonResponse(
+			[options.status ?? "200"]: jsonResponse(
 				options.response ?? "V1Me",
 				options.responseDescription ?? "成功",
 			),
@@ -135,6 +146,13 @@ const ORG_ID = {
 
 const USER_ID = {
 	name: "userId",
+	in: "path",
+	required: true,
+	schema: { type: "string", minLength: 1 },
+} as const;
+
+const STORY_ID = {
+	name: "storyId",
 	in: "path",
 	required: true,
 	schema: { type: "string", minLength: 1 },
@@ -292,6 +310,61 @@ export function buildOpenApiDocument(
 					response: "V1TenantRecord",
 					parameters: [ORG_ID],
 					errors: ["401", "403", "404", "503", "500"],
+				}),
+			},
+			"/api/v1/orgs/{orgId}/stories": {
+				get: protectedOperation("列出故事", {
+					response: "V1StoryPage",
+					parameters: [ORG_ID, ...CURSOR_PARAMS],
+				}),
+				post: protectedOperation("创建故事", {
+					body: "V1CreateStoryRequest",
+					response: "V1Story",
+					responseDescription: "故事已创建",
+					parameters: [ORG_ID],
+					status: "201",
+					errors: ["400", "401", "403", "404", "503", "500"],
+				}),
+			},
+			"/api/v1/orgs/{orgId}/stories/{storyId}": {
+				get: {
+					...protectedOperation("读取故事", {
+						response: "V1Story",
+						parameters: [ORG_ID, STORY_ID],
+					}),
+					responses: {
+						"200": {
+							...jsonResponse("V1Story", "故事"),
+							headers: {
+								ETag: {
+									schema: { type: "string" },
+									description: "用于 If-Match",
+								},
+							},
+						},
+						...errorResponses("401", "403", "404", "503", "500"),
+					},
+				},
+				patch: protectedOperation("重命名故事（If-Match 必填）", {
+					body: "V1UpdateStoryRequest",
+					response: "V1Story",
+					parameters: [ORG_ID, STORY_ID],
+					errors: ["400", "401", "403", "404", "412", "428", "503", "500"],
+				}),
+				delete: {
+					summary: "归档故事",
+					security: [{ bearerAuth: [] }],
+					parameters: [ORG_ID, STORY_ID],
+					responses: {
+						"204": { description: "故事已归档" },
+						...errorResponses("401", "403", "404", "503", "500"),
+					},
+				},
+			},
+			"/api/v1/orgs/{orgId}/stories/{storyId}/audit": {
+				get: protectedOperation("故事审计", {
+					response: "V1StoryAuditPage",
+					parameters: [ORG_ID, STORY_ID, ...CURSOR_PARAMS],
 				}),
 			},
 			"/api/v1/orgs/{orgId}/usage": {

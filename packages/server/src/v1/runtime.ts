@@ -10,6 +10,7 @@ import {
 	createInMemoryControlPlaneStore,
 	createTokenSigner,
 } from "../control-plane/index.js";
+import { TenantStoryService } from "../data-plane/story-service.js";
 import { InMemoryJobQueue, type JobQueue } from "../jobs/queue.js";
 import {
 	type Telemetry,
@@ -47,6 +48,7 @@ export interface V1Runtime {
 	readonly store: ControlPlaneStore;
 	readonly auth: ControlPlaneAuth;
 	readonly tenants: ControlPlaneTenantResolver;
+	readonly stories: TenantStoryService;
 	readonly objects: ObjectStore;
 	readonly telemetry: Telemetry;
 	readonly queue: JobQueue;
@@ -117,6 +119,7 @@ export function createV1Runtime(options: V1RuntimeOptions): V1Runtime {
 	});
 	const auth = new ControlPlaneAuth({ store, signer, now });
 	const tenants = new ControlPlaneTenantResolver({ store, dataDir });
+	const stories = new TenantStoryService({ tenants });
 	const objectKind =
 		options.objectStoreKind ??
 		(env.DRAMATICER_OBJECT_STORE?.toLowerCase() === "s3" ? "s3" : "local");
@@ -142,6 +145,7 @@ export function createV1Runtime(options: V1RuntimeOptions): V1Runtime {
 		store,
 		auth,
 		tenants,
+		stories,
 		objects,
 		telemetry,
 		queue,
@@ -185,6 +189,7 @@ export function createV1Runtime(options: V1RuntimeOptions): V1Runtime {
 			};
 		},
 		async close(): Promise<void> {
+			stories.close();
 			await telemetry.close();
 			queue.close();
 		},

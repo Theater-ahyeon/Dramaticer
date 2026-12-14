@@ -2,6 +2,7 @@ export * from "./auth.js";
 export * from "./background.js";
 export * from "./config.js";
 export * from "./control-plane/index.js";
+export * from "./data-plane/story-service.js";
 export * from "./http.js";
 export * from "./jobs/outbox-dispatcher.js";
 export * from "./jobs/queue.js";
