@@ -6,7 +6,8 @@
 	"main": "./dist/index.js",
 	"types": "./dist/index.d.ts",
 	"bin": {
-		"dramaticer-serve": "./dist/cli.js"
+		"dramaticer-serve": "./dist/cli.js",
+		"dramaticer-worker": "./dist/worker-cli.js"
 	},
 	"exports": {
 		".": {
@@ -17,7 +18,8 @@
 	},
 	"scripts": {
 		"build": "tsc",
-		"typecheck": "tsc --noEmit"
+		"typecheck": "tsc --noEmit",
+		"worker": "node dist/worker-cli.js"
 	},
 	"dependencies": {
 		"@dramaticer/canon": "workspace:*",
