@@ -18,6 +18,8 @@ import {
 	openSqliteDatabase,
 	tryLoadSqliteVec,
 } from "../store/sqlite-driver.js";
+import { createUnitOfWorkPorts } from "../store/uow.js";
+import { type CoreRepos, assembleRepositories } from "./repos/index.js";
 import {
 	CORE_SCHEMA_VERSION,
 	CORE_TABLE_NAMES,
@@ -49,7 +51,7 @@ export class CoreDb {
 	readonly #uow: UnitOfWork;
 	readonly #extensionDb: SqliteExtensionPort;
 	readonly #ports: CoreDbUnitOfWorkPorts;
-	readonly repos: Readonly<Record<string, never>> = Object.freeze({});
+	readonly repos: CoreRepos;
 	readonly uow: UnitOfWork;
 	#closed = false;
 	#housekeepingTimer: ReturnType<typeof setTimeout> | null = null;
@@ -58,14 +60,31 @@ export class CoreDb {
 		db: Database.Database,
 		dbPath: string,
 		embeddingDimensions: number,
+		chunkStrategy: ChunkStrategy,
+		mediaDir?: string,
 	) {
 		this.#db = db;
 		this.#dbPath = dbPath;
 		this.#embeddingDimensions = embeddingDimensions;
-		this.#uow = new SqliteUnitOfWork(db);
 		const sqlite = new SqliteExtension(db);
 		this.#extensionDb = sqlite;
-		this.#ports = Object.freeze({ sqlite });
+		const { repos, slots } = assembleRepositories(db, {
+			embeddingDimensions,
+			chunkStrategy,
+			mediaDir,
+		});
+		this.repos = repos;
+		this.#ports = createUnitOfWorkPorts(() => ({
+			...slots,
+			sqlite,
+			nodes: slots.nodesPort,
+			ledgerDiffs: slots.ledgerDiffsPort,
+			playerEdits: slots.playerEditsPort,
+			directorLines: slots["director-lines"],
+			directorPlan: slots["director-plan"],
+			preferences: slots.nodes,
+		}));
+		this.#uow = new SqliteUnitOfWork(db, this.#ports);
 		this.uow = Object.freeze({
 			run: <T>(fn: (ports: CoreDbUnitOfWorkPorts) => T): T => {
 				if (this.#closed) throw new Error("数据库已关闭");
@@ -114,7 +133,13 @@ export class CoreDb {
 					db.pragma(`user_version = ${CORE_SCHEMA_VERSION}`);
 				})();
 			}
-			const coreDb = new CoreDb(db, path, embeddingDimensions);
+			const coreDb = new CoreDb(
+				db,
+				path,
+				embeddingDimensions,
+				chunkStrategy,
+				options.mediaDir,
+			);
 			coreDb.#assertSchema();
 			applyPostOpenHealthSetup(db, path, version, CORE_SCHEMA_VERSION);
 			if (fileBacked) coreDb.#scheduleHousekeeping();

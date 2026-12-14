@@ -1,18 +1,15 @@
 import type Database from "better-sqlite3";
 import {
 	AsyncUnitOfWorkError,
+	type UnitOfWork as DomainUnitOfWork,
 	type SqliteExtensionPort,
 	type SqliteRunResult,
 	type SqliteStatementLike,
+	type UnitOfWorkPorts,
 } from "../domain/ports.js";
 
-export interface CoreDbUnitOfWorkPorts {
-	readonly sqlite: SqliteExtensionPort;
-}
-
-export interface UnitOfWork {
-	run<T>(fn: (ports: CoreDbUnitOfWorkPorts) => T): T;
-}
+export type CoreDbUnitOfWorkPorts = UnitOfWorkPorts;
+export type UnitOfWork = DomainUnitOfWork;
 
 function isThenable(value: unknown): value is PromiseLike<unknown> {
 	return (
@@ -68,9 +65,9 @@ export class SqliteUnitOfWork implements UnitOfWork {
 	readonly #ports: CoreDbUnitOfWorkPorts;
 	#savepointSeq = 0;
 
-	constructor(db: Database.Database) {
+	constructor(db: Database.Database, ports: CoreDbUnitOfWorkPorts) {
 		this.#db = db;
-		this.#ports = Object.freeze({ sqlite: new SqliteExtension(db) });
+		this.#ports = ports;
 	}
 
 	run<T>(fn: (ports: CoreDbUnitOfWorkPorts) => T): T {
