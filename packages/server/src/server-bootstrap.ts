@@ -41,6 +41,7 @@ import {
 	prepareImportedCardMediaFile,
 } from "./story-media.js";
 import type { TurnCoordinator } from "./turns.js";
+import type { V1Runtime } from "./v1/runtime.js";
 
 /** 角色卡以 base64 JSON 上传，这个上限要能装下一张卡。 */
 export const MAX_JSON_BODY_BYTES = 25 * 1024 * 1024;
@@ -102,6 +103,8 @@ export interface StartServerOptions {
 	readonly heartbeatMs?: number;
 	readonly now?: () => number;
 	readonly log?: (line: string) => void;
+	/** 显式注入的 v1 运行时；缺省时由 `/api/v1` 路由按数据目录懒创建。 */
+	readonly v1Runtime?: V1Runtime;
 }
 
 export interface RunningServer {

@@ -66,6 +66,7 @@ import {
 } from "./sandbox-assets.js";
 import { resolveStaticFile, serveStaticFile } from "./static-files.js";
 import type { TurnCoordinator, TurnRunRegistry } from "./turns.js";
+import type { V1Runtime } from "./v1/runtime.js";
 
 /** 桌面宿主进程注入的回环优雅停服令牌环境变量名；未设置时不开放停服接口。 */
 export const SERVER_SHUTDOWN_TOKEN_ENV = "DRAMATICER_SHUTDOWN_TOKEN";
@@ -117,6 +118,8 @@ export interface HandlerOptions {
 	readonly heartbeatMs: number;
 	readonly now?: () => number;
 	readonly log: (line: string) => void;
+	/** 显式注入的 v1 运行时；缺省时按数据目录懒创建。 */
+	readonly v1Runtime?: V1Runtime;
 }
 
 export function normalizeShutdownToken(
@@ -382,7 +385,10 @@ async function handleAuthenticatedApiRequest(
 	method: string,
 	options: HandlerOptions,
 ): Promise<void> {
-	const needsSession = options.password !== null || options.viaLanListener;
+	const isV1Api =
+		url.pathname === "/api/v1" || url.pathname.startsWith("/api/v1/");
+	const needsSession =
+		!isV1Api && (options.password !== null || options.viaLanListener);
 	const allowedLocalStatusProbe =
 		url.pathname === "/api/backup/status" &&
 		method === "GET" &&
@@ -451,6 +457,9 @@ async function handleAuthenticatedApiRequest(
 		log: options.log,
 		heartbeatMs: options.heartbeatMs,
 		now: options.now,
+		...(options.v1Runtime === undefined
+			? {}
+			: { v1Runtime: options.v1Runtime }),
 	});
 	await flushPendingResponse(res);
 	if (isUnsafeMethod(method) && res.statusCode < 400) {

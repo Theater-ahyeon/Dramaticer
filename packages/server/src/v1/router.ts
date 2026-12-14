@@ -1,0 +1,676 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
+import type { URL } from "node:url";
+import {
+	V1CreateMemberRequestSchema,
+	type V1Error,
+	V1HealthSchema,
+	V1LoginRequestSchema,
+	V1RecordUsageRequestSchema,
+	V1RegisterRequestSchema,
+	type V1Role,
+	V1UpdateOrgRequestSchema,
+	type V1User,
+} from "@dramaticer/protocol";
+import type { z } from "zod";
+import {
+	type AuthContext,
+	ControlPlaneError,
+	type ControlPlanePermission,
+	type OrgContext,
+} from "../control-plane/index.js";
+import { HttpError, readJsonBody, sendJson } from "../http.js";
+import {
+	V1HttpError,
+	asV1Error,
+	resolveRequestId,
+	sendV1Error,
+} from "./errors.js";
+import { computeEtag, requireIfMatch } from "./etag.js";
+import { assertIdempotencyKey, hashIdempotentRequest } from "./idempotency.js";
+import { buildOpenApiDocument } from "./openapi.js";
+import {
+	encodeCursor,
+	isAfterCursor,
+	parseCursor,
+	parseLimit,
+	toPage,
+} from "./pagination.js";
+import type { V1Runtime } from "./runtime.js";
+
+const API_PREFIX = "/api/v1";
+
+function isV1Path(pathname: string): boolean {
+	return pathname === API_PREFIX || pathname.startsWith(`${API_PREFIX}/`);
+}
+
+function segmentsFor(pathname: string): string[] {
+	const rest = pathname.slice(API_PREFIX.length).replace(/^\/+|\/+$/g, "");
+	if (rest.length === 0) return [];
+	try {
+		return rest.split("/").map((segment) => decodeURIComponent(segment));
+	} catch {
+		throw new V1HttpError(400, "bad_request", "路径编码不合法");
+	}
+}
+
+function headerValue(
+	headers: Readonly<Record<string, string | string[] | undefined>>,
+	name: string,
+): string | null {
+	const raw = headers[name];
+	if (typeof raw === "string" && raw.length > 0) return raw;
+	if (Array.isArray(raw) && raw.length > 0) return raw[0] ?? null;
+	return null;
+}
+
+function publicUser(user: {
+	readonly id: string;
+	readonly email: string;
+	readonly displayName: string;
+	readonly status: V1User["status"];
+	readonly createdAt: string;
+}): V1User {
+	return {
+		id: user.id,
+		email: user.email,
+		displayName: user.displayName,
+		status: user.status,
+		createdAt: user.createdAt,
+	};
+}
+
+function mapControlPlaneError(error: unknown): unknown {
+	if (error instanceof ControlPlaneError) {
+		return new V1HttpError(error.status, error.code, error.message, {
+			details: error.details,
+			retryable: error.status >= 500,
+		});
+	}
+	return error;
+}
+
+async function readBody(
+	req: IncomingMessage,
+	runtime: V1Runtime,
+): Promise<unknown> {
+	try {
+		return await readJsonBody(req, runtime.maxJsonBodyBytes);
+	} catch (error) {
+		if (error instanceof HttpError) {
+			throw new V1HttpError(error.status, error.code, error.message, {
+				details: error.details,
+			});
+		}
+		throw error;
+	}
+}
+
+function parseBody<T>(schema: z.ZodType<T>, body: unknown): T {
+	const result = schema.safeParse(body);
+	if (!result.success) {
+		throw new V1HttpError(400, "bad_request", "请求体校验失败", {
+			details: {
+				issues: result.error.issues.map((issue) => ({
+					path: issue.path.join("."),
+					message: issue.message,
+				})),
+			},
+		});
+	}
+	return result.data;
+}
+
+function sendV1Json(
+	res: ServerResponse,
+	status: number,
+	body: unknown,
+	requestId: string,
+	headers: Readonly<Record<string, string>> = {},
+): void {
+	sendJson(res, status, body, {
+		"X-Request-Id": requestId,
+		...headers,
+	});
+}
+
+function v1Error(
+	status: number,
+	code: V1Error["error"]["code"],
+	message: string,
+): V1HttpError {
+	return new V1HttpError(status, code, message);
+}
+
+interface RouteContext {
+	readonly req: IncomingMessage;
+	readonly res: ServerResponse;
+	readonly url: URL;
+	readonly method: string;
+	readonly runtime: V1Runtime;
+	readonly requestId: string;
+	readonly segments: readonly string[];
+}
+
+async function authenticate(ctx: RouteContext): Promise<AuthContext> {
+	try {
+		return await ctx.runtime.auth.authenticate(ctx.req.headers);
+	} catch (error) {
+		throw mapControlPlaneError(error);
+	}
+}
+
+async function requireOrg(
+	ctx: RouteContext,
+	orgId: string,
+	permission: ControlPlanePermission,
+): Promise<{ auth: AuthContext; org: OrgContext }> {
+	const auth = await authenticate(ctx);
+	try {
+		const org = await ctx.runtime.auth.requireOrg(auth, orgId, permission);
+		return { auth, org };
+	} catch (error) {
+		throw mapControlPlaneError(error);
+	}
+}
+
+function rejectMethod(method: string, allowed: readonly string[]): never {
+	throw new V1HttpError(
+		405,
+		"bad_request",
+		`不支持的方法 ${method}；允许 ${allowed.join(", ")}`,
+	);
+}
+
+function methodIs(method: string, allowed: readonly string[]): boolean {
+	return allowed.includes(method);
+}
+
+async function handleAuthRegister(ctx: RouteContext): Promise<void> {
+	if (!methodIs(ctx.method, ["POST"])) rejectMethod(ctx.method, ["POST"]);
+	if (!ctx.runtime.allowRegistration) {
+		throw v1Error(403, "forbidden", "当前部署未开放自助注册");
+	}
+	const body = parseBody(
+		V1RegisterRequestSchema,
+		await readBody(ctx.req, ctx.runtime),
+	);
+	try {
+		const result = await ctx.runtime.auth.register(body);
+		ctx.runtime.telemetry.log("info", "用户注册", {
+			userId: result.user.id,
+			orgId: result.org.id,
+			requestId: ctx.requestId,
+		});
+		sendV1Json(
+			ctx.res,
+			201,
+			{
+				token: result.token,
+				expiresAt: result.expiresAt,
+				user: publicUser(result.user),
+				orgs: [{ org: result.org, role: "owner" }],
+			},
+			ctx.requestId,
+		);
+	} catch (error) {
+		throw mapControlPlaneError(error);
+	}
+}
+
+async function handleAuthLogin(ctx: RouteContext): Promise<void> {
+	if (!methodIs(ctx.method, ["POST"])) rejectMethod(ctx.method, ["POST"]);
+	const body = parseBody(
+		V1LoginRequestSchema,
+		await readBody(ctx.req, ctx.runtime),
+	);
+	try {
+		const result = await ctx.runtime.auth.login(body.email, body.password);
+		const orgs = await ctx.runtime.auth.orgsForUser(result.user.id);
+		sendV1Json(
+			ctx.res,
+			200,
+			{
+				token: result.token,
+				expiresAt: result.expiresAt,
+				user: publicUser(result.user),
+				orgs,
+			},
+			ctx.requestId,
+		);
+	} catch (error) {
+		throw mapControlPlaneError(error);
+	}
+}
+
+async function handleMe(ctx: RouteContext): Promise<void> {
+	if (!methodIs(ctx.method, ["GET"])) rejectMethod(ctx.method, ["GET"]);
+	const auth = await authenticate(ctx);
+	const orgs = await ctx.runtime.auth.listOrgs(auth);
+	sendV1Json(
+		ctx.res,
+		200,
+		{ user: publicUser(auth.user), orgs },
+		ctx.requestId,
+	);
+}
+
+async function handleOrgCollection(ctx: RouteContext): Promise<void> {
+	if (!methodIs(ctx.method, ["GET"])) rejectMethod(ctx.method, ["GET"]);
+	const auth = await authenticate(ctx);
+	const orgs = await ctx.runtime.auth.listOrgs(auth);
+	sendV1Json(ctx.res, 200, orgs, ctx.requestId);
+}
+
+async function handleOrg(ctx: RouteContext, orgId: string): Promise<void> {
+	if (methodIs(ctx.method, ["GET"])) {
+		const { org } = await requireOrg(ctx, orgId, "org:read");
+		sendV1Json(ctx.res, 200, org.org, ctx.requestId, {
+			ETag: computeEtag(org.org),
+			"Cache-Control": "no-store",
+		});
+		return;
+	}
+	if (methodIs(ctx.method, ["PATCH"])) {
+		const current = await requireOrg(ctx, orgId, "org:write");
+		const etag = computeEtag(current.org.org);
+		requireIfMatch(ctx.req, etag);
+		const body = parseBody(
+			V1UpdateOrgRequestSchema,
+			await readBody(ctx.req, ctx.runtime),
+		);
+		try {
+			const updated = await ctx.runtime.auth.updateOrg(
+				current.auth,
+				orgId,
+				body,
+			);
+			ctx.runtime.telemetry.log("info", "组织更新", {
+				orgId,
+				userId: current.auth.user.id,
+				requestId: ctx.requestId,
+			});
+			sendV1Json(ctx.res, 200, updated, ctx.requestId, {
+				ETag: computeEtag(updated),
+			});
+		} catch (error) {
+			throw mapControlPlaneError(error);
+		}
+		return;
+	}
+	rejectMethod(ctx.method, ["GET", "PATCH"]);
+}
+
+async function handleMembers(ctx: RouteContext, orgId: string): Promise<void> {
+	if (methodIs(ctx.method, ["GET"])) {
+		await requireOrg(ctx, orgId, "member:read");
+		const limit = parseLimit(ctx.url, 50, 200);
+		const cursor = parseCursor(ctx.url);
+		const all = await ctx.runtime.store.listMemberships(orgId);
+		const filtered = all.filter((membership) =>
+			isAfterCursor(
+				{ createdAt: membership.createdAt, id: membership.userId },
+				cursor,
+			),
+		);
+		const page = filtered.slice(0, limit);
+		const last = page[page.length - 1];
+		sendV1Json(
+			ctx.res,
+			200,
+			{
+				items: page,
+				nextCursor:
+					filtered.length > limit && last !== undefined
+						? encodeCursor(last.createdAt, last.userId)
+						: null,
+			},
+			ctx.requestId,
+		);
+		return;
+	}
+	if (methodIs(ctx.method, ["POST"])) {
+		const current = await requireOrg(ctx, orgId, "member:write");
+		const body = parseBody(
+			V1CreateMemberRequestSchema,
+			await readBody(ctx.req, ctx.runtime),
+		);
+		if (body.role === "owner" && current.org.role !== "owner") {
+			throw v1Error(403, "forbidden", "只有 owner 可以授予 owner 角色");
+		}
+		try {
+			const membership = await ctx.runtime.auth.addMember(
+				current.auth,
+				orgId,
+				body.email,
+				body.role as V1Role,
+			);
+			ctx.runtime.telemetry.log("info", "成员加入", {
+				orgId,
+				userId: membership.userId,
+				requestId: ctx.requestId,
+			});
+			sendV1Json(ctx.res, 201, membership, ctx.requestId);
+		} catch (error) {
+			throw mapControlPlaneError(error);
+		}
+		return;
+	}
+	rejectMethod(ctx.method, ["GET", "POST"]);
+}
+
+async function handleTenant(ctx: RouteContext, orgId: string): Promise<void> {
+	if (!methodIs(ctx.method, ["GET"])) rejectMethod(ctx.method, ["GET"]);
+	await requireOrg(ctx, orgId, "tenant:read");
+	try {
+		const binding = await ctx.runtime.tenants.resolve(orgId);
+		sendV1Json(
+			ctx.res,
+			200,
+			{
+				orgId,
+				region: binding.tenant.region,
+				volumeId: binding.tenant.volumeId,
+				schemaVersion: binding.tenant.schemaVersion,
+				status: binding.tenant.status,
+				leaseOwner: binding.tenant.leaseOwner,
+				leaseExpiresAt: binding.tenant.leaseExpiresAt,
+			},
+			ctx.requestId,
+		);
+	} catch (error) {
+		throw mapControlPlaneError(error);
+	}
+}
+
+async function handleUsage(ctx: RouteContext, orgId: string): Promise<void> {
+	if (methodIs(ctx.method, ["GET"])) {
+		await requireOrg(ctx, orgId, "usage:read");
+		const limit = parseLimit(ctx.url, 50, 200);
+		const cursor = parseCursor(ctx.url);
+		const items = await ctx.runtime.store.listUsage(orgId, {
+			limit: limit + 1,
+			before: cursor?.key ?? null,
+			beforeId: cursor?.id ?? null,
+		});
+		sendV1Json(ctx.res, 200, toPage(items, limit), ctx.requestId);
+		return;
+	}
+	if (methodIs(ctx.method, ["POST"])) {
+		const current = await requireOrg(ctx, orgId, "usage:write");
+		const rawKey = headerValue(ctx.req.headers, "idempotency-key");
+		if (rawKey === null) {
+			throw new V1HttpError(
+				400,
+				"bad_request",
+				"POST /usage 需要 Idempotency-Key 请求头",
+			);
+		}
+		let key: string;
+		try {
+			key = assertIdempotencyKey(rawKey);
+		} catch (error) {
+			throw new V1HttpError(400, "bad_request", String(error));
+		}
+		const body = parseBody(
+			V1RecordUsageRequestSchema,
+			await readBody(ctx.req, ctx.runtime),
+		);
+		const scope = `org:${orgId}:usage`;
+		const requestHash = hashIdempotentRequest(
+			ctx.method,
+			ctx.url.pathname,
+			body,
+		);
+		const begin = ctx.runtime.idempotency.begin(scope, key, requestHash);
+		if (begin.kind === "conflict") {
+			throw new V1HttpError(
+				409,
+				"idempotency_conflict",
+				begin.reason === "hash_mismatch"
+					? "同一个 Idempotency-Key 不能用于不同请求体"
+					: "相同 Idempotency-Key 的请求正在处理中",
+				{ retryable: begin.reason === "in_progress" },
+			);
+		}
+		if (begin.kind === "replay") {
+			sendV1Json(
+				ctx.res,
+				begin.record.responseStatus ?? 200,
+				begin.record.responseBody,
+				ctx.requestId,
+				{ "Idempotency-Replayed": "true" },
+			);
+			return;
+		}
+		try {
+			const event = await ctx.runtime.store.recordUsage({
+				orgId,
+				storyId: body.storyId ?? null,
+				runId: body.runId ?? null,
+				role: body.role,
+				provider: body.provider,
+				model: body.model,
+				inputTokens: body.inputTokens,
+				outputTokens: body.outputTokens,
+				cachedTokens: body.cachedTokens ?? 0,
+				costMicros: body.costMicros,
+				currency: body.currency,
+				idempotencyKey: key,
+			});
+			await ctx.runtime.store.appendAudit({
+				orgId,
+				actorUserId: current.auth.user.id,
+				actorType: "user",
+				action: "usage.record",
+				targetType: "usage_event",
+				targetId: event.id,
+				requestId: ctx.requestId,
+			});
+			ctx.runtime.idempotency.complete(scope, key, 201, event);
+			ctx.runtime.telemetry.recordCounter("usage_events_total", 1, {
+				orgId,
+				role: body.role,
+			});
+			sendV1Json(ctx.res, 201, event, ctx.requestId);
+		} catch (error) {
+			ctx.runtime.idempotency.fail(scope, key);
+			throw mapControlPlaneError(error);
+		}
+		return;
+	}
+	rejectMethod(ctx.method, ["GET", "POST"]);
+}
+
+async function handleAudit(ctx: RouteContext, orgId: string): Promise<void> {
+	if (!methodIs(ctx.method, ["GET"])) rejectMethod(ctx.method, ["GET"]);
+	await requireOrg(ctx, orgId, "audit:read");
+	const limit = parseLimit(ctx.url, 50, 200);
+	const cursor = parseCursor(ctx.url);
+	const items = await ctx.runtime.store.listAudit(orgId, {
+		limit: limit + 1,
+		before: cursor?.key ?? null,
+		beforeId: cursor?.id ?? null,
+	});
+	sendV1Json(
+		ctx.res,
+		200,
+		toPage(
+			items.map((event) => ({
+				id: event.id,
+				orgId: event.orgId,
+				actorUserId: event.actorUserId,
+				actorType: event.actorType,
+				action: event.action,
+				targetType: event.targetType,
+				targetId: event.targetId,
+				requestId: event.requestId,
+				createdAt: event.createdAt,
+			})),
+			limit,
+		),
+		ctx.requestId,
+	);
+}
+
+async function route(ctx: RouteContext): Promise<void> {
+	const [first, second, third] = ctx.segments;
+	if (first === undefined) {
+		throw new V1HttpError(404, "not_found", "没有这个接口");
+	}
+	if (first === "health") {
+		if (!methodIs(ctx.method, ["GET"])) rejectMethod(ctx.method, ["GET"]);
+		sendV1Json(
+			ctx.res,
+			200,
+			V1HealthSchema.parse({
+				status: "ok",
+				service: "dramaticer",
+				version: ctx.runtime.version,
+				uptimeSeconds: Math.max(
+					0,
+					Math.floor((Date.now() - ctx.runtime.startedAt) / 1000),
+				),
+				now: new Date().toISOString(),
+			}),
+			ctx.requestId,
+		);
+		return;
+	}
+	if (first === "ready") {
+		if (!methodIs(ctx.method, ["GET"])) rejectMethod(ctx.method, ["GET"]);
+		const ready = await ctx.runtime.ready();
+		sendV1Json(
+			ctx.res,
+			ready.status === "ready" ? 200 : 503,
+			ready,
+			ctx.requestId,
+		);
+		return;
+	}
+	if (first === "openapi.json") {
+		if (!methodIs(ctx.method, ["GET"])) rejectMethod(ctx.method, ["GET"]);
+		sendV1Json(
+			ctx.res,
+			200,
+			buildOpenApiDocument(ctx.runtime.version),
+			ctx.requestId,
+		);
+		return;
+	}
+	if (first === "metrics") {
+		if (!methodIs(ctx.method, ["GET"])) rejectMethod(ctx.method, ["GET"]);
+		ctx.res.writeHead(200, {
+			"Content-Type": "text/plain; version=0.0.4; charset=utf-8",
+			"Cache-Control": "no-store",
+			"X-Request-Id": ctx.requestId,
+		});
+		ctx.res.end(ctx.runtime.telemetry.metricsText());
+		return;
+	}
+	if (first === "auth") {
+		if (second === "register") {
+			await handleAuthRegister(ctx);
+			return;
+		}
+		if (second === "login") {
+			await handleAuthLogin(ctx);
+			return;
+		}
+		throw new V1HttpError(404, "not_found", "没有这个认证接口");
+	}
+	if (first === "me") {
+		if (second !== undefined) {
+			throw new V1HttpError(404, "not_found", "没有这个接口");
+		}
+		await handleMe(ctx);
+		return;
+	}
+	if (first === "orgs") {
+		if (second === undefined) {
+			await handleOrgCollection(ctx);
+			return;
+		}
+		const orgId = second;
+		if (third === undefined) {
+			await handleOrg(ctx, orgId);
+			return;
+		}
+		if (third === "members") {
+			await handleMembers(ctx, orgId);
+			return;
+		}
+		if (third === "tenant") {
+			await handleTenant(ctx, orgId);
+			return;
+		}
+		if (third === "usage") {
+			await handleUsage(ctx, orgId);
+			return;
+		}
+		if (third === "audit") {
+			await handleAudit(ctx, orgId);
+			return;
+		}
+	}
+	throw new V1HttpError(404, "not_found", "没有这个接口");
+}
+
+/**
+ * 处理 `/api/v1` 请求；返回 false 表示不属于 v1，交回既有路由。
+ * 所有错误在本函数内转换为统一 v1 错误形状，不向上抛出。
+ */
+export async function handleV1Request(
+	req: IncomingMessage,
+	res: ServerResponse,
+	url: URL,
+	method: string,
+	runtime: V1Runtime,
+): Promise<boolean> {
+	if (!isV1Path(url.pathname)) return false;
+	const requestId = resolveRequestId(req.headers);
+	const span = runtime.telemetry.startSpan("http.v1", {
+		"http.request.method": method,
+		"http.route": url.pathname,
+		requestId,
+	});
+	const startedAt = Date.now();
+	let statusCode = 500;
+	try {
+		await route({
+			req,
+			res,
+			url,
+			method,
+			runtime,
+			requestId,
+			segments: segmentsFor(url.pathname),
+		});
+		statusCode = res.statusCode;
+		span.end(statusCode >= 500 ? "error" : "ok", {
+			"http.response.status_code": statusCode,
+		});
+	} catch (error) {
+		const v1 = asV1Error(error, requestId);
+		statusCode = v1.status;
+		if (v1.status >= 500) {
+			runtime.telemetry.log("error", "v1 请求失败", {
+				requestId,
+				method,
+				path: url.pathname,
+				error: error instanceof Error ? error.message : String(error),
+			});
+		}
+		span.end("error", { "http.response.status_code": v1.status });
+		if (!res.headersSent && !res.writableEnded) {
+			sendV1Error(res, v1, requestId);
+		}
+	} finally {
+		runtime.telemetry.recordHttp({
+			method,
+			route: url.pathname,
+			status: statusCode,
+			durationMs: Date.now() - startedAt,
+		});
+	}
+	return true;
+}

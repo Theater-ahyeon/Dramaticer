@@ -450,6 +450,9 @@ export async function startServer(
 		shutdownToken,
 		triggerShutdown,
 		heartbeatMs: options.heartbeatMs ?? SSE_HEARTBEAT_MS,
+		...(options.v1Runtime === undefined
+			? {}
+			: { v1Runtime: options.v1Runtime }),
 		now: options.now,
 		log,
 	};

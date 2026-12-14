@@ -155,6 +155,9 @@ import {
 import type { StoryRuntimeManager } from "./runtime.js";
 import type { SandboxAssetsContext } from "./sandbox-assets.js";
 import type { TurnCoordinator, TurnRunRegistry } from "./turns.js";
+import { getDefaultV1Runtime } from "./v1/default-runtime.js";
+import { handleV1Request } from "./v1/router.js";
+import type { V1Runtime } from "./v1/runtime.js";
 
 export interface ServerRouteExtension {
 	readonly id: string;
@@ -228,6 +231,8 @@ export interface ApiRouteOptions {
 	/** 可选 MCP 安全策略与测试用安全 HTTP 选项（W4-A）。 */
 	readonly mcpPolicy?: McpPolicy;
 	readonly mcpHttpFetchOptions?: McpHttpFetchExtraOptions;
+	/** 显式注入的 v1 运行时；缺省时按数据目录懒创建进程级单例。 */
+	readonly v1Runtime?: V1Runtime;
 }
 
 /** 处理 `/api` 下的故事、导入、设置与模板接口；不认识的路径返回 404。 */
@@ -240,6 +245,13 @@ export async function handleApiRequest(
 ): Promise<void> {
 	if (!url.pathname.startsWith("/api/")) {
 		throw new HttpError(404, "not_found", "没有这个接口");
+	}
+	if (url.pathname === "/api/v1" || url.pathname.startsWith("/api/v1/")) {
+		const runtime =
+			options.v1Runtime ??
+			getDefaultV1Runtime({ imagesMediaDir: options.imagesMediaDir });
+		await handleV1Request(req, res, url, method, runtime);
+		return;
 	}
 	if (
 		options.maintenanceState?.restoring === true &&

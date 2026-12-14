@@ -1,0 +1,311 @@
+import {
+	V1AuditEventSchema,
+	V1AuditPageSchema,
+	V1AuthTokenSchema,
+	V1CreateMemberRequestSchema,
+	V1ErrorSchema,
+	V1HealthSchema,
+	V1LoginRequestSchema,
+	V1MeSchema,
+	V1MemberPageSchema,
+	V1OrgListSchema,
+	V1OrgSchema,
+	V1ReadySchema,
+	V1RecordUsageRequestSchema,
+	V1RegisterRequestSchema,
+	V1TenantRecordSchema,
+	V1UpdateOrgRequestSchema,
+	V1UsageEventSchema,
+	V1UsagePageSchema,
+	V1UserSchema,
+} from "@dramaticer/protocol";
+import { z } from "zod";
+
+export interface OpenApiDocument {
+	readonly openapi: "3.1.0";
+	readonly info: {
+		readonly title: string;
+		readonly version: string;
+		readonly description: string;
+	};
+	readonly servers: readonly { readonly url: string }[];
+	readonly paths: Readonly<Record<string, unknown>>;
+	readonly components: {
+		readonly schemas: Readonly<Record<string, unknown>>;
+		readonly securitySchemes: Readonly<Record<string, unknown>>;
+	};
+}
+
+const SCHEMAS = {
+	V1Error: V1ErrorSchema,
+	V1Health: V1HealthSchema,
+	V1Ready: V1ReadySchema,
+	V1User: V1UserSchema,
+	V1Org: V1OrgSchema,
+	V1OrgList: V1OrgListSchema,
+	V1Me: V1MeSchema,
+	V1AuthToken: V1AuthTokenSchema,
+	V1RegisterRequest: V1RegisterRequestSchema,
+	V1LoginRequest: V1LoginRequestSchema,
+	V1CreateMemberRequest: V1CreateMemberRequestSchema,
+	V1UpdateOrgRequest: V1UpdateOrgRequestSchema,
+	V1MemberPage: V1MemberPageSchema,
+	V1TenantRecord: V1TenantRecordSchema,
+	V1UsageEvent: V1UsageEventSchema,
+	V1UsagePage: V1UsagePageSchema,
+	V1RecordUsageRequest: V1RecordUsageRequestSchema,
+	V1AuditEvent: V1AuditEventSchema,
+	V1AuditPage: V1AuditPageSchema,
+} as const;
+
+function jsonSchema(schema: z.ZodType): Record<string, unknown> {
+	const generated = z.toJSONSchema(schema, {
+		target: "draft-2020-12",
+		io: "output",
+		unrepresentable: "any",
+	}) as Record<string, unknown>;
+	return Object.fromEntries(
+		Object.entries(generated).filter(([key]) => key !== "$schema"),
+	);
+}
+
+function ref(name: keyof typeof SCHEMAS): { readonly $ref: string } {
+	return { $ref: `#/components/schemas/${name}` };
+}
+
+function jsonResponse(name: keyof typeof SCHEMAS, description: string) {
+	return {
+		description,
+		content: { "application/json": { schema: ref(name) } },
+	};
+}
+
+function errorResponses(...statuses: readonly string[]) {
+	return Object.fromEntries(
+		statuses.map((status) => [status, jsonResponse("V1Error", "统一错误响应")]),
+	);
+}
+
+function body(name: keyof typeof SCHEMAS) {
+	return {
+		required: true,
+		content: { "application/json": { schema: ref(name) } },
+	};
+}
+
+function protectedOperation(
+	summary: string,
+	options: {
+		readonly body?: keyof typeof SCHEMAS;
+		readonly response?: keyof typeof SCHEMAS;
+		readonly responseDescription?: string;
+		readonly errors?: readonly string[];
+		readonly parameters?: readonly unknown[];
+	} = {},
+) {
+	return {
+		summary,
+		security: [{ bearerAuth: [] }],
+		...(options.parameters === undefined
+			? {}
+			: { parameters: options.parameters }),
+		...(options.body === undefined ? {} : { requestBody: body(options.body) }),
+		responses: {
+			"200": jsonResponse(
+				options.response ?? "V1Me",
+				options.responseDescription ?? "成功",
+			),
+			...errorResponses(
+				...(options.errors ?? ["400", "401", "403", "404", "429", "500"]),
+			),
+		},
+	};
+}
+
+const ORG_ID = {
+	name: "orgId",
+	in: "path",
+	required: true,
+	schema: { type: "string", minLength: 1 },
+} as const;
+
+const CURSOR_PARAMS = [
+	{
+		name: "limit",
+		in: "query",
+		required: false,
+		schema: { type: "integer", minimum: 1, maximum: 200, default: 50 },
+	},
+	{ name: "cursor", in: "query", required: false, schema: { type: "string" } },
+] as const;
+
+/** 从 protocol 的 v1 Zod schema 生成 OpenAPI 3.1 文档，避免手写漂移。 */
+export function buildOpenApiDocument(
+	version = "0.1.0",
+	serverUrl = "/",
+): OpenApiDocument {
+	const schemas = Object.fromEntries(
+		Object.entries(SCHEMAS).map(([name, schema]) => [name, jsonSchema(schema)]),
+	);
+	return {
+		openapi: "3.1.0",
+		info: {
+			title: "Dramaticer API",
+			version,
+			description:
+				"控制面与租户数据面的 v1 接口。认证使用 Bearer 会话令牌；写操作支持 Idempotency-Key 与 If-Match。",
+		},
+		servers: [{ url: serverUrl }],
+		paths: {
+			"/api/v1/health": {
+				get: {
+					summary: "存活探针",
+					security: [],
+					responses: { "200": jsonResponse("V1Health", "进程存活") },
+				},
+			},
+			"/api/v1/ready": {
+				get: {
+					summary: "就绪探针",
+					security: [],
+					responses: {
+						"200": jsonResponse("V1Ready", "依赖可用"),
+						"503": jsonResponse("V1Ready", "依赖降级"),
+					},
+				},
+			},
+			"/api/v1/openapi.json": {
+				get: {
+					summary: "OpenAPI 3.1 文档",
+					security: [],
+					responses: {
+						"200": {
+							description: "OpenAPI 文档",
+							content: { "application/json": { schema: { type: "object" } } },
+						},
+					},
+				},
+			},
+			"/api/v1/auth/register": {
+				post: {
+					summary: "注册用户与默认组织",
+					security: [],
+					requestBody: body("V1RegisterRequest"),
+					responses: {
+						"201": jsonResponse("V1AuthToken", "注册成功"),
+						...errorResponses("400", "409", "429", "500"),
+					},
+				},
+			},
+			"/api/v1/auth/login": {
+				post: {
+					summary: "登录并签发会话令牌",
+					security: [],
+					requestBody: body("V1LoginRequest"),
+					responses: {
+						"200": jsonResponse("V1AuthToken", "登录成功"),
+						...errorResponses("400", "401", "429", "500"),
+					},
+				},
+			},
+			"/api/v1/me": {
+				get: protectedOperation("当前用户与组织", {
+					response: "V1Me",
+					errors: ["401", "500"],
+				}),
+			},
+			"/api/v1/orgs": {
+				get: protectedOperation("当前用户加入的组织", {
+					response: "V1OrgList",
+					errors: ["401", "500"],
+				}),
+			},
+			"/api/v1/orgs/{orgId}": {
+				get: {
+					...protectedOperation("读取组织", {
+						response: "V1Org",
+						parameters: [ORG_ID],
+					}),
+					responses: {
+						"200": {
+							...jsonResponse("V1Org", "组织"),
+							headers: {
+								ETag: {
+									schema: { type: "string" },
+									description: "用于 If-Match",
+								},
+							},
+						},
+						...errorResponses("401", "403", "404", "500"),
+					},
+				},
+				patch: protectedOperation("更新组织（If-Match 必填）", {
+					body: "V1UpdateOrgRequest",
+					response: "V1Org",
+					parameters: [ORG_ID],
+					errors: ["400", "401", "403", "404", "412", "428", "500"],
+				}),
+			},
+			"/api/v1/orgs/{orgId}/members": {
+				get: protectedOperation("列出成员", {
+					response: "V1MemberPage",
+					parameters: [ORG_ID, ...CURSOR_PARAMS],
+				}),
+				post: protectedOperation("添加成员", {
+					body: "V1CreateMemberRequest",
+					response: "V1Me",
+					responseDescription: "成员已加入",
+					parameters: [ORG_ID],
+					errors: ["400", "401", "403", "404", "409", "500"],
+				}),
+			},
+			"/api/v1/orgs/{orgId}/tenant": {
+				get: protectedOperation("租户数据库状态", {
+					response: "V1TenantRecord",
+					parameters: [ORG_ID],
+					errors: ["401", "403", "404", "503", "500"],
+				}),
+			},
+			"/api/v1/orgs/{orgId}/usage": {
+				get: protectedOperation("列出用量事件", {
+					response: "V1UsagePage",
+					parameters: [ORG_ID, ...CURSOR_PARAMS],
+				}),
+				post: protectedOperation("记录用量（Idempotency-Key 必填）", {
+					body: "V1RecordUsageRequest",
+					response: "V1UsageEvent",
+					parameters: [ORG_ID],
+					errors: ["400", "401", "403", "404", "409", "429", "500"],
+				}),
+			},
+			"/api/v1/orgs/{orgId}/audit": {
+				get: protectedOperation("列出审计事件", {
+					response: "V1AuditPage",
+					parameters: [ORG_ID, ...CURSOR_PARAMS],
+				}),
+			},
+			"/api/v1/metrics": {
+				get: {
+					summary: "Prometheus 指标",
+					security: [],
+					responses: {
+						"200": {
+							description: "Prometheus 文本格式",
+							content: {
+								"text/plain": { schema: { type: "string" } },
+							},
+						},
+					},
+				},
+			},
+		},
+		components: {
+			schemas,
+			securitySchemes: {
+				bearerAuth: { type: "http", scheme: "bearer", bearerFormat: "JWT" },
+			},
+		},
+	};
+}
+
+export type V1SchemaName = keyof typeof SCHEMAS;
