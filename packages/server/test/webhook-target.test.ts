@@ -93,13 +93,13 @@ describe("WebhookDispatchTarget", () => {
 		const calls: { url: string; headers: Headers }[] = [];
 		const target = new WebhookDispatchTarget({
 			endpoints: [
-				{ url: "https://a.example.com/hook", secret: "one" },
+				{ url: "https://example.org/a", secret: "one" },
 				{
-					url: "https://disabled.example.com/hook",
+					url: "https://example.org/disabled",
 					secret: "x",
 					enabled: false,
 				},
-				{ url: "https://b.example.com/hook", secret: "two" },
+				{ url: "https://example.org/b", secret: "two" },
 			],
 			now: () => 0,
 			fetchImpl: async (url, init) => {
@@ -109,8 +109,8 @@ describe("WebhookDispatchTarget", () => {
 		});
 		await target.deliver(EVENT);
 		expect(calls.map((call) => call.url)).toEqual([
-			"https://a.example.com/hook",
-			"https://b.example.com/hook",
+			"https://example.org/a",
+			"https://example.org/b",
 		]);
 		expect(calls[0]?.headers.get("x-dramaticer-signature")).toBe(
 			signWebhookPayload("one", "0", EVENT.payload),
@@ -127,13 +127,13 @@ describe("WebhookDispatchTarget", () => {
 		expect(
 			() =>
 				new WebhookDispatchTarget({
-					endpoints: [{ url: "ftp://example.com/hook", secret: "x" }],
+					endpoints: [{ url: "ftp://example.org/hook", secret: "x" }],
 				}),
 		).toThrow("http/https");
 		expect(
 			() =>
 				new WebhookDispatchTarget({
-					endpoints: [{ url: "https://example.com/hook", secret: "  " }],
+					endpoints: [{ url: "https://example.org/hook", secret: "  " }],
 				}),
 		).toThrow("密钥不能为空");
 	});
@@ -239,13 +239,13 @@ describe("worker 参数中的 webhook 配置", () => {
 
 	it("URL 与密钥必须成对设置", () => {
 		vi.stubEnv("DRAMATICER_DATA_DIR", "/tmp/dramaticer-worker");
-		vi.stubEnv("DRAMATICER_WEBHOOK_URL", "https://hooks.example.com/x");
+		vi.stubEnv("DRAMATICER_WEBHOOK_URL", "https://example.org/hooks");
 		expect(() => parseWorkerArgs([])).toThrow("必须同时设置");
 
 		vi.stubEnv("DRAMATICER_WEBHOOK_SECRET", "top-secret");
 		const options = parseWorkerArgs([]);
 		expect(options.webhook?.endpoints).toEqual([
-			{ url: "https://hooks.example.com/x", secret: "top-secret" },
+			{ url: "https://example.org/hooks", secret: "top-secret" },
 		]);
 	});
 });

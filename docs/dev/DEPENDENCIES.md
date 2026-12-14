@@ -61,6 +61,9 @@
 | `peggy` | `packages/st-compat` | dev | 构建时生成 ST 兼容层确定性语法解析器 |
 | `@modelcontextprotocol/sdk` | `packages/server` | runtime | MCP 协议客户端/服务端官方 SDK（共享唯一 `zod@^4.6.7`） |
 | `aws4fetch` | `packages/server` | runtime | 零依赖 AWS SigV4 签名客户端，用于 S3 兼容对象存储的加密云同步 |
+| `pg` | `packages/server` | runtime | 控制面 Postgres 连接池：多实例共享租户、幂等键与登录限流状态（ADR-0180） |
+| `@types/pg` | `packages/server` | dev | `pg` 的类型声明 |
+| `pg-mem` | `packages/server` | dev | 离线单测中以真实 SQL 语义执行控制面迁移与存储实现 |
 | `marked` | `packages/web` | runtime | 正文与富文本 Markdown 解析（按需分包） |
 | `dompurify` | `packages/web` | runtime | 浏览器端 HTML 净化，防止富文本与沙箱输出 XSS |
 | `@types/dompurify` | `packages/web` | dev | `dompurify` 的类型声明 |

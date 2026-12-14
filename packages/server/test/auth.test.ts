@@ -390,32 +390,32 @@ describe("SessionStore 持久化、哈希存储与过期清理", () => {
 });
 
 describe("LoginRateLimiter 滑动窗口限流", () => {
-	it("15 分钟内连续失败 10 次触发冷却，登录成功清零，滑出窗口后恢复", () => {
+	it("15 分钟内连续失败 10 次触发冷却，登录成功清零，滑出窗口后恢复", async () => {
 		let nowMs = 1_700_000_000_000;
 		const limiter = createLoginRateLimiter({
 			now: () => nowMs,
 		});
 
 		for (let i = 0; i < 9; i += 1) {
-			expect(limiter.check("203.0.113.1").allowed).toBe(true);
-			limiter.recordFailure("203.0.113.1");
+			expect((await limiter.check("203.0.113.1")).allowed).toBe(true);
+			await limiter.recordFailure("203.0.113.1");
 		}
 		// 登录成功清零计数
-		limiter.reset("203.0.113.1");
-		expect(limiter.check("203.0.113.1").remainingAttempts).toBe(10);
+		await limiter.reset("203.0.113.1");
+		expect((await limiter.check("203.0.113.1")).remainingAttempts).toBe(10);
 
 		for (let i = 0; i < 10; i += 1) {
-			expect(limiter.check("203.0.113.1").allowed).toBe(true);
-			limiter.recordFailure("203.0.113.1");
+			expect((await limiter.check("203.0.113.1")).allowed).toBe(true);
+			await limiter.recordFailure("203.0.113.1");
 		}
-		const blocked = limiter.check("203.0.113.1");
+		const blocked = await limiter.check("203.0.113.1");
 		expect(blocked.allowed).toBe(false);
 		expect(blocked.retryAfterSeconds).toBe(900);
 		// 其他 IP 不受影响
-		expect(limiter.check("203.0.113.2").allowed).toBe(true);
+		expect((await limiter.check("203.0.113.2")).allowed).toBe(true);
 
 		// 推进 15 分钟 + 1 秒后解除冷却
 		nowMs += 15 * 60 * 1000 + 1000;
-		expect(limiter.check("203.0.113.1").allowed).toBe(true);
+		expect((await limiter.check("203.0.113.1")).allowed).toBe(true);
 	});
 });

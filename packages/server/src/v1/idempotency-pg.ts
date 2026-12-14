@@ -52,6 +52,8 @@ function isUniqueViolation(error: unknown): boolean {
 export interface PostgresIdempotencyStoreOptions {
 	readonly now?: () => number;
 	readonly ttlMs?: number;
+	/** 全局过期清理的最小间隔；默认 60 秒，0 表示每次 begin 都清理。 */
+	readonly sweepIntervalMs?: number;
 }
 
 /**
@@ -63,6 +65,8 @@ export class PostgresIdempotencyStore implements IdempotencyStore {
 	readonly #db: ControlPlaneDatabase;
 	readonly #now: () => number;
 	readonly #ttlMs: number;
+	readonly #sweepIntervalMs: number;
+	#lastSweep = Number.NEGATIVE_INFINITY;
 
 	constructor(
 		db: ControlPlaneDatabase,
@@ -71,6 +75,23 @@ export class PostgresIdempotencyStore implements IdempotencyStore {
 		this.#db = db;
 		this.#now = options.now ?? (() => Date.now());
 		this.#ttlMs = options.ttlMs ?? 24 * 60 * 60 * 1_000;
+		this.#sweepIntervalMs = options.sweepIntervalMs ?? 60_000;
+	}
+
+	/** 删除所有已过期记录；由 begin 节流调用，也可由定时任务直接调用。 */
+	async sweepExpired(): Promise<number> {
+		const rows = await this.#db.query(
+			"DELETE FROM idempotency_keys WHERE expires_at <= $1 RETURNING key",
+			[new Date(this.#now()).toISOString()],
+		);
+		return rows.length;
+	}
+
+	async #sweepIfDue(): Promise<void> {
+		const now = this.#now();
+		if (now - this.#lastSweep < this.#sweepIntervalMs) return;
+		this.#lastSweep = now;
+		await this.sweepExpired();
 	}
 
 	async begin(
@@ -78,6 +99,7 @@ export class PostgresIdempotencyStore implements IdempotencyStore {
 		key: string,
 		requestHash: string,
 	): Promise<IdempotencyBegin> {
+		await this.#sweepIfDue();
 		const nowIso = new Date(this.#now()).toISOString();
 		await this.#db.execute(
 			"DELETE FROM idempotency_keys WHERE org_id = $1 AND key = $2 AND expires_at <= $3",

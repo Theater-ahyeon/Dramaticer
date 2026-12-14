@@ -55,10 +55,10 @@ export interface RateLimitCheckResult {
 }
 
 export interface LoginRateLimiter {
-	check(clientKey: string): RateLimitCheckResult;
-	recordFailure(clientKey: string): RateLimitCheckResult;
-	reset(clientKey: string): void;
-	clear(): void;
+	check(clientKey: string): Promise<RateLimitCheckResult>;
+	recordFailure(clientKey: string): Promise<RateLimitCheckResult>;
+	reset(clientKey: string): Promise<void>;
+	clear(): Promise<void>;
 }
 
 export function createLoginRateLimiter(
@@ -125,7 +125,7 @@ export function createLoginRateLimiter(
 	};
 
 	return {
-		check(clientKey: string): RateLimitCheckResult {
+		async check(clientKey: string): Promise<RateLimitCheckResult> {
 			const currentMs = now();
 			const cutoff = currentMs - windowMs;
 			const existing = failuresByKey.get(clientKey);
@@ -149,7 +149,7 @@ export function createLoginRateLimiter(
 			return evaluate(recent, currentMs);
 		},
 
-		recordFailure(clientKey: string): RateLimitCheckResult {
+		async recordFailure(clientKey: string): Promise<RateLimitCheckResult> {
 			const currentMs = now();
 			const cutoff = currentMs - windowMs;
 			if (!failuresByKey.has(clientKey)) {
@@ -162,11 +162,11 @@ export function createLoginRateLimiter(
 			return evaluate(recent, currentMs);
 		},
 
-		reset(clientKey: string): void {
+		async reset(clientKey: string): Promise<void> {
 			failuresByKey.delete(clientKey);
 		},
 
-		clear(): void {
+		async clear(): Promise<void> {
 			failuresByKey.clear();
 		},
 	};

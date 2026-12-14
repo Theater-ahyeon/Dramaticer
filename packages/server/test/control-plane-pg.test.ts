@@ -5,6 +5,7 @@ import {
 	applyControlPlaneMigrations,
 	createPostgresControlPlaneDatabase,
 	createPostgresControlPlaneStore,
+	createPostgresLoginRateLimiter,
 } from "../src/index.js";
 
 function createPostgresFixture() {
@@ -30,8 +31,8 @@ async function seeded() {
 describe("PostgresControlPlaneStore（pg-mem 真实 SQL 执行）", () => {
 	it("迁移可在 Postgres 语法下执行且重复执行幂等", async () => {
 		const fixture = createPostgresFixture();
-		expect(await applyControlPlaneMigrations(fixture.db)).toEqual([1]);
-		expect(await applyControlPlaneMigrations(fixture.db)).toEqual([1]);
+		expect(await applyControlPlaneMigrations(fixture.db)).toEqual([1, 2]);
+		expect(await applyControlPlaneMigrations(fixture.db)).toEqual([1, 2]);
 	});
 
 	it("用户邮箱大小写归一且重复注册被拒绝", async () => {
@@ -178,5 +179,31 @@ describe("PostgresControlPlaneStore（pg-mem 真实 SQL 执行）", () => {
 		});
 		expect(created.email).toBe(tricky);
 		expect((await store.findUserByEmail(tricky))?.id).toBe(created.id);
+	});
+
+	it("登录失败计数在 Postgres 上按滑动窗口共享", async () => {
+		const { db } = createPostgresFixture();
+		await applyControlPlaneMigrations(db);
+		let nowMs = 1_700_000_000_000;
+		const limiter = createPostgresLoginRateLimiter(db, {
+			now: () => nowMs,
+			windowMs: 60_000,
+			maxFailures: 2,
+		});
+
+		expect((await limiter.check("203.0.113.9")).allowed).toBe(true);
+		await limiter.recordFailure("203.0.113.9");
+		await limiter.recordFailure("203.0.113.9");
+		const blocked = await limiter.check("203.0.113.9");
+		expect(blocked.allowed).toBe(false);
+		expect(blocked.retryAfterSeconds).toBe(60);
+		expect((await limiter.check("203.0.113.10")).allowed).toBe(true);
+
+		nowMs += 61_000;
+		expect((await limiter.check("203.0.113.9")).allowed).toBe(true);
+
+		await limiter.recordFailure("203.0.113.9");
+		await limiter.reset("203.0.113.9");
+		expect((await limiter.check("203.0.113.9")).remainingAttempts).toBe(2);
 	});
 });

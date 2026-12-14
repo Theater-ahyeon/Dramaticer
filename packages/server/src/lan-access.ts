@@ -320,11 +320,11 @@ export class LanAccessController {
 		return { revoked: this.#lanSessions.revokeAll() };
 	}
 
-	pair(
+	async pair(
 		providedToken: string,
 		clientIpOrReq: string | ProxyAwareRequest,
 		meta?: SessionCreateMeta,
-	): string {
+	): Promise<string> {
 		if (!this.enabled) {
 			throw new HttpError(403, "forbidden", "当前未开启局域网访问");
 		}
@@ -332,7 +332,7 @@ export class LanAccessController {
 			typeof clientIpOrReq === "string"
 				? clientIpOrReq
 				: resolveClientIp(clientIpOrReq, this.trustProxy);
-		if (!this.#pairRateLimiter.check(clientIp).allowed) {
+		if (!(await this.#pairRateLimiter.check(clientIp)).allowed) {
 			throw new HttpError(
 				429,
 				"too_many_requests",
@@ -346,12 +346,12 @@ export class LanAccessController {
 			this.#activeToken === null ||
 			!timingSafeEqual(sha256(normalized), this.#activeToken.digest)
 		) {
-			this.#pairRateLimiter.recordFailure(clientIp);
+			await this.#pairRateLimiter.recordFailure(clientIp);
 			throw new HttpError(401, "unauthorized", "配对码无效或已过期");
 		}
 		// 单次消费：成功后立即销毁配对码并清零该 IP 失败计数
 		this.#activeToken = null;
-		this.#pairRateLimiter.reset(clientIp);
+		await this.#pairRateLimiter.reset(clientIp);
 		const reqUa =
 			typeof clientIpOrReq === "string"
 				? undefined
@@ -366,7 +366,7 @@ export class LanAccessController {
 	async close(): Promise<void> {
 		this.#activeToken = null;
 		// 停机关闭时不清空已持久化的局域网会话，确保服务重启后已配对设备免重扫码续玩
-		this.#pairRateLimiter.clear();
+		await this.#pairRateLimiter.clear();
 		const server = this.#lanServer;
 		this.#lanServer = null;
 		this.#lanPort = null;
@@ -453,7 +453,7 @@ export async function handleLanRoute(params: {
 		const clientIp = resolveClientIp(req, effectiveTrustProxy);
 		const deviceName =
 			typeof body.deviceName === "string" ? body.deviceName : undefined;
-		const sessionToken = lan.pair(body.token, clientIp, {
+		const sessionToken = await lan.pair(body.token, clientIp, {
 			ip: clientIp,
 			userAgent: readHeader(req.headers["user-agent"]),
 			deviceName,

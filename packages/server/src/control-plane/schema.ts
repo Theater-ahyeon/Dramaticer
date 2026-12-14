@@ -210,6 +210,18 @@ export const CONTROL_PLANE_MIGRATIONS: readonly Migration[] = [
 			)`,
 		],
 	},
+	{
+		version: 2,
+		description: "登录失败计数：多实例共享的滑动窗口限流",
+		statements: [
+			`CREATE TABLE IF NOT EXISTS login_failures (
+				client_key text NOT NULL,
+				failure_at timestamptz NOT NULL DEFAULT now()
+			)`,
+			"CREATE INDEX IF NOT EXISTS login_failures_key_time_idx ON login_failures (client_key, failure_at DESC)",
+			"CREATE INDEX IF NOT EXISTS login_failures_time_idx ON login_failures (failure_at)",
+		],
+	},
 ];
 
 /** 生成给 DBA/迁移工具的纯 SQL 文本（不含参数）。 */
