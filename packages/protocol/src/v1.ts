@@ -105,6 +105,10 @@ export const V1CreateMemberRequestSchema = z.object({
 	role: V1RoleSchema,
 });
 
+export const V1UpdateMemberRequestSchema = z.object({
+	role: V1RoleSchema,
+});
+
 export const V1TenantRecordSchema = z.object({
 	orgId: z.string().min(1),
 	region: z.string().min(1),
@@ -194,6 +198,7 @@ export type V1RegisterRequest = z.infer<typeof V1RegisterRequestSchema>;
 export type V1LoginRequest = z.infer<typeof V1LoginRequestSchema>;
 export type V1AuthToken = z.infer<typeof V1AuthTokenSchema>;
 export type V1CreateMemberRequest = z.infer<typeof V1CreateMemberRequestSchema>;
+export type V1UpdateMemberRequest = z.infer<typeof V1UpdateMemberRequestSchema>;
 export type V1TenantRecord = z.infer<typeof V1TenantRecordSchema>;
 export type V1UsageEvent = z.infer<typeof V1UsageEventSchema>;
 export type V1RecordUsageRequest = z.infer<typeof V1RecordUsageRequestSchema>;

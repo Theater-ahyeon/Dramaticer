@@ -175,6 +175,12 @@ export interface ControlPlaneStore {
 		orgId: string,
 		userId: string,
 	): Promise<MembershipRecord | null>;
+	updateMembershipRole(
+		orgId: string,
+		userId: string,
+		role: ControlPlaneRole,
+	): Promise<MembershipRecord | null>;
+	removeMembership(orgId: string, userId: string): Promise<boolean>;
 	listMemberships(orgId: string): Promise<readonly MembershipRecord[]>;
 	createTenant(input: CreateTenantInput): Promise<TenantRecord>;
 	getTenant(orgId: string): Promise<TenantRecord | null>;

@@ -8,12 +8,14 @@ import {
 	V1LoginRequestSchema,
 	V1MeSchema,
 	V1MemberPageSchema,
+	V1MembershipSchema,
 	V1OrgListSchema,
 	V1OrgSchema,
 	V1ReadySchema,
 	V1RecordUsageRequestSchema,
 	V1RegisterRequestSchema,
 	V1TenantRecordSchema,
+	V1UpdateMemberRequestSchema,
 	V1UpdateOrgRequestSchema,
 	V1UsageEventSchema,
 	V1UsagePageSchema,
@@ -48,7 +50,9 @@ const SCHEMAS = {
 	V1RegisterRequest: V1RegisterRequestSchema,
 	V1LoginRequest: V1LoginRequestSchema,
 	V1CreateMemberRequest: V1CreateMemberRequestSchema,
+	V1UpdateMemberRequest: V1UpdateMemberRequestSchema,
 	V1UpdateOrgRequest: V1UpdateOrgRequestSchema,
+	V1Membership: V1MembershipSchema,
 	V1MemberPage: V1MemberPageSchema,
 	V1TenantRecord: V1TenantRecordSchema,
 	V1UsageEvent: V1UsageEventSchema,
@@ -124,6 +128,13 @@ function protectedOperation(
 
 const ORG_ID = {
 	name: "orgId",
+	in: "path",
+	required: true,
+	schema: { type: "string", minLength: 1 },
+} as const;
+
+const USER_ID = {
+	name: "userId",
 	in: "path",
 	required: true,
 	schema: { type: "string", minLength: 1 },
@@ -253,11 +264,28 @@ export function buildOpenApiDocument(
 				}),
 				post: protectedOperation("添加成员", {
 					body: "V1CreateMemberRequest",
-					response: "V1Me",
+					response: "V1Membership",
 					responseDescription: "成员已加入",
 					parameters: [ORG_ID],
 					errors: ["400", "401", "403", "404", "409", "500"],
 				}),
+			},
+			"/api/v1/orgs/{orgId}/members/{userId}": {
+				patch: protectedOperation("修改成员角色", {
+					body: "V1UpdateMemberRequest",
+					response: "V1Membership",
+					parameters: [ORG_ID, USER_ID],
+					errors: ["400", "401", "403", "404", "409", "500"],
+				}),
+				delete: {
+					summary: "移除成员",
+					security: [{ bearerAuth: [] }],
+					parameters: [ORG_ID, USER_ID],
+					responses: {
+						"204": { description: "成员已移除" },
+						...errorResponses("401", "403", "404", "409", "500"),
+					},
+				},
 			},
 			"/api/v1/orgs/{orgId}/tenant": {
 				get: protectedOperation("租户数据库状态", {

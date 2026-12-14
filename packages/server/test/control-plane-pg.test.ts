@@ -73,6 +73,24 @@ describe("PostgresControlPlaneStore（pg-mem 真实 SQL 执行）", () => {
 		expect(await store.listOrgsForUser(user.id)).toHaveLength(1);
 	});
 
+	it("成员角色更新与移除按组织隔离", async () => {
+		const { store, user, org } = await seeded();
+		const other = await store.createOrg({ slug: "Member-Other", name: "O" });
+		await store.addMembership(org.id, user.id, "viewer");
+
+		const updated = await store.updateMembershipRole(org.id, user.id, "editor");
+		expect(updated?.role).toBe("editor");
+		expect((await store.getMembership(org.id, user.id))?.role).toBe("editor");
+		expect(
+			await store.updateMembershipRole(other.id, user.id, "admin"),
+		).toBeNull();
+
+		expect(await store.removeMembership(other.id, user.id)).toBe(false);
+		expect(await store.removeMembership(org.id, user.id)).toBe(true);
+		expect(await store.getMembership(org.id, user.id)).toBeNull();
+		expect(await store.removeMembership(org.id, user.id)).toBe(false);
+	});
+
 	it("租户库初始化幂等并保留首个 volume", async () => {
 		const { store, org } = await seeded();
 		const first = await store.createTenant({

@@ -275,6 +275,93 @@ export class ControlPlaneAuth {
 		return membership;
 	}
 
+	async updateMemberRole(
+		context: AuthContext,
+		orgId: string,
+		userId: string,
+		role: ControlPlaneRole,
+	): Promise<MembershipRecord> {
+		const scope = await this.requireOrg(context, orgId, "member:write");
+		const target = await this.#store.getMembership(orgId, userId);
+		if (target === null) {
+			throw new ControlPlaneError(404, "not_found", "成员不存在");
+		}
+		if (role === "owner" && scope.role !== "owner") {
+			throw new ControlPlaneError(
+				403,
+				"forbidden",
+				"只有 owner 可以授予 owner 角色",
+			);
+		}
+		if (target.role === "owner" && scope.role !== "owner") {
+			throw new ControlPlaneError(
+				403,
+				"forbidden",
+				"只有 owner 可以修改 owner 的成员关系",
+			);
+		}
+		if (target.role === "owner" && role !== "owner") {
+			await this.#assertNotLastOwner(orgId, "不能移除最后一个 owner");
+		}
+		const updated = await this.#store.updateMembershipRole(orgId, userId, role);
+		if (updated === null) {
+			throw new ControlPlaneError(404, "not_found", "成员不存在");
+		}
+		await this.#store.appendAudit({
+			orgId,
+			actorUserId: context.user.id,
+			actorType: "user",
+			action: "member.role_change",
+			targetType: "user",
+			targetId: userId,
+			metadata: { from: target.role, to: role },
+		});
+		return updated;
+	}
+
+	async removeMember(
+		context: AuthContext,
+		orgId: string,
+		userId: string,
+	): Promise<void> {
+		const scope = await this.requireOrg(context, orgId, "member:write");
+		const target = await this.#store.getMembership(orgId, userId);
+		if (target === null) {
+			throw new ControlPlaneError(404, "not_found", "成员不存在");
+		}
+		if (target.role === "owner") {
+			if (scope.role !== "owner") {
+				throw new ControlPlaneError(
+					403,
+					"forbidden",
+					"只有 owner 可以移除 owner",
+				);
+			}
+			await this.#assertNotLastOwner(orgId, "不能移除最后一个 owner");
+		}
+		const removed = await this.#store.removeMembership(orgId, userId);
+		if (!removed) {
+			throw new ControlPlaneError(404, "not_found", "成员不存在");
+		}
+		await this.#store.appendAudit({
+			orgId,
+			actorUserId: context.user.id,
+			actorType: "user",
+			action: "member.remove",
+			targetType: "user",
+			targetId: userId,
+			metadata: { role: target.role },
+		});
+	}
+
+	async #assertNotLastOwner(orgId: string, message: string): Promise<void> {
+		const memberships = await this.#store.listMemberships(orgId);
+		const owners = memberships.filter((item) => item.role === "owner");
+		if (owners.length <= 1) {
+			throw new ControlPlaneError(409, "conflict", message);
+		}
+	}
+
 	async updateOrg(
 		context: AuthContext,
 		orgId: string,
