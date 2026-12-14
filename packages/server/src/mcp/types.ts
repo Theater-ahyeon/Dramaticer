@@ -1,6 +1,8 @@
 import type {
 	McpGetPromptRequest,
 	McpGetPromptResponse,
+	McpInvocationPrimitiveDto,
+	McpInvocationTraceDto,
 	McpListPromptsResponse,
 	McpListResourcesResponse,
 	McpPermissionManifestDto,
@@ -25,6 +27,8 @@ import type { SafeOutboundFetchOptions } from "../safe-outbound-fetch.js";
 
 export type {
 	McpGetPromptRequest,
+	McpInvocationPrimitiveDto,
+	McpInvocationTraceDto,
 	McpGetPromptResponse,
 	McpListPromptsResponse,
 	McpListResourcesResponse,
@@ -41,6 +45,8 @@ export type McpPromptDefinition = McpPromptDefinitionDto;
 export type McpPromptMessageItem = McpPromptMessageItemDto;
 export type McpSamplingPolicyConfig = McpSamplingPolicyConfigDto;
 export type McpSamplingConfigPatch = McpSamplingConfigPatchRequest;
+export type McpInvocationPrimitive = McpInvocationPrimitiveDto;
+export type McpInvocationTrace = McpInvocationTraceDto;
 export type McpSamplingTraceStatus = McpSamplingTraceStatusDto;
 export type McpSamplingTraceEntry = McpSamplingTraceEntryDto;
 
@@ -145,6 +151,10 @@ export type McpTransportFactory = (
 ) => Transport | Promise<Transport>;
 
 export interface McpOperationOptions {
+	readonly invocation?: {
+		readonly primitive: McpInvocationPrimitive;
+		readonly operation: string;
+	};
 	readonly fetchOptions?: McpHttpFetchExtraOptions;
 	readonly timeoutMs?: number;
 	readonly samplingResponder?: McpSamplingResponder;

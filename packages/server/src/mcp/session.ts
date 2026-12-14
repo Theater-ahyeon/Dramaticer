@@ -17,6 +17,7 @@ import {
 } from "../mcp-policy.js";
 import { getMcpServerSamplingConfig, toMcpPolicyConfig } from "./registry.js";
 import { McpSamplingBudgetWall, attachSamplingHandler } from "./sampling.js";
+import { recordMcpInvocationTrace } from "./trace.js";
 import {
 	McpClientError,
 	type McpHttpFetchExtraOptions,
@@ -27,6 +28,14 @@ import {
 const CLIENT_INFO = { name: "dramaticer", version: "0.1.0" } as const;
 
 export const MCP_TIMEOUT_SENTINEL = "MCP_TIMEOUT";
+
+function abortFailure(signal: AbortSignal): Promise<never> {
+	const { promise, reject } = Promise.withResolvers<never>();
+	const onAbort = (): void => reject(new Error(MCP_TIMEOUT_SENTINEL));
+	if (signal.aborted) onAbort();
+	else signal.addEventListener("abort", onAbort, { once: true });
+	return promise;
+}
 
 function isSdkTimeoutError(error: unknown): boolean {
 	if (error instanceof McpError && error.code === ErrorCode.RequestTimeout) {
@@ -157,14 +166,14 @@ export async function createSdkTransport(
 	timeoutMs: number,
 	options: McpOperationOptions = {},
 ): Promise<Transport> {
-	if (options.transportFactory !== undefined) {
-		return await options.transportFactory(server, timeoutMs);
-	}
 	await assertMcpServerConfigAllowed(
 		toMcpPolicyConfig(server.transport),
 		policy,
 		options.fetchOptions ?? {},
 	);
+	if (options.transportFactory !== undefined) {
+		return await options.transportFactory(server, timeoutMs);
+	}
 	if (server.transport.transport === "stdio") {
 		const inner = new StdioClientTransport({
 			command: server.transport.command,
@@ -248,13 +257,7 @@ export async function openMcpSession(
 				signal: controller.signal,
 				timeout: timeoutMs,
 			}),
-			new Promise<never>((_resolve, reject) => {
-				controller.signal.addEventListener(
-					"abort",
-					() => reject(new Error(MCP_TIMEOUT_SENTINEL)),
-					{ once: true },
-				);
-			}),
+			abortFailure(controller.signal),
 		]);
 	} catch (error) {
 		await client.close().catch(() => {});
@@ -291,41 +294,54 @@ export async function withMcpSession<T>(
 	run: (session: ManagedMcpSession, signal: AbortSignal) => Promise<T>,
 ): Promise<T> {
 	const startedAt = Date.now();
-	const session = await openMcpSession(
-		store,
-		server,
-		policy,
-		timeoutMs,
-		options,
-	);
-	const remainingMs = Math.max(10, timeoutMs - (Date.now() - startedAt));
 	const controller = new AbortController();
 	let timedOut = false;
+	let session: ManagedMcpSession | null = null;
+	const invocation = options.invocation;
+	const record = (status: "ok" | "denied" | "error", error?: unknown): void => {
+		if (invocation === undefined) return;
+		recordMcpInvocationTrace(store, {
+			serverId: server.id,
+			primitive: invocation.primitive,
+			operation: invocation.operation,
+			status,
+			durationMs: Math.max(0, Date.now() - startedAt),
+			...(error === undefined
+				? {}
+				: { error: error instanceof Error ? error.message : String(error) }),
+		});
+	};
 	const timer = setTimeout(() => {
 		timedOut = true;
 		controller.abort(new Error(MCP_TIMEOUT_SENTINEL));
-	}, remainingMs);
+	}, timeoutMs);
 	timer.unref?.();
 
 	try {
-		return await Promise.race([
+		session = await openMcpSession(store, server, policy, timeoutMs, options);
+		const result = await Promise.race([
 			run(session, controller.signal),
-			new Promise<never>((_resolve, reject) => {
-				controller.signal.addEventListener(
-					"abort",
-					() => reject(new Error(MCP_TIMEOUT_SENTINEL)),
-					{ once: true },
-				);
-			}),
+			abortFailure(controller.signal),
 		]);
+		record("ok");
+		return result;
 	} catch (error) {
 		if (timedOut || controller.signal.aborted || isSdkTimeoutError(error)) {
+			record("error", new Error(MCP_TIMEOUT_SENTINEL));
 			throw new Error(MCP_TIMEOUT_SENTINEL);
 		}
+		record(
+			error instanceof Error &&
+				"statusCode" in error &&
+				error.statusCode === 403
+				? "denied"
+				: "error",
+			error,
+		);
 		throw error;
 	} finally {
 		clearTimeout(timer);
-		await session.close();
+		await session?.close();
 	}
 }
 

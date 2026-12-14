@@ -15,6 +15,7 @@ import {
 	saveRegisteredMcpServers,
 } from "./registry.js";
 import { MCP_TIMEOUT_SENTINEL, withMcpSession } from "./session.js";
+import { recordMcpDeniedInvocation } from "./trace.js";
 import {
 	McpClientError,
 	type McpGetPromptRequest,
@@ -42,6 +43,7 @@ function normalizeOperationOptions(
 		"samplingResponder" in input ||
 		"transportFactory" in input ||
 		"onSamplingTrace" in input ||
+		"invocation" in input ||
 		"preferSse" in input
 	) {
 		return input as McpOperationOptions;
@@ -67,6 +69,14 @@ function normalizeToolContent(raw: unknown): McpToolContentItemDto[] {
 	);
 }
 
+function withInvocation(
+	options: McpOperationOptions,
+	primitive: "tools" | "resources" | "prompts",
+	operation: string,
+): McpOperationOptions {
+	return { ...options, invocation: { primitive, operation } };
+}
+
 /** 1) Tools 发现（官方 SDK `client.listTools()` + 持久化已发现清单）。 */
 export async function discoverMcpServerTools(
 	store: StoryStore,
@@ -83,7 +93,7 @@ export async function discoverMcpServerTools(
 		server,
 		policy,
 		timeoutMs,
-		opOpts,
+		withInvocation(opOpts, "tools", "discover"),
 		async (session, signal) => {
 			const res = await session.client.listTools(undefined, {
 				signal,
@@ -131,20 +141,29 @@ export async function callMcpServerTool(
 ): Promise<McpCallToolResponse> {
 	const { server } = requireRegisteredMcpServer(store, id);
 	if (!server.enabled) {
+		recordMcpDeniedInvocation(store, id, "tools", "call", "server_disabled");
 		throw new McpClientError(`MCP 服务器已停用：${server.name}`, 400);
 	}
 	const toolName = request.toolName.trim();
 	if (!toolName) throw new McpClientError("缺少 MCP 工具名 toolName", 400);
 	if (!server.approvedTools.includes(toolName)) {
 		const found = server.discoveredTools.find((t) => t.name === toolName);
-		throw new McpToolApprovalError({
+		const manifest = {
 			serverId: server.id,
 			serverName: server.name,
 			toolName,
 			description: found?.description ?? "",
 			approvedTools: server.approvedTools,
 			requiredPermission: `mcp.tool.call:${server.id}:${toolName}`,
-		});
+		};
+		recordMcpDeniedInvocation(
+			store,
+			server.id,
+			"tools",
+			"call",
+			manifest.requiredPermission,
+		);
+		throw new McpToolApprovalError(manifest);
 	}
 	const timeoutMs = clampMcpTimeout(request.timeoutMs ?? server.timeoutMs);
 	const t0 = Date.now();
@@ -169,7 +188,7 @@ export async function callMcpServerTool(
 			server,
 			policy,
 			timeoutMs,
-			options,
+			withInvocation(options, "tools", "call"),
 			async (session, signal) =>
 				await session.client.callTool(
 					{ name: toolName, arguments: request.arguments ?? {} },
@@ -215,6 +234,13 @@ export async function listMcpServerResources(
 ): Promise<McpListResourcesResponse> {
 	const { server } = requireRegisteredMcpServer(store, id);
 	if (!server.enabled) {
+		recordMcpDeniedInvocation(
+			store,
+			id,
+			"resources",
+			"list",
+			"server_disabled",
+		);
 		throw new McpClientError(`MCP 服务器已停用：${server.name}`, 400);
 	}
 	const timeoutMs = clampMcpTimeout(options.timeoutMs ?? server.timeoutMs);
@@ -224,7 +250,7 @@ export async function listMcpServerResources(
 			server,
 			policy,
 			timeoutMs,
-			options,
+			withInvocation(options, "resources", "list"),
 			async (session, signal) => {
 				const listed = await session.client.listResources(undefined, {
 					signal,
@@ -285,6 +311,13 @@ export async function readMcpServerResource(
 ): Promise<McpReadResourceResponse> {
 	const { server } = requireRegisteredMcpServer(store, id);
 	if (!server.enabled) {
+		recordMcpDeniedInvocation(
+			store,
+			id,
+			"resources",
+			"read",
+			"server_disabled",
+		);
 		throw new McpClientError(`MCP 服务器已停用：${server.name}`, 400);
 	}
 	const cleanUri = uri.trim();
@@ -296,7 +329,7 @@ export async function readMcpServerResource(
 			server,
 			policy,
 			timeoutMs,
-			options,
+			withInvocation(options, "resources", "read"),
 			async (session, signal) => {
 				const res = await session.client.readResource(
 					{ uri: cleanUri },
@@ -336,6 +369,7 @@ export async function listMcpServerPrompts(
 ): Promise<McpListPromptsResponse> {
 	const { server } = requireRegisteredMcpServer(store, id);
 	if (!server.enabled) {
+		recordMcpDeniedInvocation(store, id, "prompts", "list", "server_disabled");
 		throw new McpClientError(`MCP 服务器已停用：${server.name}`, 400);
 	}
 	const timeoutMs = clampMcpTimeout(options.timeoutMs ?? server.timeoutMs);
@@ -345,7 +379,7 @@ export async function listMcpServerPrompts(
 			server,
 			policy,
 			timeoutMs,
-			options,
+			withInvocation(options, "prompts", "list"),
 			async (session, signal) => {
 				const res = await session.client.listPrompts(undefined, {
 					signal,
@@ -393,6 +427,7 @@ export async function getMcpServerPrompt(
 ): Promise<McpGetPromptResponse> {
 	const { server } = requireRegisteredMcpServer(store, id);
 	if (!server.enabled) {
+		recordMcpDeniedInvocation(store, id, "prompts", "get", "server_disabled");
 		throw new McpClientError(`MCP 服务器已停用：${server.name}`, 400);
 	}
 	const promptName = request.name.trim();
@@ -406,7 +441,7 @@ export async function getMcpServerPrompt(
 			server,
 			policy,
 			timeoutMs,
-			options,
+			withInvocation(options, "prompts", "get"),
 			async (session, signal) => {
 				const res = await session.client.getPrompt(
 					{

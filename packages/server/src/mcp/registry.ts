@@ -13,9 +13,12 @@ import type {
 } from "@dramaticer/protocol";
 import {
 	type McpPolicy,
+	McpPolicyError,
 	type McpServerTransportConfig,
 	assertMcpServerConfigAllowed,
 } from "../mcp-policy.js";
+import { OutboundFetchBlockedError } from "../safe-outbound-fetch.js";
+import { recordMcpInvocationTrace } from "./trace.js";
 import {
 	DEFAULT_MCP_TOOL_TIMEOUT_MS,
 	DEFAULT_SAMPLING_MAX_REQUESTS,
@@ -194,11 +197,29 @@ export async function registerMcpServer(
 	const transport = parseTransport(input.transport);
 	if (!transport) throw new McpClientError("MCP transport 配置不合法", 400);
 	const timeoutMs = clampMcpTimeout(input.timeoutMs);
-	await assertMcpServerConfigAllowed(
-		toMcpPolicyConfig(transport),
-		policy,
-		fetchOptions,
-	);
+	const startedAt = Date.now();
+	const traceServerId = input.id?.trim() || "unregistered";
+	try {
+		await assertMcpServerConfigAllowed(
+			toMcpPolicyConfig(transport),
+			policy,
+			fetchOptions,
+		);
+	} catch (error) {
+		recordMcpInvocationTrace(store, {
+			serverId: traceServerId,
+			primitive: "connection",
+			operation: "register",
+			status:
+				error instanceof McpPolicyError ||
+				error instanceof OutboundFetchBlockedError
+					? "denied"
+					: "error",
+			durationMs: Math.max(0, Date.now() - startedAt),
+			error: error instanceof Error ? error.message : String(error),
+		});
+		throw error;
+	}
 	const now = new Date().toISOString();
 	const servers = listRegisteredMcpServers(store);
 	const id = input.id?.trim() || `mcp_${randomUUID()}`;
@@ -223,6 +244,13 @@ export async function registerMcpServer(
 		store,
 		idx >= 0 ? servers.map((s, i) => (i === idx ? rec : s)) : [...servers, rec],
 	);
+	recordMcpInvocationTrace(store, {
+		serverId: id,
+		primitive: "connection",
+		operation: "register",
+		status: "ok",
+		durationMs: Math.max(0, Date.now() - startedAt),
+	});
 	return rec;
 }
 
@@ -242,6 +270,13 @@ export function approveMcpServerTools(
 		approvedTools,
 		updatedAt: new Date().toISOString(),
 	};
+	recordMcpInvocationTrace(store, {
+		serverId: id,
+		primitive: "tools",
+		operation: "approve",
+		status: "ok",
+		durationMs: 0,
+	});
 	saveRegisteredMcpServers(
 		store,
 		servers.map((s, i) => (i === idx ? updated : s)),
@@ -373,6 +408,13 @@ export function configureMcpServerSampling(
 		updatedAt: new Date().toISOString(),
 	};
 	saveSamplingConfigMap(store, { ...map, [id]: next });
+	recordMcpInvocationTrace(store, {
+		serverId: id,
+		primitive: "sampling",
+		operation: "configure",
+		status: "ok",
+		durationMs: 0,
+	});
 	return next;
 }
 

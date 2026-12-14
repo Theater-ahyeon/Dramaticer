@@ -7,7 +7,8 @@ import {
 	ErrorCode,
 	McpError,
 } from "@modelcontextprotocol/sdk/types.js";
-import { recordMcpSamplingTrace } from "./registry.js";
+import { listMcpSamplingTraces, recordMcpSamplingTrace } from "./registry.js";
+import { recordMcpInvocationTrace } from "./trace.js";
 import {
 	McpSamplingBudgetExceededError,
 	McpSamplingDeniedError,
@@ -64,6 +65,11 @@ export class McpSamplingBudgetWall {
 		this.#config = options.config;
 		this.#responder = options.responder ?? null;
 		this.#onTrace = options.onTrace;
+		const previous = listMcpSamplingTraces(this.#store, options.serverId, 1).at(
+			-1,
+		);
+		this.#usedTokens = previous?.cumulativeTokens ?? 0;
+		this.#requestCount = previous?.requestCount ?? 0;
 	}
 
 	get usedTokens(): number {
@@ -102,6 +108,19 @@ export class McpSamplingBudgetWall {
 			...(input.reason === undefined ? {} : { reason: input.reason }),
 		};
 		recordMcpSamplingTrace(this.#store, entry);
+		recordMcpInvocationTrace(this.#store, {
+			serverId: this.#serverId,
+			primitive: "sampling",
+			operation: "createMessage",
+			status:
+				input.status === "denied"
+					? "denied"
+					: input.status === "ok"
+						? "ok"
+						: "error",
+			durationMs: input.durationMs,
+			...(input.reason === undefined ? {} : { error: input.reason }),
+		});
 		this.#onTrace?.(entry);
 		return entry;
 	}

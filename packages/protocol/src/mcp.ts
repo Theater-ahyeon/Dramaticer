@@ -246,6 +246,24 @@ export interface McpSamplingTraceEntryDto {
 	readonly reason?: string;
 }
 
+export type McpInvocationPrimitiveDto =
+	| "tools"
+	| "resources"
+	| "prompts"
+	| "sampling"
+	| "connection";
+
+export interface McpInvocationTraceDto {
+	readonly id: string;
+	readonly serverId: string;
+	readonly timestamp: string;
+	readonly primitive: McpInvocationPrimitiveDto;
+	readonly operation: string;
+	readonly status: "ok" | "denied" | "error";
+	readonly durationMs: number;
+	readonly error?: string;
+}
+
 export interface McpSamplingConfigResponse {
 	readonly serverId: string;
 	readonly sampling: McpSamplingPolicyConfigDto;
