@@ -150,4 +150,39 @@ describe("CMD 提交纪律门禁", () => {
 			]),
 		).toEqual([]);
 	});
+
+	it("把披露写成列表项（- 验证:）同样通过", () => {
+		const message = [
+			"fix(core): close lock bypass",
+			"",
+			"- 红相: packages/core/test/turn-lock.test.ts 旧代码覆盖了玩家锁",
+			"- 验证: pnpm exec vitest run packages/core/test/turn-lock.test.ts",
+			"- 未验证: 未跑 e2e",
+		].join("\n");
+		expect(
+			parseCommitDiscipline(message, [
+				"packages/core/src/chat/turn.ts",
+				"packages/core/test/turn-lock.test.ts",
+			]),
+		).toEqual([]);
+	});
+
+	it("列表项形式缺「未验证:」仍判 CMD2", () => {
+		const message = [
+			"fix(core): close lock bypass",
+			"",
+			"- 红相: packages/core/test/turn-lock.test.ts 旧代码覆盖了玩家锁",
+			"- 验证: pnpm exec vitest run packages/core/test/turn-lock.test.ts",
+		].join("\n");
+		expect(parseCommitDiscipline(message, [])).toContain(
+			"CMD2 缺少「未验证:」披露（没有未验证项就写「无」）",
+		);
+	});
+
+	it("列表项形式缺「验证:」仍判 CMD1", () => {
+		const message = ["chore: tidy", "", "- 未验证: 无"].join("\n");
+		expect(parseCommitDiscipline(message, [])).toContain(
+			"CMD1 缺少「验证:」披露（列出实际跑过的命令）",
+		);
+	});
 });

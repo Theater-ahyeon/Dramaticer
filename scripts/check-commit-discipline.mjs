@@ -14,12 +14,18 @@ import { pathToFileURL } from "node:url";
  * Merge / Revert 提交不含自身改动，跳过。
  */
 
-const KEYWORD_VERIFY = /^(?:验证|Verified)\s*[:：]\s*(.*)$/;
-const KEYWORD_UNVERIFIED = /^(?:未验证|Not verified)\s*[:：]\s*(.*)$/;
-const KEYWORD_RED = /^(?:红相|Red phase)\s*[:：]\s*(.*)$/;
-const KEYWORD_NO_TEST = /^(?:无测试改动|No test change)\s*[:：]\s*(.*)$/;
-const ANY_KEYWORD =
-	/^(?:验证|未验证|红相|无测试改动|Verified|Not verified|Red phase|No test change)\s*[:：]/;
+const BULLET_PREFIX = String.raw`^\s*(?:[-*]\s+)?`;
+const KEYWORD_VERIFY = new RegExp(`${BULLET_PREFIX}(?:验证|Verified)\\s*[:：]\\s*(.*)$`);
+const KEYWORD_UNVERIFIED = new RegExp(
+	`${BULLET_PREFIX}(?:未验证|Not verified)\\s*[:：]\\s*(.*)$`,
+);
+const KEYWORD_RED = new RegExp(`${BULLET_PREFIX}(?:红相|Red phase)\\s*[:：]\\s*(.*)$`);
+const KEYWORD_NO_TEST = new RegExp(
+	`${BULLET_PREFIX}(?:无测试改动|No test change)\\s*[:：]\\s*(.*)$`,
+);
+const ANY_KEYWORD = new RegExp(
+	`${BULLET_PREFIX}(?:验证|未验证|红相|无测试改动|Verified|Not verified|Red phase|No test change)\\s*[:：]`,
+);
 
 const SRC_PATH = /^(?:packages\/[^/]+\/src\/|apps\/)/;
 const TEST_PATH =
