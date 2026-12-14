@@ -1,5 +1,5 @@
 import { strFromU8, unzipSync } from "fflate";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
 	type BookExportInput,
 	buildBookExportFileName,
@@ -11,6 +11,17 @@ import {
 const FAKE_PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]);
 const FAKE_JPG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 5, 6, 7, 8]);
 const FAKE_WEBP = new Uint8Array([0x52, 0x49, 0x46, 0x46, 9, 10, 11, 12]);
+
+/** 在两个不同的系统时间导出 EPUB，用于验证 ZIP 时间戳不影响字节一致性。 */
+function exportEpubAt(input: BookExportInput, timeMs: number) {
+	vi.useFakeTimers();
+	try {
+		vi.setSystemTime(timeMs);
+		return exportBookFormat(input, "epub");
+	} finally {
+		vi.useRealTimers();
+	}
+}
 
 function sampleInput(): BookExportInput {
 	return {
@@ -161,8 +172,8 @@ describe("多格式小说导出（book-formats）", () => {
 
 	it("EPUB 3.0 符合 OCF 规范：mimetype 为首个不压缩条目、清单与目录完整、XML 严格转义且可重复一致", () => {
 		const input = sampleInput();
-		const output = exportBookFormat(input, "epub");
-		const output2 = exportBookFormat(input, "epub");
+		const output = exportEpubAt(input, Date.parse("2026-12-06T10:20:30.000Z"));
+		const output2 = exportEpubAt(input, Date.parse("2026-12-06T10:20:33.000Z"));
 		expect(output.format).toBe("epub");
 		expect(output.mediaType).toBe("application/epub+zip");
 		expect(output.fileName.endsWith(".epub")).toBe(true);

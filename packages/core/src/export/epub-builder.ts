@@ -395,5 +395,5 @@ export function buildEpubBytes(book: EpubBookModel): Uint8Array {
 		entries[imgPath] = [img.bytes, { level: 0 }];
 	}
 
-	return zipSync(entries);
+	return zipSync(entries, { mtime: Date.UTC(2026, 0, 1) });
 }
