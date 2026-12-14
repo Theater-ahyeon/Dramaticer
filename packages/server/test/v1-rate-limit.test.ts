@@ -27,10 +27,7 @@ async function startApp(now: () => number) {
 		}),
 	});
 	const server: Server = createServer((req, res) => {
-		const url = new URL(
-			req.url ?? "/",
-			`http://${req.headers.host ?? "127.0.0.1"}`,
-		);
+		const url = new URL(req.url ?? "/", "http://127.0.0.1");
 		void handleV1Request(req, res, url, req.method ?? "GET", runtime);
 	});
 	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -50,13 +47,13 @@ async function startApp(now: () => number) {
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify(body),
 		});
-	return { origin, post };
+	return { origin, post, runtime };
 }
 
 describe("/api/v1 登录限速", () => {
 	it("连续失败达到上限返回 429，窗口过后恢复", async () => {
 		let clock = Date.parse("2026-01-01T00:00:00.000Z");
-		const { post } = await startApp(() => clock);
+		const { post, runtime } = await startApp(() => clock);
 		const registered = await post("/api/v1/auth/register", {
 			email: "owner@example.com",
 			password: PASSWORD,
@@ -77,6 +74,12 @@ describe("/api/v1 登录限速", () => {
 		};
 		expect(body.error.code).toBe("too_many_requests");
 		expect(body.error.retryable).toBe(true);
+
+		const metrics = runtime.telemetry.metricsText();
+		expect(metrics).toContain(
+			'auth_login_failures_total{reason="invalid_credentials"} 2',
+		);
+		expect(metrics).toContain("auth_login_throttled_total 1");
 
 		clock += 61_000;
 		const ok = await post("/api/v1/auth/login", {

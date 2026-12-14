@@ -148,7 +148,7 @@ function parseBody<T>(schema: z.ZodType<T>, body: unknown): T {
 function sendV1Json(
 	res: ServerResponse,
 	status: number,
-	body: unknown,
+	body: V1Error | object,
 	requestId: string,
 	headers: Readonly<Record<string, string>> = {},
 ): void {
@@ -211,9 +211,10 @@ function clientKey(req: IncomingMessage): string {
 }
 
 /** 同一来源连续失败过多时拒绝；按窗口滑动计数，成功登录清零。 */
-function requireLoginBudget(ctx: RouteContext): void {
-	const check = ctx.runtime.loginLimiter.check(clientKey(ctx.req));
+async function requireLoginBudget(ctx: RouteContext): Promise<void> {
+	const check = await ctx.runtime.loginLimiter.check(clientKey(ctx.req));
 	if (check.allowed) return;
+	ctx.runtime.telemetry.recordCounter("auth_login_throttled_total", 1);
 	throw new V1HttpError(
 		429,
 		"too_many_requests",
@@ -234,7 +235,7 @@ async function handleAuthRegister(ctx: RouteContext): Promise<void> {
 	if (!ctx.runtime.allowRegistration) {
 		throw v1Error(403, "forbidden", "当前部署未开放自助注册");
 	}
-	requireLoginBudget(ctx);
+	await requireLoginBudget(ctx);
 	const body = parseBody(
 		V1RegisterRequestSchema,
 		await readBody(ctx.req, ctx.runtime),
@@ -264,7 +265,7 @@ async function handleAuthRegister(ctx: RouteContext): Promise<void> {
 
 async function handleAuthLogin(ctx: RouteContext): Promise<void> {
 	if (!methodIs(ctx.method, ["POST"])) rejectMethod(ctx.method, ["POST"]);
-	requireLoginBudget(ctx);
+	await requireLoginBudget(ctx);
 	const body = parseBody(
 		V1LoginRequestSchema,
 		await readBody(ctx.req, ctx.runtime),
@@ -272,7 +273,7 @@ async function handleAuthLogin(ctx: RouteContext): Promise<void> {
 	const key = clientKey(ctx.req);
 	try {
 		const result = await ctx.runtime.auth.login(body.email, body.password);
-		ctx.runtime.loginLimiter.reset(key);
+		await ctx.runtime.loginLimiter.reset(key);
 		const orgs = await ctx.runtime.auth.orgsForUser(result.user.id);
 		sendV1Json(
 			ctx.res,
@@ -288,7 +289,10 @@ async function handleAuthLogin(ctx: RouteContext): Promise<void> {
 	} catch (error) {
 		// 本次失败照常返回 401；达到阈值后由下一次请求的 check 拒绝。
 		if (error instanceof ControlPlaneError && error.status === 401) {
-			ctx.runtime.loginLimiter.recordFailure(key);
+			await ctx.runtime.loginLimiter.recordFailure(key);
+			ctx.runtime.telemetry.recordCounter("auth_login_failures_total", 1, {
+				reason: "invalid_credentials",
+			});
 		}
 		throw mapControlPlaneError(error);
 	}
@@ -823,7 +827,7 @@ async function handleUsage(ctx: RouteContext, orgId: string): Promise<void> {
 			sendV1Json(
 				ctx.res,
 				begin.record.responseStatus ?? 200,
-				begin.record.responseBody,
+				begin.record.responseBody as object,
 				ctx.requestId,
 				{ "Idempotency-Replayed": "true" },
 			);

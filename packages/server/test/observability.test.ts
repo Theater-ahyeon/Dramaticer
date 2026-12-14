@@ -145,7 +145,7 @@ describe("OTLP/HTTP 导出", () => {
 			environment: "test",
 			log: () => {},
 			fetchImpl: fetch,
-			otlpEndpoint: "http://collector:4318/",
+			otlpEndpoint: "http://127.0.0.1:4318/",
 			otlpHeaders: { "x-tenant": "t1" },
 		});
 		const span = telemetry.startSpan("job.run", { password: "x" });
@@ -156,9 +156,9 @@ describe("OTLP/HTTP 导出", () => {
 
 		await telemetry.flush();
 		expect(posts.map((post) => post.url)).toEqual([
-			"http://collector:4318/v1/traces",
-			"http://collector:4318/v1/metrics",
-			"http://collector:4318/v1/logs",
+			"http://127.0.0.1:4318/v1/traces",
+			"http://127.0.0.1:4318/v1/metrics",
+			"http://127.0.0.1:4318/v1/logs",
 		]);
 
 		const traces = posts[0]?.body as {
@@ -229,7 +229,7 @@ describe("OTLP/HTTP 导出", () => {
 
 		await telemetry.flush();
 		expect(posts).toHaveLength(4);
-		expect(posts[3]?.url).toBe("http://collector:4318/v1/metrics");
+		expect(posts[3]?.url).toBe("http://127.0.0.1:4318/v1/metrics");
 	});
 
 	it("未配置端点时 flush 不发起请求", async () => {
@@ -248,7 +248,7 @@ describe("OTLP/HTTP 导出", () => {
 		const lines: string[] = [];
 		const telemetry = new InMemoryTelemetry({
 			log: (line) => lines.push(line),
-			otlpEndpoint: "http://collector:4318",
+			otlpEndpoint: "http://127.0.0.1:4318",
 			fetchImpl: (async () =>
 				new Response("err", { status: 500 })) as typeof fetch,
 		});
@@ -262,7 +262,7 @@ describe("OTLP/HTTP 导出", () => {
 		const telemetry = initTelemetryFromEnv(
 			{
 				OTEL_SERVICE_NAME: "dramaticer-env",
-				OTEL_EXPORTER_OTLP_ENDPOINT: "http://collector:4318",
+				OTEL_EXPORTER_OTLP_ENDPOINT: "http://127.0.0.1:4318",
 			},
 			{ log: (line) => lines.push(line) },
 		);

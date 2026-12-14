@@ -71,9 +71,9 @@ async function registerOwner(
 describe("控制面迁移", () => {
 	it("按版本顺序执行一次并在重复调用时跳过", async () => {
 		const db = new MemoryControlPlaneDatabase();
-		expect(await applyControlPlaneMigrations(db)).toEqual([1]);
+		expect(await applyControlPlaneMigrations(db)).toEqual([1, 2]);
 		const executedAfterFirst = db.executed.length;
-		expect(await applyControlPlaneMigrations(db)).toEqual([1]);
+		expect(await applyControlPlaneMigrations(db)).toEqual([1, 2]);
 		expect(db.executed.length).toBe(executedAfterFirst + 1);
 		expect(
 			db.executed.filter((sql) =>
@@ -84,7 +84,7 @@ describe("控制面迁移", () => {
 			db.executed.filter((sql) =>
 				sql.includes("INSERT INTO schema_migrations"),
 			),
-		).toHaveLength(1);
+		).toHaveLength(2);
 		expect(
 			db.executed.some((sql) =>
 				sql.includes("CREATE TABLE IF NOT EXISTS users"),

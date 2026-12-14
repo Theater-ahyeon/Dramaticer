@@ -36,10 +36,7 @@ async function startApp(
 		runtime,
 		origin: "",
 		server: createServer((req, res) => {
-			const url = new URL(
-				req.url ?? "/",
-				`http://${req.headers.host ?? "127.0.0.1"}`,
-			);
+			const url = new URL(req.url ?? "/", "http://127.0.0.1");
 			void handleV1Request(req, res, url, req.method ?? "GET", runtime);
 		}),
 	};

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { ServerResponse } from "node:http";
-import type { ApiErrorCode } from "@dramaticer/protocol";
+import type { ApiErrorCode, V1Error } from "@dramaticer/protocol";
 import { sendJson } from "../http.js";
 
 export class V1HttpError extends Error {
@@ -46,7 +46,7 @@ export function sendV1Error(
 	error: V1HttpError,
 	requestId: string,
 ): void {
-	const body = {
+	const body: V1Error = {
 		error: {
 			code: error.code,
 			message: error.message,

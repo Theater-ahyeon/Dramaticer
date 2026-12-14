@@ -2758,3 +2758,8 @@
 - **背景**：I4/G6 禁止单楼原文被修改或删除，但玩家需要能彻底物理清除已归档的整本故事（含媒体、向量与增量同步日志）以及无损撤回尾楼。
 - **决定**：① 新增 `story_purge_guard` 临时守卫与 v109 受控删除触发器，仅允许 `packages/core/src/store/repos/story-purge.ts` 在原子 `BEGIN IMMEDIATE` 整本清除事务内执行 `DELETE FROM nodes WHERE story_id = ?`，并同步清理 `sync_oplog`、`story-media` 与孤儿 `media_blobs`（`NodesPort`/`SqliteNodesPort` 与 `nodes_immutable` 保持 100% 不可变，单行 `DELETE FROM nodes WHERE id = ?` 仍抛 I4 异常）；② 服务端 `DELETE /api/stories/:id?permanent=true` 先生成 `"purge"` 安全快照并释放活跃运行时后物理删除；③ 单楼撤回通过 `POST /api/stories/:id/nodes/:nodeId/retract` 调用 `retractNodeBranch` 以 CAS 回退 `head_node_id` 并标记 `branchArchived` + `hiddenFromPrompt`。
 - **影响**：严格守住单楼 I4/G6 不可变基线，同时补齐整本物理清理、尾楼撤回与双驱动一致性。
+
+## ADR-0180：控制面 Postgres 与 v1 路由/G3 基线重锁（2026-12-14）
+- **背景**：终态控制面需要多实例共享登录限流与幂等键；v1 路由作为唯一 HTTP 入口集中处理 26 个操作，新增存储用量与配额后单文件 1102 行；core 新增租户存储/GC API 使 `store/` 行数增长。
+- **决定**：① `packages/server` 以 `pg` 连接控制面 Postgres，`pg-mem` 仅用于离线真实 SQL 测试（均登记 I3）；② 保留 `v1/router.ts` 作为路由/分发组合根，不拆分处理器（拆分会在 handler 与 dispatch 间引入更多跨文件上下文），以 `scripts/gate-baseline.json` 重锁其 1102 行上限并吸收前序终态提交造成的既有行数漂移；③ 同一基线重锁 core `store/` 与 `index.ts` 的租户平台 API 导出增长，后续只允许下降或持平。
+- **影响**：G3 仍是单调棘轮（不得再增）；G9 维持 0；路由集中在单一文件，审阅 v1 鉴权与租户边界时无需跨文件追踪。

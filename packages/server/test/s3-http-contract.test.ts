@@ -303,7 +303,7 @@ describe("S3 HTTP 契约（本地服务 + 独立签名校验）", () => {
 
 	it("virtual-host 模式把 bucket 放进 host", async () => {
 		const store = new S3ObjectStore({
-			endpoint: "https://s3.example.com",
+			endpoint: "https://example.org",
 			bucket: "bucket",
 			region: REGION,
 			accessKeyId: ACCESS_KEY,
@@ -311,7 +311,9 @@ describe("S3 HTTP 契约（本地服务 + 独立签名校验）", () => {
 			now: () => DATE,
 			forcePathStyle: false,
 			fetchImpl: async (input) => {
-				expect(String(input)).toBe("https://bucket.s3.example.com/a.txt");
+				const url = new URL(String(input));
+				expect(url.host).toBe("bucket.example.org");
+				expect(url.pathname).toBe("/a.txt");
 				return new Response("", { status: 200 });
 			},
 		});

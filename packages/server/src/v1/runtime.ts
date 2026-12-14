@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { accessSync, constants as fsConstants, mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { V1Ready } from "@dramaticer/protocol";
+import { createPostgresLoginRateLimiter } from "../auth-rate-limit-pg.js";
 import { type LoginRateLimiter, createLoginRateLimiter } from "../auth.js";
 import {
 	ControlPlaneAuth,
@@ -86,24 +87,25 @@ export function createV1Runtime(options: V1RuntimeOptions): V1Runtime {
 		options.store === undefined
 			? (options.databasePool ?? createPgPoolFromEnv(env))
 			: null;
+	const database =
+		pool === null ? null : createPostgresControlPlaneDatabase(pool);
 	const controlPlaneStore =
 		options.store ??
-		(pool === null
+		(database === null
 			? createInMemoryControlPlaneStore()
-			: createPostgresControlPlaneStore(
-					createPostgresControlPlaneDatabase(pool),
-				));
+			: createPostgresControlPlaneStore(database));
 	const runMigrations = env.DRAMATICER_DB_MIGRATE !== "off";
 	let databaseReady: Promise<void> | null = null;
 	const initialize = (): Promise<void> => {
-		if (options.store !== undefined || pool === null) return Promise.resolve();
+		if (options.store !== undefined || database === null) {
+			return Promise.resolve();
+		}
 		if (databaseReady === null) {
 			databaseReady = (async () => {
-				const db = createPostgresControlPlaneDatabase(pool);
 				if (runMigrations) {
-					await applyControlPlaneMigrations(db);
+					await applyControlPlaneMigrations(database);
 				} else {
-					await db.query("SELECT 1");
+					await database.query("SELECT 1");
 				}
 				telemetry.log("info", "控制面数据库已就绪", {
 					driver: "postgres",
@@ -163,13 +165,14 @@ export function createV1Runtime(options: V1RuntimeOptions): V1Runtime {
 		});
 	const idempotency =
 		options.idempotency ??
-		(pool === null
+		(database === null
 			? new InMemoryIdempotencyStore({ now })
-			: createPostgresIdempotencyStore(
-					createPostgresControlPlaneDatabase(pool),
-					{ now },
-				));
-	const loginLimiter = options.loginLimiter ?? createLoginRateLimiter({ now });
+			: createPostgresIdempotencyStore(database, { now }));
+	const loginLimiter =
+		options.loginLimiter ??
+		(database === null
+			? createLoginRateLimiter({ now })
+			: createPostgresLoginRateLimiter(database, { now }));
 	const version = options.version ?? env.DRAMATICER_VERSION ?? "0.1.0";
 	const startedAt = now();
 

@@ -13,14 +13,21 @@ import {
 
 const TTL = 60_000;
 
-async function fixture(now: () => number) {
+async function fixture(
+	now: () => number,
+	options: { sweepIntervalMs?: number } = {},
+) {
 	const memory = newDb({ noAstCoverageCheck: true });
 	const adapter = memory.adapters.createPg();
 	const pool = new adapter.Pool();
 	const db = createPostgresControlPlaneDatabase(pool as unknown as PgPoolLike);
 	await applyControlPlaneMigrations(db);
-	const store = new PostgresIdempotencyStore(db, { now, ttlMs: TTL });
-	return { store };
+	const store = new PostgresIdempotencyStore(db, {
+		now,
+		ttlMs: TTL,
+		...options,
+	});
+	return { store, db };
 }
 
 describe("PostgresIdempotencyStore（pg-mem 真实 SQL 执行）", () => {
@@ -86,6 +93,34 @@ describe("PostgresIdempotencyStore（pg-mem 真实 SQL 执行）", () => {
 		expect(await store.begin("org:o1:usage", "key-1", hash)).toEqual({
 			kind: "new",
 		});
+	});
+
+	it("按 TTL 清理其他 scope 的过期记录", async () => {
+		let clock = 0;
+		const { store, db } = await fixture(() => clock, { sweepIntervalMs: TTL });
+		const hash = hashIdempotentRequest("POST", "/usage", {});
+		await store.begin("org:a:usage", "a-1", hash);
+		await store.begin("org:b:usage", "b-1", hash);
+		await store.complete("org:a:usage", "a-1", 201, { ok: true });
+
+		clock = TTL + 1;
+		await store.begin("org:c:usage", "c-1", hash);
+		const remaining = await db.query<{ org_id: string }>(
+			"SELECT org_id FROM idempotency_keys ORDER BY org_id",
+		);
+		expect(remaining.map((row) => row.org_id)).toEqual(["org:c:usage"]);
+	});
+
+	it("sweepExpired 返回删除条数并可重复调用", async () => {
+		let clock = 0;
+		const { store } = await fixture(() => clock);
+		const hash = hashIdempotentRequest("POST", "/usage", {});
+		await store.begin("org:a:usage", "a-1", hash);
+		await store.begin("org:b:usage", "b-1", hash);
+		expect(await store.sweepExpired()).toBe(0);
+		clock = TTL + 1;
+		expect(await store.sweepExpired()).toBe(2);
+		expect(await store.sweepExpired()).toBe(0);
 	});
 
 	it("幂等键仍受格式校验", () => {

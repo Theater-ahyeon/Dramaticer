@@ -278,10 +278,12 @@ describe("S3 兼容对象存储（fake fetch）", () => {
 		const store = s3({
 			fetchImpl: fetch,
 			forcePathStyle: false,
-			endpoint: "https://s3.example.com",
+			endpoint: "https://example.org",
 		});
 		await store.get("a.txt");
-		expect(captured[0]?.input).toBe("https://bucket.s3.example.com/a.txt");
+		const url = new URL(String(captured[0]?.input));
+		expect(url.host).toBe("bucket.example.org");
+		expect(url.pathname).toBe("/a.txt");
 
 		const ipStore = s3({
 			fetchImpl: fetch,

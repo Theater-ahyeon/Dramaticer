@@ -314,7 +314,7 @@ async function handleLoginRequest(
 		throw new HttpError(400, "bad_request", "服务没有设置访问密码");
 	}
 	const clientIp = resolveClientIp(req, options.trustProxy);
-	const limit = options.loginRateLimiter.check(clientIp);
+	const limit = await options.loginRateLimiter.check(clientIp);
 	if (!limit.allowed) {
 		const errorBody: ApiErrorResponse = {
 			error: {
@@ -339,10 +339,10 @@ async function handleLoginRequest(
 		});
 	}
 	if (!verifyPassword(body.password, options.password)) {
-		options.loginRateLimiter.recordFailure(clientIp);
+		await options.loginRateLimiter.recordFailure(clientIp);
 		throw new HttpError(401, "unauthorized", "密码错误");
 	}
-	options.loginRateLimiter.reset(clientIp);
+	await options.loginRateLimiter.reset(clientIp);
 	const rawUserAgent = req.headers["user-agent"];
 	const userAgent =
 		typeof rawUserAgent === "string"
