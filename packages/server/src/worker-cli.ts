@@ -2,6 +2,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
+	type OutboxEvent,
 	StoryStore,
 	claimOutboxEvent,
 	listPendingOutboxEvents,
@@ -13,6 +14,10 @@ import {
 	OutboxDispatcher,
 	type OutboxDispatcherPort,
 } from "./jobs/outbox-dispatcher.js";
+import {
+	WebhookDispatchTarget,
+	type WebhookTargetOptions,
+} from "./jobs/webhook-target.js";
 import {
 	type Telemetry,
 	initTelemetryFromEnv,
@@ -26,6 +31,8 @@ export interface OutboxWorkerOptions {
 	readonly maxAttempts?: number;
 	readonly telemetry?: Telemetry;
 	readonly now?: () => number;
+	/** 配置后 `kind=webhook` 的事件 POST 到接收方；未配置则按投递失败重试。 */
+	readonly webhook?: WebhookTargetOptions;
 }
 
 export interface OutboxPassResult {
@@ -76,10 +83,13 @@ function tenantOutboxPort(store: StoryStore): OutboxDispatcherPort {
 	};
 }
 
-/** 当前只有 usage/sync/audit 由租户库内消费；webhook 需要外部适配器。 */
-async function deliverTenantEvent(event: { readonly kind: string }) {
+function deliverTenantEvent(
+	event: OutboxEvent,
+	webhook: WebhookDispatchTarget | null,
+): void | Promise<void> {
 	if (event.kind === "webhook") {
-		throw new Error("webhook 投递适配器尚未配置");
+		if (webhook === null) throw new Error("webhook 投递适配器尚未配置");
+		return webhook.deliver(event);
 	}
 }
 
@@ -91,6 +101,10 @@ export async function runOutboxPass(
 	const now = options.now ?? (() => Date.now());
 	const leaseMs = Math.max(1_000, options.leaseMs ?? 60_000);
 	const batchSize = Math.max(1, Math.min(options.batchSize ?? 50, 500));
+	const webhook =
+		options.webhook === undefined
+			? null
+			: new WebhookDispatchTarget(options.webhook);
 	const totals = {
 		tenants: 0,
 		scanned: 0,
@@ -105,7 +119,9 @@ export async function runOutboxPass(
 		try {
 			const dispatcher = new OutboxDispatcher({
 				port: tenantOutboxPort(store),
-				target: { deliver: deliverTenantEvent },
+				target: {
+					deliver: (event) => deliverTenantEvent(event, webhook),
+				},
 				telemetry,
 				now,
 				batchSize,
@@ -134,6 +150,7 @@ export interface WorkerCliOptions {
 	readonly intervalMs: number;
 	readonly leaseMs: number;
 	readonly maxAttempts: number;
+	readonly webhook: WebhookTargetOptions | null;
 }
 
 export function parseWorkerArgs(argv: readonly string[]): WorkerCliOptions {
@@ -175,7 +192,31 @@ export function parseWorkerArgs(argv: readonly string[]): WorkerCliOptions {
 	if (!Number.isInteger(maxAttempts) || maxAttempts < 1) {
 		throw new Error("--max-attempts 必须是 >= 1 的整数");
 	}
-	return { dataDir: resolve(dataDir), once, intervalMs, leaseMs, maxAttempts };
+	const webhookUrl = process.env.DRAMATICER_WEBHOOK_URL;
+	const webhookSecret = process.env.DRAMATICER_WEBHOOK_SECRET;
+	if ((webhookUrl === undefined) !== (webhookSecret === undefined)) {
+		throw new Error(
+			"DRAMATICER_WEBHOOK_URL 与 DRAMATICER_WEBHOOK_SECRET 必须同时设置",
+		);
+	}
+	const webhook =
+		webhookUrl === undefined || webhookSecret === undefined
+			? null
+			: {
+					endpoints: [{ url: webhookUrl, secret: webhookSecret }],
+					outbound: {
+						allowPrivateNetworks:
+							process.env.DRAMATICER_WEBHOOK_ALLOW_PRIVATE === "true",
+					},
+				};
+	return {
+		dataDir: resolve(dataDir),
+		once,
+		intervalMs,
+		leaseMs,
+		maxAttempts,
+		webhook,
+	};
 }
 
 async function main(): Promise<void> {
@@ -199,6 +240,7 @@ async function main(): Promise<void> {
 				leaseMs: options.leaseMs,
 				maxAttempts: options.maxAttempts,
 				telemetry,
+				...(options.webhook === null ? {} : { webhook: options.webhook }),
 			});
 			telemetry.log("info", "outbox 扫描完成", { ...result });
 			if (options.once) break;

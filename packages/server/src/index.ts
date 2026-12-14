@@ -5,6 +5,7 @@ export * from "./control-plane/index.js";
 export * from "./http.js";
 export * from "./jobs/outbox-dispatcher.js";
 export * from "./jobs/queue.js";
+export * from "./jobs/webhook-target.js";
 export * from "./jobs/worker.js";
 export * from "./lan-access.js";
 export * from "./mcp-client.js";
