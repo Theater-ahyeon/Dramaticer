@@ -1,0 +1,204 @@
+import { z } from "zod";
+import { API_ERROR_CODES } from "./errors.js";
+
+/** `/api/v1` 的统一错误响应；比旧接口多 requestId 与 retryable 两个字段。 */
+export const V1ErrorBodySchema = z.object({
+	code: z.enum(API_ERROR_CODES),
+	message: z.string().min(1),
+	details: z.unknown().optional(),
+	requestId: z.string().min(1),
+	retryable: z.boolean(),
+});
+
+export const V1ErrorSchema = z.object({
+	error: V1ErrorBodySchema,
+});
+
+/** v1 角色；与 AGENTS.md 的 RBAC 矩阵一致。 */
+export const V1RoleSchema = z.enum([
+	"owner",
+	"admin",
+	"editor",
+	"viewer",
+	"billing",
+]);
+
+export type V1Role = z.infer<typeof V1RoleSchema>;
+
+export const V1HealthSchema = z.object({
+	status: z.literal("ok"),
+	service: z.literal("dramaticer"),
+	version: z.string().min(1),
+	uptimeSeconds: z.number().nonnegative(),
+	now: z.string().min(1),
+});
+
+export const V1ReadyCheckSchema = z.object({
+	name: z.string().min(1),
+	ok: z.boolean(),
+	detail: z.string().optional(),
+});
+
+export const V1ReadySchema = z.object({
+	status: z.enum(["ready", "degraded"]),
+	checks: z.array(V1ReadyCheckSchema),
+});
+
+export const V1UserSchema = z.object({
+	id: z.string().min(1),
+	email: z.string().email(),
+	displayName: z.string().min(1),
+	status: z.enum(["active", "suspended", "deleted"]),
+	createdAt: z.string().min(1),
+});
+
+export const V1OrgSchema = z.object({
+	id: z.string().min(1),
+	slug: z.string().min(1),
+	name: z.string().min(1),
+	planId: z.string().min(1),
+	region: z.string().min(1),
+	status: z.enum(["active", "past_due", "suspended", "deleted"]),
+	createdAt: z.string().min(1),
+});
+
+export const V1MembershipSchema = z.object({
+	orgId: z.string().min(1),
+	userId: z.string().min(1),
+	role: V1RoleSchema,
+	createdAt: z.string().min(1),
+});
+
+export const V1OrgMembershipSchema = z.object({
+	org: V1OrgSchema,
+	role: V1RoleSchema,
+});
+
+export const V1OrgListSchema = z.array(V1OrgMembershipSchema);
+
+export const V1MeSchema = z.object({
+	user: V1UserSchema,
+	orgs: z.array(V1OrgMembershipSchema),
+});
+
+export const V1RegisterRequestSchema = z.object({
+	email: z.string().email(),
+	password: z.string().min(12).max(256),
+	displayName: z.string().min(1).max(80),
+	orgName: z.string().min(1).max(80).optional(),
+});
+
+export const V1LoginRequestSchema = z.object({
+	email: z.string().email(),
+	password: z.string().min(1).max(256),
+});
+
+export const V1AuthTokenSchema = z.object({
+	token: z.string().min(1),
+	expiresAt: z.string().min(1),
+	user: V1UserSchema,
+	orgs: z.array(V1OrgMembershipSchema),
+});
+
+export const V1CreateMemberRequestSchema = z.object({
+	email: z.string().email(),
+	role: V1RoleSchema,
+});
+
+export const V1TenantRecordSchema = z.object({
+	orgId: z.string().min(1),
+	region: z.string().min(1),
+	volumeId: z.string().min(1),
+	schemaVersion: z.number().int().nonnegative(),
+	status: z.enum(["provisioning", "ready", "migrating", "disabled"]),
+	leaseOwner: z.string().nullable(),
+	leaseExpiresAt: z.string().nullable(),
+});
+
+export const V1UsageEventSchema = z.object({
+	id: z.string().min(1),
+	orgId: z.string().min(1),
+	storyId: z.string().nullable(),
+	runId: z.string().nullable(),
+	role: z.string().min(1),
+	provider: z.string().min(1),
+	model: z.string().min(1),
+	inputTokens: z.number().int().nonnegative(),
+	outputTokens: z.number().int().nonnegative(),
+	cachedTokens: z.number().int().nonnegative(),
+	costMicros: z.number().int().nonnegative(),
+	currency: z.string().min(1),
+	createdAt: z.string().min(1),
+});
+
+export const V1RecordUsageRequestSchema = z.object({
+	storyId: z.string().min(1).nullable().optional(),
+	runId: z.string().min(1).nullable().optional(),
+	role: z.string().min(1).max(40),
+	provider: z.string().min(1).max(80),
+	model: z.string().min(1).max(120),
+	inputTokens: z.number().int().nonnegative(),
+	outputTokens: z.number().int().nonnegative(),
+	cachedTokens: z.number().int().nonnegative().optional(),
+	costMicros: z.number().int().nonnegative(),
+	currency: z.string().min(1).max(8).optional(),
+});
+
+export const V1AuditEventSchema = z.object({
+	id: z.string().min(1),
+	orgId: z.string().nullable(),
+	actorUserId: z.string().nullable(),
+	actorType: z.string().min(1),
+	action: z.string().min(1),
+	targetType: z.string().nullable(),
+	targetId: z.string().nullable(),
+	requestId: z.string().nullable(),
+	createdAt: z.string().min(1),
+});
+
+/** 统一游标分页响应。 */
+export function v1CursorPageSchema<T extends z.ZodType>(item: T) {
+	return z.object({
+		items: z.array(item),
+		nextCursor: z.string().nullable(),
+	});
+}
+
+export const V1CursorPageMetaSchema = z.object({
+	nextCursor: z.string().nullable(),
+});
+
+export const V1UsagePageSchema = v1CursorPageSchema(V1UsageEventSchema);
+export const V1AuditPageSchema = v1CursorPageSchema(V1AuditEventSchema);
+export const V1MemberPageSchema = v1CursorPageSchema(V1MembershipSchema);
+
+export const V1UpdateOrgRequestSchema = z
+	.object({
+		name: z.string().min(1).max(80).optional(),
+		planId: z.string().min(1).max(40).optional(),
+	})
+	.refine((value) => value.name !== undefined || value.planId !== undefined, {
+		message: "至少需要 name 或 planId",
+	});
+
+export type V1Error = z.infer<typeof V1ErrorSchema>;
+export type V1Health = z.infer<typeof V1HealthSchema>;
+export type V1Ready = z.infer<typeof V1ReadySchema>;
+export type V1User = z.infer<typeof V1UserSchema>;
+export type V1Org = z.infer<typeof V1OrgSchema>;
+export type V1Membership = z.infer<typeof V1MembershipSchema>;
+export type V1OrgMembership = z.infer<typeof V1OrgMembershipSchema>;
+export type V1OrgList = z.infer<typeof V1OrgListSchema>;
+export type V1Me = z.infer<typeof V1MeSchema>;
+export type V1RegisterRequest = z.infer<typeof V1RegisterRequestSchema>;
+export type V1LoginRequest = z.infer<typeof V1LoginRequestSchema>;
+export type V1AuthToken = z.infer<typeof V1AuthTokenSchema>;
+export type V1CreateMemberRequest = z.infer<typeof V1CreateMemberRequestSchema>;
+export type V1TenantRecord = z.infer<typeof V1TenantRecordSchema>;
+export type V1UsageEvent = z.infer<typeof V1UsageEventSchema>;
+export type V1RecordUsageRequest = z.infer<typeof V1RecordUsageRequestSchema>;
+export type V1AuditEvent = z.infer<typeof V1AuditEventSchema>;
+export type V1UsagePage = z.infer<typeof V1UsagePageSchema>;
+export type V1AuditPage = z.infer<typeof V1AuditPageSchema>;
+export type V1MemberPage = z.infer<typeof V1MemberPageSchema>;
+export type V1UpdateOrgRequest = z.infer<typeof V1UpdateOrgRequestSchema>;
