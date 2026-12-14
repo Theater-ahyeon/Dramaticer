@@ -238,6 +238,26 @@ describe("S3 兼容对象存储（fake fetch）", () => {
 		expect(request?.headers.authorization).toContain("x-amz-content-sha256");
 	});
 
+	it("list 解码 XML 实体，且 404 视为存储错误而不是空列表", async () => {
+		let mode: "ok" | "missing" = "ok";
+		const { fetch } = fakeFetch(() => {
+			if (mode === "missing") {
+				return new Response(
+					"<Error><Code>NoSuchBucket</Code><Message>gone</Message></Error>",
+					{ status: 404 },
+				);
+			}
+			return new Response(
+				"<ListBucketResult><Contents><Key>a&amp;b.txt</Key></Contents></ListBucketResult>",
+				{ status: 200 },
+			);
+		});
+		const store = s3({ fetchImpl: fetch });
+		expect((await store.list("")).keys).toEqual(["a&b.txt"]);
+		mode = "missing";
+		await expect(store.list("")).rejects.toThrow(/404 NoSuchBucket gone/);
+	});
+
 	it("presignGet 生成带签名的 GET URL，不发起网络请求", async () => {
 		const { fetch, captured } = fakeFetch(
 			() => new Response("unexpected", { status: 200 }),
