@@ -86,6 +86,7 @@ interface TestClient {
 		body: unknown,
 		headers?: Record<string, string>,
 	): Promise<Response>;
+	del(path: string, headers?: Record<string, string>): Promise<Response>;
 }
 
 function client(app: App): TestClient {
@@ -96,6 +97,8 @@ function client(app: App): TestClient {
 			fetch(`${app.origin}${path}`, jsonInit("POST", body, headers)),
 		patch: (path, body, headers = {}) =>
 			fetch(`${app.origin}${path}`, jsonInit("PATCH", body, headers)),
+		del: (path, headers = {}) =>
+			fetch(`${app.origin}${path}`, { method: "DELETE", headers }),
 	};
 }
 
@@ -193,6 +196,7 @@ describe("探针与文档", () => {
 			"/api/v1/me",
 			"/api/v1/orgs/{orgId}",
 			"/api/v1/orgs/{orgId}/members",
+			"/api/v1/orgs/{orgId}/members/{userId}",
 			"/api/v1/orgs/{orgId}/usage",
 			"/api/v1/orgs/{orgId}/audit",
 		]) {
@@ -443,6 +447,126 @@ describe("成员与默认拒绝", () => {
 			bearer(guest.token),
 		);
 		expect(selfJoin.status).toBe(403);
+	});
+});
+
+describe("成员角色与移除", () => {
+	it("owner 改角色并移除成员，审计记录 member.role_change / member.remove", async () => {
+		const api = client(await startApp());
+		const owner = await register(api, "owner@example.com");
+		const member = await register(api, "member@example.com", "Member Org");
+		await api.post(
+			`/api/v1/orgs/${owner.orgId}/members`,
+			{ email: "member@example.com", role: "viewer" },
+			bearer(owner.token),
+		);
+		const path = `/api/v1/orgs/${owner.orgId}/members/${member.userId}`;
+
+		const updated = await api.patch(
+			path,
+			{ role: "editor" },
+			bearer(owner.token),
+		);
+		expect(updated.status).toBe(200);
+		expect(
+			await bodyOf<{ userId: string; role: string }>(updated),
+		).toMatchObject({ userId: member.userId, role: "editor" });
+
+		const forbidden = await api.patch(
+			path,
+			{ role: "viewer" },
+			bearer(member.token),
+		);
+		expect(forbidden.status).toBe(403);
+
+		const removed = await api.del(path, bearer(owner.token));
+		expect(removed.status).toBe(204);
+		expect(await removed.text()).toBe("");
+		expect(removed.headers.get("x-request-id")).toBeTruthy();
+
+		const list = await api.get(
+			`/api/v1/orgs/${owner.orgId}/members`,
+			bearer(owner.token),
+		);
+		const page = await bodyOf<{ items: { userId: string }[] }>(list);
+		expect(page.items.map((item) => item.userId)).toEqual([owner.userId]);
+
+		const audit = await api.get(
+			`/api/v1/orgs/${owner.orgId}/audit`,
+			bearer(owner.token),
+		);
+		const actions = (
+			await bodyOf<{ items: { action: string }[] }>(audit)
+		).items.map((event) => event.action);
+		expect(actions).toContain("member.role_change");
+		expect(actions).toContain("member.remove");
+	});
+
+	it("非成员 404、admin 不能动 owner 或授予 owner、最后一个 owner 409", async () => {
+		const api = client(await startApp());
+		const owner = await register(api, "owner@example.com");
+		const admin = await register(api, "admin@example.com", "Admin Org");
+		await api.post(
+			`/api/v1/orgs/${owner.orgId}/members`,
+			{ email: "admin@example.com", role: "admin" },
+			bearer(owner.token),
+		);
+		const ownerPath = `/api/v1/orgs/${owner.orgId}/members/${owner.userId}`;
+		const adminPath = `/api/v1/orgs/${owner.orgId}/members/${admin.userId}`;
+
+		const missing = await api.patch(
+			`/api/v1/orgs/${owner.orgId}/members/ghost`,
+			{ role: "viewer" },
+			bearer(owner.token),
+		);
+		expect(missing.status).toBe(404);
+
+		const invalidRole = await api.patch(
+			adminPath,
+			{ role: "superuser" },
+			bearer(owner.token),
+		);
+		expect(invalidRole.status).toBe(400);
+
+		const grantOwner = await api.patch(
+			adminPath,
+			{ role: "owner" },
+			bearer(admin.token),
+		);
+		expect(grantOwner.status).toBe(403);
+
+		const touchOwner = await api.patch(
+			ownerPath,
+			{ role: "admin" },
+			bearer(admin.token),
+		);
+		expect(touchOwner.status).toBe(403);
+
+		const removeOwner = await api.del(ownerPath, bearer(admin.token));
+		expect(removeOwner.status).toBe(403);
+
+		const demoteLastOwner = await api.patch(
+			ownerPath,
+			{ role: "admin" },
+			bearer(owner.token),
+		);
+		expect(demoteLastOwner.status).toBe(409);
+
+		const removeLastOwner = await api.del(ownerPath, bearer(owner.token));
+		expect(removeLastOwner.status).toBe(409);
+
+		const promote = await api.patch(
+			adminPath,
+			{ role: "owner" },
+			bearer(owner.token),
+		);
+		expect(promote.status).toBe(200);
+		const demoteSelf = await api.patch(
+			ownerPath,
+			{ role: "admin" },
+			bearer(owner.token),
+		);
+		expect(demoteSelf.status).toBe(200);
 	});
 });
 

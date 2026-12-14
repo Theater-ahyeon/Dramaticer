@@ -8,6 +8,7 @@ import {
 	V1RecordUsageRequestSchema,
 	V1RegisterRequestSchema,
 	type V1Role,
+	V1UpdateMemberRequestSchema,
 	V1UpdateOrgRequestSchema,
 	type V1User,
 } from "@dramaticer/protocol";
@@ -18,7 +19,7 @@ import {
 	type ControlPlanePermission,
 	type OrgContext,
 } from "../control-plane/index.js";
-import { HttpError, readJsonBody, sendJson } from "../http.js";
+import { HttpError, readJsonBody, sendEmpty, sendJson } from "../http.js";
 import {
 	V1HttpError,
 	asV1Error,
@@ -385,6 +386,54 @@ async function handleMembers(ctx: RouteContext, orgId: string): Promise<void> {
 	rejectMethod(ctx.method, ["GET", "POST"]);
 }
 
+async function handleMember(
+	ctx: RouteContext,
+	orgId: string,
+	userId: string,
+): Promise<void> {
+	if (methodIs(ctx.method, ["PATCH"])) {
+		const current = await requireOrg(ctx, orgId, "member:write");
+		const body = parseBody(
+			V1UpdateMemberRequestSchema,
+			await readBody(ctx.req, ctx.runtime),
+		);
+		try {
+			const membership = await ctx.runtime.auth.updateMemberRole(
+				current.auth,
+				orgId,
+				userId,
+				body.role as V1Role,
+			);
+			ctx.runtime.telemetry.log("info", "成员角色变更", {
+				orgId,
+				userId,
+				role: body.role,
+				requestId: ctx.requestId,
+			});
+			sendV1Json(ctx.res, 200, membership, ctx.requestId);
+		} catch (error) {
+			throw mapControlPlaneError(error);
+		}
+		return;
+	}
+	if (methodIs(ctx.method, ["DELETE"])) {
+		const current = await requireOrg(ctx, orgId, "member:write");
+		try {
+			await ctx.runtime.auth.removeMember(current.auth, orgId, userId);
+			ctx.runtime.telemetry.log("info", "成员移除", {
+				orgId,
+				userId,
+				requestId: ctx.requestId,
+			});
+			sendEmpty(ctx.res, 204, { "X-Request-Id": ctx.requestId });
+		} catch (error) {
+			throw mapControlPlaneError(error);
+		}
+		return;
+	}
+	rejectMethod(ctx.method, ["PATCH", "DELETE"]);
+}
+
 async function handleTenant(ctx: RouteContext, orgId: string): Promise<void> {
 	if (!methodIs(ctx.method, ["GET"])) rejectMethod(ctx.method, ["GET"]);
 	await requireOrg(ctx, orgId, "tenant:read");
@@ -540,7 +589,7 @@ async function handleAudit(ctx: RouteContext, orgId: string): Promise<void> {
 }
 
 async function route(ctx: RouteContext): Promise<void> {
-	const [first, second, third] = ctx.segments;
+	const [first, second, third, fourth] = ctx.segments;
 	if (first === undefined) {
 		throw new V1HttpError(404, "not_found", "没有这个接口");
 	}
@@ -623,7 +672,11 @@ async function route(ctx: RouteContext): Promise<void> {
 			return;
 		}
 		if (third === "members") {
-			await handleMembers(ctx, orgId);
+			if (fourth === undefined) {
+				await handleMembers(ctx, orgId);
+				return;
+			}
+			await handleMember(ctx, orgId, fourth);
 			return;
 		}
 		if (third === "tenant") {

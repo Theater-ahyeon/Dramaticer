@@ -176,6 +176,23 @@ export class InMemoryControlPlaneStore implements ControlPlaneStore {
 		return this.#memberships.get(`${orgId}:${userId}`) ?? null;
 	}
 
+	async updateMembershipRole(
+		orgId: string,
+		userId: string,
+		role: ControlPlaneRole,
+	): Promise<MembershipRecord | null> {
+		const key = `${orgId}:${userId}`;
+		const existing = this.#memberships.get(key);
+		if (existing === undefined) return null;
+		const updated: MembershipRecord = { ...existing, role };
+		this.#memberships.set(key, updated);
+		return updated;
+	}
+
+	async removeMembership(orgId: string, userId: string): Promise<boolean> {
+		return this.#memberships.delete(`${orgId}:${userId}`);
+	}
+
 	async listMemberships(orgId: string): Promise<readonly MembershipRecord[]> {
 		return [...this.#memberships.values()]
 			.filter((membership) => membership.orgId === orgId)

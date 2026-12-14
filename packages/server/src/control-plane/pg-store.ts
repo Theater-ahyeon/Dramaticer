@@ -350,6 +350,32 @@ export class PostgresControlPlaneStore implements ControlPlaneStore {
 		return row === null ? null : mapMembership(row);
 	}
 
+	async updateMembershipRole(
+		orgId: string,
+		userId: string,
+		role: ControlPlaneRole,
+	): Promise<MembershipRecord | null> {
+		const row = rowOf(
+			await this.#db.query(
+				`UPDATE memberships SET role = $3
+				 WHERE org_id = $1 AND user_id = $2
+				 RETURNING *`,
+				[orgId, userId, role],
+			),
+		);
+		return row === null ? null : mapMembership(row);
+	}
+
+	async removeMembership(orgId: string, userId: string): Promise<boolean> {
+		const rows = await this.#db.query(
+			`DELETE FROM memberships
+			 WHERE org_id = $1 AND user_id = $2
+			 RETURNING user_id`,
+			[orgId, userId],
+		);
+		return rows.length > 0;
+	}
+
 	async listMemberships(orgId: string): Promise<readonly MembershipRecord[]> {
 		const rows = await this.#db.query(
 			`SELECT * FROM memberships
