@@ -476,9 +476,7 @@ export class StoryRuntimeManager {
 				...this.#globalPluginDefaults,
 			},
 		});
-		const chatClient = storyScope.isPluginEnabled("compat.st-card-sandbox")
-			? rawChatClient
-			: this.#wrapStoryStreamingClient(rawChatClient, storyId);
+		const chatClient = this.#wrapStoryStreamingClient(rawChatClient, storyId);
 		return {
 			settings,
 			storyScope,

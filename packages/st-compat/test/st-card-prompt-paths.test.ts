@@ -13,6 +13,10 @@ import {
 } from "@dramaticer/core";
 import { afterEach, describe, expect, it } from "vitest";
 import { parseCharacterCardJson } from "../src/character-card.js";
+import {
+	createCardPromptRegexClient,
+	createCardPromptRegexStreamingClient,
+} from "../src/chat/card-prompt.js";
 import { createChatProviders } from "../src/chat/session.js";
 import { createStCompatHostExtensions } from "../src/host-extensions.js";
 import { ST_PRESET_RAW_KV_KEY } from "../src/subplugins/importer.js";
@@ -227,7 +231,7 @@ describe("卡正则覆盖卡片描述进入提示词的路径", () => {
 		const { client, requests } = recordingClient("正文。");
 		await runChatTurn({
 			store,
-			client,
+			client: createCardPromptRegexStreamingClient(client, store, "s1"),
 			storyId: "s1",
 			userText: "推门。",
 			template: createDefaultContextTemplate({ structuredOutput: "text-tags" }),
@@ -258,10 +262,15 @@ describe("卡正则覆盖卡片描述进入提示词的路径", () => {
 		const { client, requests } = recordingClient('{"arcs":[]}');
 		const entry = scope.backgroundRegistry.get("director_plan");
 		if (entry === undefined) throw new Error("导演计划任务未注册");
-		await entry.handler({ store, client, job: job("director_plan") });
+		await entry.handler({
+			store,
+			client: createCardPromptRegexClient(client, store, "s1"),
+			job: job("director_plan"),
+		});
 		expect(requests).toHaveLength(1);
 		expectRedacted(
 			requests[0]?.messages.map((message) => message.content).join("\n") ?? "",
+			4,
 		);
 		await scope.dispose();
 	});
@@ -280,10 +289,15 @@ describe("卡正则覆盖卡片描述进入提示词的路径", () => {
 		);
 		const entry = scope.backgroundRegistry.get("opening");
 		if (entry === undefined) throw new Error("开局任务未注册");
-		await entry.handler({ store, client, job: job("opening") });
+		await entry.handler({
+			store,
+			client: createCardPromptRegexClient(client, store, "s1"),
+			job: job("opening"),
+		});
 		expect(requests).toHaveLength(1);
 		expectRedacted(
 			requests[0]?.messages.map((message) => message.content).join("\n") ?? "",
+			4,
 		);
 		await scope.dispose();
 	});
@@ -296,10 +310,15 @@ describe("卡正则覆盖卡片描述进入提示词的路径", () => {
 		);
 		const entry = scope.backgroundRegistry.get("opening_candidates");
 		if (entry === undefined) throw new Error("开场候选任务未注册");
-		await entry.handler({ store, client, job: job("opening_candidates") });
+		await entry.handler({
+			store,
+			client: createCardPromptRegexClient(client, store, "s1"),
+			job: job("opening_candidates"),
+		});
 		expect(requests).toHaveLength(1);
 		expectRedacted(
 			requests[0]?.messages.map((message) => message.content).join("\n") ?? "",
+			4,
 		);
 		await scope.dispose();
 	});

@@ -15,10 +15,7 @@ import {
 	type SandboxPromptPlanItem,
 	readLazySandboxPromptPlan,
 } from "../st-renderer/config.js";
-import { applyCardPromptRegexesToIR } from "./card-prompt-regex.js";
-import { readArchivedCardRegexScripts } from "./importer.js";
 import { registerStCardEjsSlotIfLeader } from "./st-ejs-plugin.js";
-import { createStStoryMacroRuntime } from "./story-macros.js";
 
 export const ST_CARD_SANDBOX_PLUGIN_ID = "compat.st-card-sandbox";
 
@@ -172,40 +169,6 @@ export function createStCardSandboxPluginFactory(): StoryExtensionPluginFactory<
 		apply(ctx) {
 			const { store, storyId } = ctx;
 			registerStCardEjsSlotIfLeader(ctx, ST_CARD_SANDBOX_PLUGIN_ID);
-			ctx.registerTransportRewriter({
-				pluginId: ST_CARD_SANDBOX_PLUGIN_ID,
-				order: 90,
-				rewriter(baseIR) {
-					const scripts = readArchivedCardRegexScripts(store, storyId);
-					if (scripts.length === 0) {
-						return {
-							messages: serializeCompiledTurnIR(baseIR),
-							degraded: baseIR.cache.degraded,
-							degradationReason:
-								baseIR.cache.degradationReason ?? "无角色卡提示词正则",
-							breakFloor: baseIR.cache.breakFloor,
-						};
-					}
-					const headNodeId = store.getHead(storyId)?.id ?? null;
-					const runtime = createStStoryMacroRuntime(
-						store,
-						storyId,
-						headNodeId,
-						{
-							characterPrompt: ctx.characterPrompt,
-							persona: ctx.persona,
-						},
-					);
-					const result = applyCardPromptRegexesToIR(baseIR, scripts, {
-						characterName: store.getStorySettings(storyId).cardName,
-						substitute: runtime.engine.substitute,
-					});
-					if (runtime.engine.getFuelStats().totalExpansions > 0) {
-						runtime.persist();
-					}
-					return result;
-				},
-			});
 			ctx.registerTransportRewriter({
 				pluginId: ST_CARD_SANDBOX_PLUGIN_ID,
 				order: 300,

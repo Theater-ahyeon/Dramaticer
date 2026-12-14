@@ -81,7 +81,7 @@ function rewriteCardPromptRequest(
 	return messages === request.messages ? request : { ...request, messages };
 }
 
-/** 后台任务直接调用客户端，绕过主回合的 TransportRewriter；在故事客户端出口统一应用卡正则。 */
+/** 主回合与后台任务在故事客户端出口统一应用卡正则。 */
 export function createCardPromptRegexClient(
 	client: LlmClient,
 	store: StoryStore,

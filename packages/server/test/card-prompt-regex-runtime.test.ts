@@ -11,9 +11,12 @@ import {
 	createEventStream,
 	createOpeningCandidatesHandler,
 	createOpeningHandler,
+	runChatTurn,
+	updateStoryPluginScope,
 } from "@dramaticer/core";
 import {
 	createCardPromptRegexClient,
+	createCardPromptRegexStreamingClient,
 	createStCompatHostExtensions,
 } from "@dramaticer/st-compat";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
@@ -35,7 +38,7 @@ const CARD = {
 	data: {
 		name: "林雪",
 		description:
-			"林雪持有SECRET，提示词标记PROMPT_ONLY，显示标记DISPLAY_ONLY。",
+			"林雪持有SECRET，提示词标记PROMPT_ONLY，显示标记DISPLAY_ONLY，应用计数COUNT。",
 		first_mes: "门关着，林雪握着SECRET。",
 		extensions: {
 			regex_scripts: [
@@ -44,6 +47,18 @@ const CARD = {
 					scriptName: "普通脱敏",
 					findRegex: "/SECRET/g",
 					replaceString: "【已脱敏】",
+					trimStrings: [],
+					placement: [1, 2],
+					disabled: false,
+					markdownOnly: false,
+					promptOnly: false,
+					runOnEdit: false,
+				},
+				{
+					id: "count",
+					scriptName: "应用次数计数",
+					findRegex: "/COUNT/g",
+					replaceString: "COUNT·",
 					trimStrings: [],
 					placement: [1, 2],
 					disabled: false,
@@ -259,6 +274,134 @@ function expectRedacted(
 }
 
 describe("服务端真实后台路径应用角色卡提示词正则", () => {
+	it.each([true, false])(
+		"沙箱开关为 %s 时主回合统一经过卡正则客户端包装器",
+		async (sandboxEnabled) => {
+			const { running, client } = await start();
+			const storyId = await importCard(running);
+			updateStoryPluginScope(running.store, storyId, {
+				switches: { "compat.st-card-sandbox": sandboxEnabled },
+			});
+			let streamingWrapperCalls = 0;
+			const manager = new StoryRuntimeManager({
+				store: running.store,
+				loadConfig: async () => config(),
+				createClient: () => client,
+				extensions: createStCompatHostExtensions(),
+				wrapStoryStreamingClient: (wrapped, id) => {
+					streamingWrapperCalls += 1;
+					return createCardPromptRegexStreamingClient(
+						wrapped,
+						running.store,
+						id,
+					);
+				},
+			});
+			onTestFinished(() => manager.close());
+			const runtime = await manager.get(storyId);
+			await runChatTurn({
+				store: running.store,
+				client: runtime.chatClient,
+				storyId,
+				userText: "继续。",
+				template: runtime.template,
+				providers: runtime.providers,
+				transportRewriter: runtime.transportRewriter,
+				activePluginIds: runtime.storyScope.activePluginIds,
+				budgetTokens: 4000,
+				structuredOutput: runtime.settings.structuredOutput,
+			});
+			expect(streamingWrapperCalls).toBe(1);
+			expect(client.requests).toHaveLength(1);
+			expectRedacted(client.requests[0], true);
+			const text =
+				client.requests[0]?.messages
+					.map((message) => message.content)
+					.join("\n") ?? "";
+			expect(text.split("COUNT·").length - 1).toBe(1);
+		},
+	);
+
+	it.each([true, false])(
+		"沙箱开关为 %s 时主回合与后台提示词都恰好应用一次卡正则",
+		async (sandboxEnabled) => {
+			const { running, client } = await start();
+			const storyId = await importCard(running);
+			updateStoryPluginScope(running.store, storyId, {
+				switches: { "compat.st-card-sandbox": sandboxEnabled },
+			});
+			const openingNodeId = running.store.getHead(storyId)?.id;
+			if (openingNodeId === undefined) throw new Error("开场楼层缺失");
+			const turn = await fetch(
+				`${running.origin}/api/stories/${storyId}/turns`,
+				{
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({ text: "继续。" }),
+				},
+			);
+			expect(turn.status).toBe(200);
+			await turn.text();
+			expectRedacted(client.requests[0], true);
+			const mainText =
+				client.requests[0]?.messages
+					.map((message) => message.content)
+					.join("\n") ?? "";
+			expect(mainText.split("COUNT·").length - 1).toBe(1);
+
+			client.requests.length = 0;
+			running.store.updateStorySettings(storyId, {
+				characterPrompt:
+					"林雪持有SECRET，提示词标记PROMPT_ONLY，显示标记DISPLAY_ONLY，应用计数COUNT。",
+			});
+			const manager = new StoryRuntimeManager({
+				store: running.store,
+				loadConfig: async () => config(),
+				createClient: () => client,
+				extensions: createStCompatHostExtensions(),
+				wrapStoryClient: (client, id) =>
+					createCardPromptRegexClient(client, running.store, id),
+				wrapStoryStreamingClient: (client, id) =>
+					createCardPromptRegexStreamingClient(client, running.store, id),
+			});
+			onTestFinished(() => manager.close());
+			const runtime = await manager.get(storyId);
+			const openingEntry = runtime.backgroundRegistry.get("opening");
+			if (openingEntry === undefined) throw new Error("开局任务未注册");
+			if (runtime.backgroundClient === null) throw new Error("后台客户端缺失");
+			await openingEntry.handler({
+				store: running.store,
+				client: runtime.backgroundClient,
+				job: {
+					id: 2,
+					storyId,
+					nodeId: null,
+					kind: "opening",
+					status: "running",
+					attempts: 1,
+					lastError: null,
+					createdAt: "2026-12-13T00:00:00.000Z",
+					startedAt: null,
+					finishedAt: null,
+				},
+			});
+			expect(client.requests).toHaveLength(1);
+			const backgroundRequest = client.requests[0];
+			expectRedacted(backgroundRequest, true);
+			const backgroundText =
+				backgroundRequest?.messages
+					.map((message) => message.content)
+					.join("\n") ?? "";
+			expect(backgroundText.split("COUNT·").length - 1).toBe(1);
+			expect(running.store.getNode(openingNodeId)?.raw).toBe(
+				"门关着，林雪握着SECRET。",
+			);
+			expect(
+				readArchivedCardFields(running.store, storyId)?.description,
+			).toContain("COUNT");
+		},
+	);
+
 	it("开局生成路由最终请求脱敏且卡片归档保留原文", async () => {
 		const { running, client } = await start();
 		const storyId = await importCard(running);
