@@ -118,7 +118,7 @@ describe("Ticket 04 Part A: native.narrative-craft 叙事创作底座", () => {
 	it("迁移 v92 新增 node_metadata 四列并保持 nodes_immutable / nodes_no_delete 触发器", () => {
 		const { store, path } = openTempStore();
 		expect(store.getSchemaVersion()).toBe(LATEST_SCHEMA_VERSION);
-		expect(LATEST_SCHEMA_VERSION).toBeGreaterThanOrEqual(93);
+		expect(LATEST_SCHEMA_VERSION).toBe(1);
 
 		const db = new Database(path, { readonly: true });
 		try {

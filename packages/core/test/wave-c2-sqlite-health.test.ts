@@ -11,6 +11,12 @@ import Database from "better-sqlite3";
 import * as sqliteVec from "sqlite-vec";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+	DEFAULT_EMBEDDING_DIMENSIONS as LEGACY_EMBEDDING_DIMENSIONS,
+	applyMigrations as applyLegacyMigrations,
+	buildMigrations as buildLegacyMigrations,
+} from "../../../scripts/legacy-v109/migrations.js";
+import { migrateLegacyDatabase } from "../../../scripts/migrate-legacy-v109.js";
+import {
 	LATEST_SCHEMA_VERSION,
 	StoryStore,
 	createDefaultBackgroundJobRegistry,
@@ -214,7 +220,7 @@ function makeDummyTraceJson(params: {
 
 describe("Wave C2: 基准 DDL、INCREMENTAL auto_vacuum、保洁裁剪、分支隔离与非阻塞向量回退", () => {
 	it.each([true, false])(
-		"BASELINE_DDL (vec0=%s) 与 v1..LATEST 增量迁移表/列/索引/触发器严格等价，且开启 INCREMENTAL auto_vacuum",
+		"内核 schema (vec0=%s) 在基线与增量路径下表/列/索引/触发器严格等价，且开启 INCREMENTAL auto_vacuum",
 		(vec0Available) => {
 			const baselineDb = new Database(":memory:");
 			const incrementalDb = new Database(":memory:");
@@ -273,26 +279,15 @@ describe("Wave C2: 基准 DDL、INCREMENTAL auto_vacuum、保洁裁剪、分支�
 		},
 	);
 
-	it("StoryStore.open(':memory:') 冷启启用 INCREMENTAL 且显著快于 102 版线性迁移", () => {
+	it("StoryStore.open(':memory:') 冷启启用 INCREMENTAL", () => {
 		const warmupStore = StoryStore.open(":memory:");
 		warmupStore.close();
 
-		const warmupInc = new Database(":memory:");
-		sqliteVec.load(warmupInc);
-		applyMigrations(
-			warmupInc,
-			[...buildMigrations(DEFAULT_EMBEDDING_DIMENSIONS)],
-			{ forceIncremental: true },
-		);
-		warmupInc.close();
-
 		const openSamples: number[] = [];
-		const incSamples: number[] = [];
 		for (let i = 0; i < 5; i += 1) {
 			const start = performance.now();
 			const store = StoryStore.open(":memory:");
-			const elapsedMs = performance.now() - start;
-			openSamples.push(elapsedMs);
+			openSamples.push(performance.now() - start);
 			try {
 				expect(store.getSchemaVersion()).toBe(LATEST_SCHEMA_VERSION);
 				const av = store.extensionDb.prepare("PRAGMA auto_vacuum").get() as {
@@ -302,33 +297,14 @@ describe("Wave C2: 基准 DDL、INCREMENTAL auto_vacuum、保洁裁剪、分支�
 			} finally {
 				store.close();
 			}
-
-			const rawInc = new Database(":memory:");
-			try {
-				sqliteVec.load(rawInc);
-				const incStart = performance.now();
-				applyMigrations(
-					rawInc,
-					[...buildMigrations(DEFAULT_EMBEDDING_DIMENSIONS)],
-					{ forceIncremental: true },
-				);
-				incSamples.push(performance.now() - incStart);
-			} finally {
-				rawInc.close();
-			}
 		}
 
 		openSamples.sort((a, b) => a - b);
-		incSamples.sort((a, b) => a - b);
 		const medianOpenMs = openSamples[Math.floor(openSamples.length / 2)] ?? 0;
-		const medianIncMs = incSamples[Math.floor(incSamples.length / 2)] ?? 0;
-
-		// 同一 worker 并发负载下对比 102 版线性迁移：包含建库与 vec0 的完整 StoryStore.open 仍应显著更快
-		expect(medianOpenMs).toBeLessThan(medianIncMs * 0.7);
 		expect(medianOpenMs).toBeLessThan(120);
 	});
 
-	it("存量 auto_vacuum=0 磁盘库普通启动不阻塞 VACUUM；仅跨版本升级或显式维护开启 INCREMENTAL", () => {
+	it("存量 auto_vacuum=0 磁盘库普通启动不阻塞 VACUUM；仅离线迁移或显式维护开启 INCREMENTAL", () => {
 		const dir = createTempDir();
 		const currentDbPath = join(dir, "current-none.sqlite");
 
@@ -367,38 +343,33 @@ describe("Wave C2: 基准 DDL、INCREMENTAL auto_vacuum、保洁裁剪、分支�
 			reopened.close();
 		}
 
-		// 2. 跨版本升级（v100 -> LATEST）时，有版本化快照护航并一次性开启 INCREMENTAL
+		// 2. v100 历史库离线迁移到版本 1 时一次性开启 INCREMENTAL
+		const legacyInputPath = join(dir, "legacy-v100-input.sqlite");
 		const legacyDbPath = join(dir, "legacy-v100.sqlite");
-		const rawLegacy = new Database(legacyDbPath);
+		const rawLegacy = new Database(legacyInputPath);
 		sqliteVec.load(rawLegacy);
 		rawLegacy.pragma("auto_vacuum = NONE");
-		const upTo100 = buildMigrations(DEFAULT_EMBEDDING_DIMENSIONS).slice(0, 100);
-		applyMigrations(rawLegacy, upTo100);
+		const upTo100 = buildLegacyMigrations(LEGACY_EMBEDDING_DIMENSIONS).slice(
+			0,
+			100,
+		);
+		applyLegacyMigrations(rawLegacy, upTo100);
 		rawLegacy.pragma("auto_vacuum = NONE");
 		rawLegacy.exec("VACUUM");
 		expect(rawLegacy.pragma("auto_vacuum", { simple: true })).toBe(0);
 		rawLegacy.close();
 
+		migrateLegacyDatabase(legacyInputPath, legacyDbPath);
 		const upgraded = StoryStore.open(legacyDbPath);
 		try {
-			expect(upgraded.getSchemaVersion()).toBe(LATEST_SCHEMA_VERSION);
+			expect(upgraded.getSchemaVersion()).toBe(1);
 			const avAfterUpgrade = upgraded.extensionDb
 				.prepare("PRAGMA auto_vacuum")
 				.get() as { readonly auto_vacuum: number };
 			expect(avAfterUpgrade.auto_vacuum).toBe(2);
-			const snapshotNames = readdirSync(dir).filter(
-				(name) =>
-					name.startsWith(
-						`legacy-v100.sqlite.pre-v100-to-v${LATEST_SCHEMA_VERSION}-`,
-					) &&
-					/^\d{8}T\d{9}Z-\d+\.bak$/.test(
-						name.slice(
-							`legacy-v100.sqlite.pre-v100-to-v${LATEST_SCHEMA_VERSION}-`
-								.length,
-						),
-					),
-			);
-			expect(snapshotNames).toHaveLength(1);
+			expect(
+				readdirSync(dir).filter((name) => name.includes(".pre-v")),
+			).toEqual([]);
 		} finally {
 			upgraded.close();
 		}

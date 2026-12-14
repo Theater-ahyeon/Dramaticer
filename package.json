@@ -36,6 +36,7 @@
 		"commits": "node scripts/check-commit-discipline.mjs",
 		"scripts:loadable": "node scripts/check-scripts-loadable.mjs",
 		"check:heavy-cards": "node scripts/check-heavy-cards.mjs",
+		"migrate:legacy": "node --experimental-strip-types --experimental-transform-types --import ./scripts/ts-loader.mjs scripts/migrate-legacy-v109.ts",
 		"mutation:selftest": "node scripts/mutation-run.test.mjs",
 		"check": "pnpm run invariants && pnpm run typecheck && pnpm run lint && pnpm run test && pnpm run commits && pnpm run scripts:loadable && pnpm run check:heavy-cards"
 	},

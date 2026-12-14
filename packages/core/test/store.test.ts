@@ -3,13 +3,12 @@ import { dirname, join } from "node:path";
 import Database from "better-sqlite3";
 import { describe, expect, it, onTestFinished } from "vitest";
 import {
-	LATEST_SCHEMA_VERSION,
 	StoryNotArchivedError,
 	StoryNotFoundError,
 	StoryStore,
 	type TimelineNode,
 } from "../src/index.js";
-import { applyMigrations } from "../src/store/migrations.js";
+import { LEGACY_SCHEMA_VERSION } from "../src/storage/schema.js";
 
 function tempDbPath(): string {
 	return join(
@@ -78,11 +77,11 @@ function seedStory(store: StoryStore): {
 describe("schema 与迁移", () => {
 	it("建库后 schema 版本是最新版本，重新打开不会重复迁移", () => {
 		const { store, path } = openTempStore();
-		expect(store.getSchemaVersion()).toBe(LATEST_SCHEMA_VERSION);
+		expect(store.getSchemaVersion()).toBe(1);
 		seedStory(store);
 
 		const reopened = StoryStore.open(path);
-		expect(reopened.getSchemaVersion()).toBe(LATEST_SCHEMA_VERSION);
+		expect(reopened.getSchemaVersion()).toBe(1);
 		expect(reopened.getStory("story-1")?.title).toBe("测试故事");
 		reopened.close();
 	});
@@ -91,22 +90,18 @@ describe("schema 与迁移", () => {
 		const path = tempDbPath();
 		onTestFinished(() => removeDbDir(path));
 		const raw = new Database(path);
-		raw.pragma(`user_version = ${LATEST_SCHEMA_VERSION + 1}`);
+		raw.pragma(`user_version = ${LEGACY_SCHEMA_VERSION + 1}`);
 		raw.close();
 		expect(() => StoryStore.open(path)).toThrow(/高于当前代码支持的版本/);
 	});
 
-	it("迁移列表的版本号不是从 1 连续递增时抛错", () => {
-		const { store, path } = openTempStore();
+	it("拒绝打开历史版本数据库", () => {
+		const path = tempDbPath();
+		onTestFinished(() => removeDbDir(path));
 		const raw = new Database(path);
-		expect(() =>
-			applyMigrations(raw, [
-				{ version: 1, description: "第一版", statements: [] },
-				{ version: 3, description: "第三版", statements: [] },
-			]),
-		).toThrow(/第 2 项的版本号必须是 2，实际为 3/);
+		raw.pragma(`user_version = ${LEGACY_SCHEMA_VERSION}`);
 		raw.close();
-		expect(store.getSchemaVersion()).toBe(LATEST_SCHEMA_VERSION);
+		expect(() => StoryStore.open(path)).toThrow(/检测到旧版数据库/);
 	});
 });
 

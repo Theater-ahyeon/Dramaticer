@@ -15,6 +15,8 @@
 - 2026-12-14：WS-QA 新增六类离线合成重卡夹具（长世界书、多角色群像、正则、EJS、MVU、Card-UI），位于 `packages/web/e2e/fixtures/heavy-cards/`。
 - `heavy-cards-matrix.spec.ts` 在桌面与移动视口验证导入、显示与提示词正则、世界书/EJS/MVU 证据、Card-UI 交互、零控制台错误与 `overflowPx: 0`；实测 12 通过、0 失败。
 - `scripts/check-heavy-cards.mjs` 生成 30 张合成重卡并跑导入与首轮，失败非零退出；实测 30 张失败 0，无效夹具验证退出码 1；门禁已接入 `pnpm check` 的 `check:heavy-cards`。
+- 2026-12-14：K1-B 内核迁移收敛为 1 个注册版本（新库 `user_version=1`），历史 v1–v109 链移到 `scripts/legacy-v109/`；canon 的 13 张表 / 8 个索引 / 1 个触发器保留在 `store/migrations-canon.ts`（保持核心建表、语义归 canon 包）。
+- 离线迁移器 `scripts/migrate-legacy-v109.ts`（`pnpm run migrate:legacy`）只写新文件、源库只读；全库等价比对含扩展表，双驱动三库差异 0，破坏反例均判红；跨包全量 413 文件 / 2806 用例 0 失败。
 
 ## 下一步
 - WS-C3 后续将 visual-stage 生图与配音委托接入该 MCP 平台，并复用合成服务器验证委托链路。

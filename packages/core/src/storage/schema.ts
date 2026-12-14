@@ -1,4 +1,4 @@
-// v109 内核结构快照；扩展包表由独立包拥有，核心表名单由 ADR-0180 固定。
+// v109 内核结构快照；核心表名单由 ADR-0180 固定。
 export const CORE_SCHEMA_VERSION = 1;
 export const LEGACY_SCHEMA_VERSION = 109;
 export const DEFAULT_EMBEDDING_DIMENSIONS = 1024;

@@ -9,6 +9,7 @@ import {
 import { dirname, join } from "node:path";
 import Database from "better-sqlite3";
 import { strToU8, zipSync } from "fflate";
+import * as sqliteVec from "sqlite-vec";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import {
@@ -25,6 +26,7 @@ import {
 	readLedger,
 	readRerollRates,
 } from "../src/index.js";
+import { applyMigrations } from "../src/store/migrations.js";
 import { openTempStore } from "./temp-store.js";
 
 function makeTempDir(prefix: string): string {
@@ -850,10 +852,9 @@ describe("开放故事包（.dramaticer.zip）与统一玩家人设库", () => {
 		expect(exported.sizeBytes).toBeGreaterThan(0);
 
 		const broken = new Database(brokenPath);
-		broken.pragma("user_version = 94");
-		broken.exec(
-			"CREATE TABLE stories (id TEXT PRIMARY KEY); CREATE TABLE nodes (id TEXT PRIMARY KEY);",
-		);
+		sqliteVec.load(broken);
+		applyMigrations(broken);
+		broken.exec("DROP TRIGGER nodes_immutable");
 		broken.close();
 		expect(() => liveStore.replaceDatabaseFromFile(brokenPath)).toThrow(
 			/Trigger|触发器|nodes_immutable/,

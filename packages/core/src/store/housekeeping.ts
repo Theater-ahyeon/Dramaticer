@@ -4,7 +4,7 @@ import { existsSync, readdirSync, rmSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type Database from "better-sqlite3";
 import { isJsonObject } from "../json.js";
-import { isFileBackedDatabasePath } from "./migration-snapshot.js";
+import { isFileBackedDatabasePath } from "../storage/database-path.js";
 import { isVec0VirtualTable } from "./sqlite-driver.js";
 
 export const DEFAULT_INCREMENTAL_VACUUM_PAGES = 200;

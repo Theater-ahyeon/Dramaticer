@@ -5,16 +5,16 @@ import Database from "better-sqlite3";
 import * as sqliteVec from "sqlite-vec";
 import { afterEach, describe, expect, it } from "vitest";
 import {
-	LATEST_SCHEMA_VERSION,
+	DEFAULT_EMBEDDING_DIMENSIONS,
+	applyMigrations,
+	buildMigrations,
+} from "../../../scripts/legacy-v109/migrations.js";
+import { migrateLegacyDatabase } from "../../../scripts/migrate-legacy-v109.js";
+import {
 	StoryStore,
 	assertWritingPresetJson,
 	assertWritingPresetName,
 } from "../src/index.js";
-import {
-	DEFAULT_EMBEDDING_DIMENSIONS,
-	applyMigrations,
-	buildMigrations,
-} from "../src/store/migrations.js";
 
 const tempDirs: string[] = [];
 
@@ -143,9 +143,10 @@ describe("WritingPresetsRepo 全局写作预设库", () => {
 		}
 	});
 
-	it("从 v97 旧库前向迁移至 v98 后可用 writing_presets 表并保留旧故事", () => {
+	it("v97 旧库离线迁移后可用 writing_presets 表并保留旧故事", () => {
 		const dbPath = createTempDbPath();
-		const raw = new Database(dbPath);
+		const inputPath = createTempDbPath();
+		const raw = new Database(inputPath);
 		try {
 			raw.pragma("foreign_keys = ON");
 			sqliteVec.load(raw);
@@ -162,10 +163,10 @@ describe("WritingPresetsRepo 全局写作预设库", () => {
 			raw.close();
 		}
 
+		migrateLegacyDatabase(inputPath, dbPath);
 		const store = StoryStore.open(dbPath);
 		try {
-			expect(store.getSchemaVersion()).toBe(LATEST_SCHEMA_VERSION);
-			expect(LATEST_SCHEMA_VERSION).toBeGreaterThanOrEqual(98);
+			expect(store.getSchemaVersion()).toBe(1);
 			expect(store.getStory("legacy-v97")?.title).toBe("旧故事");
 			const created = store.createWritingPreset({
 				name: "迁移后预设",

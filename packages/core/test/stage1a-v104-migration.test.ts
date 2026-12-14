@@ -3,14 +3,15 @@ import { join } from "node:path";
 import Database from "better-sqlite3";
 import * as sqliteVec from "sqlite-vec";
 import { describe, expect, it, onTestFinished } from "vitest";
-import { LATEST_SCHEMA_VERSION, StoryStore } from "../src/index.js";
 import {
 	DEFAULT_EMBEDDING_DIMENSIONS,
 	applyMigrations,
 	buildMigrations,
-} from "../src/store/migrations.js";
+} from "../../../scripts/legacy-v109/migrations.js";
+import { migrateLegacyDatabase } from "../../../scripts/migrate-legacy-v109.js";
+import { StoryStore } from "../src/index.js";
 
-function createLegacyDatabaseAt(targetVersion: 103 | 104): string {
+function createMigratedDatabaseAt(targetVersion: 103 | 104): string {
 	const directory = mkdtempSync(
 		join(import.meta.dirname, `.tmp-v${targetVersion}-`),
 	);
@@ -18,7 +19,8 @@ function createLegacyDatabaseAt(targetVersion: 103 | 104): string {
 		rmSync(directory, { recursive: true, force: true, maxRetries: 5 });
 	});
 	const path = join(directory, "story.db");
-	const db = new Database(path);
+	const inputPath = join(directory, "legacy.db");
+	const db = new Database(inputPath);
 	try {
 		db.pragma("foreign_keys = ON");
 		sqliteVec.load(db);
@@ -85,6 +87,10 @@ function createLegacyDatabaseAt(targetVersion: 103 | 104): string {
 	} finally {
 		db.close();
 	}
+	migrateLegacyDatabase(inputPath, path, {
+		mediaDir: join(directory, "media"),
+		sourceMediaDir: join(directory, "legacy-media"),
+	});
 	return path;
 }
 
@@ -96,18 +102,17 @@ function readColumns(store: StoryStore, table: string): readonly string[] {
 	).map((row) => row.name);
 }
 
-describe("v104/v105 迁移与空库基线", () => {
+describe("v103/v104 离线迁移与空库基线", () => {
 	it.each([103, 104] as const)(
-		"从 v%i 升级到 v105 时无损迁移资产数据并清理旧 ST 表名",
+		"v%i 旧库离线迁移到版本 1 时无损迁移资产数据并清理旧 ST 表名",
 		(startVersion) => {
-			const path = createLegacyDatabaseAt(startVersion);
+			const path = createMigratedDatabaseAt(startVersion);
 			const store = StoryStore.open(path);
 			onTestFinished(() => store.close());
 
 			expect(store.extensionDb.prepare("PRAGMA user_version").get()).toEqual({
-				user_version: LATEST_SCHEMA_VERSION,
+				user_version: 1,
 			});
-			expect(LATEST_SCHEMA_VERSION).toBeGreaterThanOrEqual(105);
 
 			const existingTables = new Set(
 				(
@@ -210,7 +215,7 @@ describe("v104/v105 迁移与空库基线", () => {
 	);
 
 	it("空库基线与增量迁移具有相同的最终表结构、索引与触发器", () => {
-		const upgraded = StoryStore.open(createLegacyDatabaseAt(103));
+		const upgraded = StoryStore.open(createMigratedDatabaseAt(103));
 		onTestFinished(() => upgraded.close());
 		const baseline = StoryStore.open(":memory:");
 		onTestFinished(() => baseline.close());

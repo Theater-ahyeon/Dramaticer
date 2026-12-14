@@ -194,7 +194,7 @@ describe("Docker 与跨端打包配置契约（p3-dist/04）", () => {
 				schemaVersion: number;
 			};
 			expect(health.status).toBe("ok");
-			expect(health.schemaVersion).toBeGreaterThanOrEqual(97);
+			expect(health.schemaVersion).toBe(1);
 
 			// 业务 API 在设密码状态下未登录返回 401
 			const storiesRes = await fetch(`${running.origin}/api/stories`);

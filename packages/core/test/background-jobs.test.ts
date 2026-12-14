@@ -4,10 +4,14 @@ import Database from "better-sqlite3";
 import * as sqliteVec from "sqlite-vec";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
+	MIGRATIONS,
+	applyMigrations,
+} from "../../../scripts/legacy-v109/migrations.js";
+import { migrateLegacyDatabase } from "../../../scripts/migrate-legacy-v109.js";
+import {
 	type BackgroundDrainResult,
 	type BackgroundJob,
 	type BackgroundJobContext,
-	LATEST_SCHEMA_VERSION,
 	type LlmClient,
 	StoryStore,
 	type TimelineNode,
@@ -18,7 +22,6 @@ import {
 	readBackgroundHealth,
 	readGapWorkBacklog,
 } from "../src/index.js";
-import { MIGRATIONS, applyMigrations } from "../src/store/migrations.js";
 import { openTempStore } from "./temp-store.js";
 
 const FIXED_NOW = Date.UTC(2026, 10, 7, 12, 0, 0);
@@ -1059,14 +1062,15 @@ describe("间隙积压", () => {
 	});
 });
 
-describe("schema 迁移 v26", () => {
-	it("升级保留已有后台任务，并允许丢弃状态", () => {
+describe("历史数据库离线迁移", () => {
+	it("v25 离线迁移保留已有后台任务，并允许丢弃状态", () => {
 		const dir = mkdtempSync(join(import.meta.dirname, ".tmp-migrate-"));
-		const path = join(dir, "story.db");
+		const inputPath = join(dir, "legacy.db");
+		const outputPath = join(dir, "story.db");
 		onTestFinished(() => {
 			rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
 		});
-		const raw = new Database(path);
+		const raw = new Database(inputPath);
 		sqliteVec.load(raw);
 		applyMigrations(
 			raw,
@@ -1090,9 +1094,10 @@ describe("schema 迁移 v26", () => {
 			.run("s1", "n-a", "events", FIXED_ISO);
 		raw.close();
 
-		const store = StoryStore.open(path);
+		migrateLegacyDatabase(inputPath, outputPath);
+		const store = StoryStore.open(outputPath);
 		try {
-			expect(store.getSchemaVersion()).toBe(LATEST_SCHEMA_VERSION);
+			expect(store.getSchemaVersion()).toBe(1);
 			expect(store.getBackgroundJob(1)).toMatchObject({
 				nodeId: "n-a",
 				kind: "events",

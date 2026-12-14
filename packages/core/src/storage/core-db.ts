@@ -13,20 +13,20 @@ import {
 	runStoreHousekeeping,
 	scheduleIdleHousekeeping,
 } from "../store/housekeeping.js";
-import { isFileBackedDatabasePath } from "../store/migration-snapshot.js";
+import { applyMigrations, buildMigrations } from "../store/migrations.js";
 import {
 	openSqliteDatabase,
 	tryLoadSqliteVec,
 } from "../store/sqlite-driver.js";
 import type { Repos } from "../store/story-store-types.js";
 import { createUnitOfWorkPorts } from "../store/uow.js";
+import { isFileBackedDatabasePath } from "./database-path.js";
 import { type CoreRepos, assembleRepositories } from "./repos/index.js";
 import {
 	CORE_SCHEMA_VERSION,
 	CORE_TABLE_NAMES,
 	DEFAULT_EMBEDDING_DIMENSIONS,
 	LEGACY_SCHEMA_VERSION,
-	buildSchemaStatements,
 } from "./schema.js";
 import {
 	type CoreDbUnitOfWorkPorts,
@@ -126,7 +126,11 @@ export class CoreDb {
 		return this.#slots;
 	}
 
-	static open(path: string, options: CoreDbOpenOptions = {}): CoreDb {
+	static open(
+		path: string,
+		options: CoreDbOpenOptions = {},
+		onBeforeDestructiveOp?: (reason: string) => void,
+	): CoreDb {
 		if (typeof path !== "string" || path.length === 0) {
 			throw new Error("数据库路径必须是非空字符串");
 		}
@@ -156,15 +160,10 @@ export class CoreDb {
 			}
 			const vec0Available = tryLoadSqliteVec(db);
 			if (version === 0) {
-				db.transaction(() => {
-					for (const statement of buildSchemaStatements({
-						vec0Available,
-						embeddingDimensions,
-					})) {
-						db.exec(statement);
-					}
-					db.pragma(`user_version = ${CORE_SCHEMA_VERSION}`);
-				})();
+				applyMigrations(
+					db,
+					buildMigrations(embeddingDimensions, { vec0Available }),
+				);
 			}
 			const coreDb = new CoreDb(
 				db,
@@ -172,6 +171,7 @@ export class CoreDb {
 				embeddingDimensions,
 				chunkStrategy,
 				options.mediaDir,
+				onBeforeDestructiveOp,
 			);
 			coreDb.#assertSchema();
 			applyPostOpenHealthSetup(db, path, version, CORE_SCHEMA_VERSION);
@@ -181,6 +181,10 @@ export class CoreDb {
 			db.close();
 			throw error;
 		}
+	}
+
+	get database(): Database.Database {
+		return this.#db;
 	}
 
 	get ports(): CoreDbUnitOfWorkPorts {

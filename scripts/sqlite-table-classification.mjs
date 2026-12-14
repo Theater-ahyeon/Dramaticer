@@ -42,19 +42,30 @@ export const STORY_PACK_FACT_FIELDS = Object.freeze(
 const CREATE_TABLE_PATTERN =
 	/CREATE\s+(VIRTUAL\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?[`"]?([A-Za-z_][A-Za-z0-9_]*)/gi;
 
-export function collectSqliteTables(storeDir) {
+export function collectSqliteTables(storeDir, legacyDir) {
 	if (!existsSync(storeDir)) {
 		throw new Error(`缺少存储目录：${storeDir}`);
 	}
 	const tables = new Map();
-	for (const name of readdirSync(storeDir).sort()) {
-		if (!/^migrations-(?:baseline|v)[^/]*\.ts$/.test(name)) continue;
-		const text = readFileSync(join(storeDir, name), "utf8");
+	const schemaPath = join(storeDir, "..", "storage", "schema.ts");
+	const files = [
+		...(existsSync(schemaPath) ? [schemaPath] : []),
+		...readdirSync(storeDir)
+			.filter((name) => /^migrations-(?:baseline|v)[^/]*\.ts$/.test(name))
+			.map((name) => join(storeDir, name)),
+		...(legacyDir !== undefined && existsSync(legacyDir)
+			? readdirSync(legacyDir)
+					.filter((name) => /^migrations.*\.ts$/.test(name))
+					.map((name) => join(legacyDir, name))
+			: []),
+	];
+	for (const path of files.sort()) {
+		const text = readFileSync(path, "utf8");
 		for (const match of text.matchAll(CREATE_TABLE_PATTERN)) {
 			const table = match[2];
 			if (table === undefined) continue;
 			const locations = tables.get(table) ?? [];
-			locations.push(name);
+			locations.push(path);
 			tables.set(table, locations);
 		}
 	}
@@ -93,11 +104,12 @@ export function auditSqliteTableClassification(root, fail) {
 		fail("SQLITE_TABLE_CLASS", "缺少存储目录 packages/core/src/store");
 		return;
 	}
-	const tables = collectSqliteTables(storeDir);
+	const legacyDir = join(root, "scripts", "legacy-v109");
+	const tables = collectSqliteTables(storeDir, legacyDir);
 	if (tables.size === 0) {
 		fail(
 			"SQLITE_TABLE_CLASS",
-			"未在 packages/core/src/store/migrations-*.ts 中发现任何 SQLite 表",
+			"未在 storage/schema.ts、历史迁移或旧版迁移文件中发现任何 SQLite 表",
 		);
 		return;
 	}

@@ -222,7 +222,7 @@ describe("W3-B 服务端护城河路由（群聊演职员、轻量热备、脱�
 
 		expect(bundle.format).toBe("dramaticer-diagnostics-bundle");
 		expect(bundle.sanitized).toBe(true);
-		expect(bundle.app.schemaVersion).toBeGreaterThanOrEqual(107);
+		expect(bundle.app.schemaVersion).toBe(1);
 		expect(bundle.healthCounts).toBeDefined();
 		expect(Array.isArray(bundle.recentTraceSummaries)).toBe(true);
 		expect(Array.isArray(bundle.plugins.activePluginIds)).toBe(true);

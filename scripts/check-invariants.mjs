@@ -1722,11 +1722,14 @@ if (!ts) {
 	}
 	const mainMigrations = join(CORE_SRC, "store", "migrations.ts");
 	if (existsSync(mainMigrations)) {
-		const storeDir = join(CORE_SRC, "store");
-		const migTexts = readdirSync(storeDir)
-			.filter((n) => /^migrations.*\.ts$/.test(n))
-			.map((n) => readFileSync(join(storeDir, n), "utf8"))
-			.join("\n");
+		const storageSchema = join(CORE_SRC, "storage", "schema.ts");
+		if (existsSync(join(CORE_SRC, "storage")) && !existsSync(storageSchema)) {
+			fail("G6", "storage/schema.ts missing (V1 frozen DDL)");
+		}
+		const migTexts = [
+			readFileSync(mainMigrations, "utf8"),
+			existsSync(storageSchema) ? readFileSync(storageSchema, "utf8") : "",
+		].join("\n");
 		if (/CREATE\s+TABLE(?:\s+IF\s+NOT\s+EXISTS)?\s+nodes\b/i.test(migTexts)) {
 			if (!/CREATE\s+TRIGGER(?:\s+IF\s+NOT\s+EXISTS)?\s+nodes_immutable\b[\s\S]*?BEFORE\s+UPDATE\s+ON\s+nodes\b/i.test(migTexts)) {
 				fail("G6", "migrations missing I4 trigger: nodes_immutable (BEFORE UPDATE ON nodes)");

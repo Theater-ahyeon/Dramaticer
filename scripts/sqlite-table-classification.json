@@ -112,6 +112,7 @@
 		"story_kv": "fact",
 		"story_lorebook_links": "derived",
 		"story_media": "fact",
+		"story_payloads": "fact",
 		"story_purge_guard": "diagnostic",
 		"story_rules": "fact",
 		"story_sequences": "fact",

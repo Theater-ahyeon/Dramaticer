@@ -47,7 +47,7 @@ describe("Wave 10A Core：v100 复合索引、千楼分页、批量读、无重�
 		const dbPath = join(dir, "perf-idx.db");
 		const store = StoryStore.open(dbPath);
 		expect(store.getSchemaVersion()).toBe(LATEST_SCHEMA_VERSION);
-		expect(LATEST_SCHEMA_VERSION).toBeGreaterThanOrEqual(100);
+		expect(LATEST_SCHEMA_VERSION).toBe(1);
 		store.close();
 
 		const raw = new Database(dbPath, { readonly: true });

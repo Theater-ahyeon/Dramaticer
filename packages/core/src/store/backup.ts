@@ -16,8 +16,6 @@ import { unzipSync, zipSync } from "fflate";
 import {
 	DEFAULT_EMBEDDING_DIMENSIONS,
 	LATEST_SCHEMA_VERSION,
-	applyMigrations,
-	buildMigrations,
 } from "./migrations.js";
 import { openSqliteDatabase, tryLoadSqliteVec } from "./sqlite-driver.js";
 
@@ -200,26 +198,17 @@ export function prepareMigratedRestoreFile(
 			requireNoDeleteTrigger: true,
 		});
 	}
+	if (initial.schemaVersion > 1) {
+		throw new Error(
+			`备份 schema 版本 ${initial.schemaVersion} 需要使用 scripts/migrate-legacy-v109.ts 离线迁移`,
+		);
+	}
 	copyFileSync(sourcePath, stagedDestPath);
 	try {
-		const db = openSqliteDatabase(stagedDestPath);
-		try {
-			db.pragma("foreign_keys = ON");
-			const vec0Available = tryLoadSqliteVec(db);
-			applyMigrations(
-				db,
-				buildMigrations(embeddingDimensions, { vec0Available }),
-			);
-			db.pragma("wal_checkpoint(TRUNCATE)");
-			db.pragma("journal_mode = DELETE");
-		} finally {
-			db.close();
-		}
-		const verified = validateSqliteBackupFile(stagedDestPath, {
+		return validateSqliteBackupFile(stagedDestPath, {
 			requireNoDeleteTrigger: true,
 			expectedEmbeddingDimensions: embeddingDimensions,
 		});
-		return verified;
 	} catch (error) {
 		if (existsSync(stagedDestPath)) {
 			try {

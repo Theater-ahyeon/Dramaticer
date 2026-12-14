@@ -14,7 +14,9 @@ import {
 	DEFAULT_CHUNK_STRATEGY,
 	isChunkStrategy,
 } from "../domain/retrieval.js";
+import { backfillMissingChunks } from "../storage/chunk-backfill.js";
 import { CoreDb, STORY_STORE_CORE_DB } from "../storage/core-db.js";
+import { isFileBackedDatabasePath } from "../storage/database-path.js";
 import {
 	type LightBackupResult,
 	exportLightBackup,
@@ -28,23 +30,11 @@ import {
 import {
 	type HousekeepingOptions,
 	type HousekeepingResult,
-	applyPostOpenHealthSetup,
 	configureSqliteConnection,
 	ensureNonVec0ChunkVectorsIndex,
 	runStoreHousekeeping,
-	scheduleIdleHousekeeping,
 } from "./housekeeping.js";
-import {
-	ensurePreMigrationSnapshot,
-	isFileBackedDatabasePath,
-	restorePreMigrationSnapshot,
-} from "./migration-snapshot.js";
-import {
-	DEFAULT_EMBEDDING_DIMENSIONS,
-	LATEST_SCHEMA_VERSION,
-	applyMigrations,
-	buildMigrations,
-} from "./migrations.js";
+import { DEFAULT_EMBEDDING_DIMENSIONS } from "./migrations.js";
 import {
 	type StoryStoreOpenOptions,
 	assertNonEmptyString,
@@ -150,7 +140,6 @@ export class StoryStore {
 	readonly #chunkStrategy: ChunkStrategy;
 	readonly #safety: StoryStoreSafety;
 	#closed = false;
-	#housekeepingTimer: ReturnType<typeof setTimeout> | null = null;
 
 	readonly uow: UnitOfWork = {
 		run: <T>(fn: (ports: UnitOfWorkPorts) => T): T => {
@@ -188,20 +177,20 @@ export class StoryStore {
 	}
 
 	private constructor(
-		db: Database.Database,
-		dbPath: string,
+		coreDb: CoreDb,
+		mediaDir: string | null,
 		embeddingDimensions: number,
 		chunkStrategy: ChunkStrategy,
-		mediaDir: string | null,
 	) {
-		this.#db = db;
-		this.#dbPath = dbPath;
+		this.#coreDb = coreDb;
+		this.#db = coreDb.database;
+		this.#dbPath = coreDb.getDatabasePath();
 		this.#mediaDir = mediaDir;
 		this.#embeddingDimensions = embeddingDimensions;
 		this.#chunkStrategy = chunkStrategy;
 		this.#safety = new StoryStoreSafety({
 			db: () => this.#db,
-			dbPath,
+			dbPath: this.#dbPath,
 			embeddingDimensions,
 			isFileBacked: () => this.isFileBacked(),
 			getSchemaVersion: () => this.getSchemaVersion(),
@@ -210,7 +199,7 @@ export class StoryStore {
 			replaceDatabaseFromFile: (snapshotPath) =>
 				this.replaceDatabaseFromFile(snapshotPath),
 		});
-		this.#bindDatabase(db);
+		this.#bindDatabase(coreDb.database);
 	}
 
 	#bindDatabase(db: Database.Database): void {
@@ -241,90 +230,42 @@ export class StoryStore {
 		if (!isChunkStrategy(chunkStrategy)) {
 			throw new Error(`分块策略不合法：${String(chunkStrategy)}`);
 		}
-		const db = openSqliteDatabase(path);
-		configureSqliteConnection(db, isFileBackedDatabasePath(path));
 		const mediaDir =
 			options.mediaDir ??
 			(isFileBackedDatabasePath(path) ? resolve(dirname(path), "media") : null);
-		const store = new StoryStore(
-			db,
+		const pending: { store?: StoryStore } = {};
+		const coreDb = CoreDb.open(
 			path,
+			{ embeddingDimensions, chunkStrategy, mediaDir: mediaDir ?? undefined },
+			(reason) => {
+				if (pending.store === undefined) return;
+				if (reason === "sandbox_clear") {
+					pending.store.#tryCreateSandboxSafetySnapshot();
+					return;
+				}
+				pending.store.tryCreateSafetySnapshot(reason);
+			},
+		);
+		const store = new StoryStore(
+			coreDb,
+			mediaDir,
 			embeddingDimensions,
 			chunkStrategy,
-			mediaDir,
 		);
-		let previousVersion = 0;
-		let snapshotPath: string | null = null;
-		let migrationFailed = false;
 		try {
-			const vec0Available = tryLoadSqliteVec(db);
-			previousVersion = db.pragma("user_version", {
-				simple: true,
-			}) as number;
-			const migrations = buildMigrations(embeddingDimensions, {
-				vec0Available,
-			});
-			snapshotPath = ensurePreMigrationSnapshot(
-				db,
-				path,
-				LATEST_SCHEMA_VERSION,
+			backfillMissingChunks(store.#db, (node) =>
+				store.#coreDb.repositorySlots.nodes.indexNodeChunks(node),
 			);
-			try {
-				applyMigrations(db, migrations);
-			} catch (error) {
-				migrationFailed = true;
-				throw error;
-			}
-			applyPostOpenHealthSetup(
-				db,
-				path,
-				previousVersion,
-				LATEST_SCHEMA_VERSION,
-			);
-			store.#assertEmbeddingDimensions();
-			store.#backfillChunks();
-			if (isFileBackedDatabasePath(path)) {
-				store.#scheduleHousekeeping();
-			}
 		} catch (error) {
-			const rollbackErrors: string[] = [];
-			try {
-				db.close();
-			} catch (closeError) {
-				rollbackErrors.push(
-					`关闭数据库失败：${closeError instanceof Error ? closeError.message : String(closeError)}`,
-				);
-			}
-			if (!migrationFailed || snapshotPath === null) {
-				throw error;
-			}
-			try {
-				restorePreMigrationSnapshot(path, snapshotPath, previousVersion);
-			} catch (rollbackError) {
-				rollbackErrors.push(
-					rollbackError instanceof Error
-						? rollbackError.message
-						: String(rollbackError),
-				);
-			}
-			const rollbackStatus =
-				rollbackErrors.length === 0
-					? `已恢复迁移前快照 ${snapshotPath}`
-					: `回滚失败：${rollbackErrors.join("；")}`;
-			throw new Error(
-				`数据库迁移失败，${rollbackStatus}；原版本 v${previousVersion}，目标版本 v${LATEST_SCHEMA_VERSION}；原错误：${error instanceof Error ? error.message : String(error)}`,
-				{ cause: error },
-			);
+			coreDb.close();
+			throw error;
 		}
+		pending.store = store;
 		return store;
 	}
 
 	close(): void {
 		this.#closed = true;
-		if (this.#housekeepingTimer !== null) {
-			clearTimeout(this.#housekeepingTimer);
-			this.#housekeepingTimer = null;
-		}
 		this.#db.close();
 	}
 
@@ -333,18 +274,6 @@ export class StoryStore {
 		const result = runStoreHousekeeping(this.#db, this.#dbPath, options);
 		invalidateActiveStoreReadScope(this);
 		return result;
-	}
-
-	#scheduleHousekeeping(): void {
-		if (this.#closed || !this.isFileBacked()) return;
-		this.#housekeepingTimer = scheduleIdleHousekeeping(
-			() => this.#closed,
-			() => {
-				if (!this.#closed && !this.#db.inTransaction) {
-					this.runHousekeeping();
-				}
-			},
-		);
 	}
 
 	getDatabasePath(): string {
@@ -565,27 +494,9 @@ export class StoryStore {
 	 * 空文本的楼层没有块，下次打开会再次尝试，但不会产生重复行。
 	 */
 	#backfillChunks(): void {
-		const nodes = this.#db
-			.prepare(
-				`SELECT id, story_id, raw FROM nodes
-				WHERE NOT EXISTS (SELECT 1 FROM chunks WHERE chunks.node_id = nodes.id)
-				ORDER BY row_id ASC`,
-			)
-			.all() as {
-			readonly id: string;
-			readonly story_id: string;
-			readonly raw: string;
-		}[];
-		if (nodes.length === 0) return;
-		this.#db.transaction(() => {
-			for (const node of nodes) {
-				this[REPOS].nodes.indexNodeChunks({
-					id: node.id,
-					storyId: node.story_id,
-					raw: node.raw,
-				});
-			}
-		})();
+		backfillMissingChunks(this.#db, (node) =>
+			this.#coreDb.repositorySlots.nodes.indexNodeChunks(node),
+		);
 	}
 }
 

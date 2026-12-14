@@ -34,7 +34,7 @@ afterEach(() => {
 });
 
 describe("node:sqlite 兼容驱动与纯 JS 向量检索回退（Android 独立运行时基座）", () => {
-	it("在 DRAMATICER_SQLITE_DRIVER=node 下完整跑通 97 版迁移、I4 双触发器、UoW、中文 FTS5、L2 向量检索与备份恢复", async () => {
+	it("在 DRAMATICER_SQLITE_DRIVER=node 下完整跑通 V1 建库、I4 双触发器、UoW、中文 FTS5、L2 向量检索与备份恢复", async () => {
 		process.env.DRAMATICER_SQLITE_DRIVER = "node";
 		const dir = makeTempDir("dramaticer-node-sqlite-");
 		const dbPath = path.join(dir, "dramaticer.db");
@@ -43,7 +43,7 @@ describe("node:sqlite 兼容驱动与纯 JS 向量检索回退（Android 独立�
 
 		const store = StoryStore.open(dbPath, { embeddingDimensions: 4 });
 		try {
-			expect(store.getSchemaVersion()).toBeGreaterThanOrEqual(97);
+			expect(store.getSchemaVersion()).toBe(1);
 
 			// 1. 创建故事与楼层树
 			const story = store.createStory({ title: "安卓独立运行测试" });

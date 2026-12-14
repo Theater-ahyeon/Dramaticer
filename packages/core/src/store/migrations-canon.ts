@@ -1,0 +1,42 @@
+// 历史核心迁移创建的 canon 扩展结构；保留 V1 全库兼容，运行时仍由 canon 包负责语义。
+export const CANON_TABLE_STATEMENTS = [
+	`CREATE TABLE canon_books (id TEXT PRIMARY KEY, title TEXT NOT NULL, filename TEXT, encoding TEXT NOT NULL, char_count INTEGER NOT NULL CHECK (char_count >= 0), chapter_count INTEGER NOT NULL CHECK (chapter_count >= 0), status TEXT NOT NULL DEFAULT 'ready' CHECK (status IN ('ready', 'extracting', 'extracted', 'failed')), created_at TEXT NOT NULL, has_text INTEGER NOT NULL DEFAULT 1 CHECK (has_text IN (0, 1))) STRICT`,
+	`CREATE TABLE canon_chapters (id TEXT PRIMARY KEY, book_id TEXT NOT NULL REFERENCES canon_books(id) ON DELETE CASCADE, ordinal INTEGER NOT NULL CHECK (ordinal >= 1), volume_title TEXT, title TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('chapter', 'prologue', 'epilogue', 'extra')), paragraphs TEXT NOT NULL, paragraph_count INTEGER NOT NULL CHECK (paragraph_count >= 0), char_count INTEGER NOT NULL CHECK (char_count >= 0), created_at TEXT NOT NULL, UNIQUE (book_id, ordinal)) STRICT`,
+	"CREATE INDEX canon_chapters_book ON canon_chapters(book_id, ordinal)",
+	`CREATE TABLE canon_extractions (book_id TEXT PRIMARY KEY REFERENCES canon_books(id) ON DELETE CASCADE, status TEXT NOT NULL DEFAULT 'idle' CHECK (status IN ('idle', 'running', 'paused', 'done', 'failed')), model TEXT, total_chapters INTEGER NOT NULL DEFAULT 0 CHECK (total_chapters >= 0), done_chapters INTEGER NOT NULL DEFAULT 0 CHECK (done_chapters >= 0), failed_chapters INTEGER NOT NULL DEFAULT 0 CHECK (failed_chapters >= 0), llm_calls INTEGER NOT NULL DEFAULT 0 CHECK (llm_calls >= 0), llm_tokens INTEGER NOT NULL DEFAULT 0 CHECK (llm_tokens >= 0), last_error TEXT, started_at TEXT, updated_at TEXT NOT NULL) STRICT`,
+	`CREATE TABLE canon_chapter_extractions (chapter_id TEXT PRIMARY KEY REFERENCES canon_chapters(id) ON DELETE CASCADE, book_id TEXT NOT NULL REFERENCES canon_books(id) ON DELETE CASCADE, chapter_ordinal INTEGER NOT NULL CHECK (chapter_ordinal >= 1), status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'running', 'done', 'failed')), chunks TEXT NOT NULL DEFAULT '[]', last_error TEXT, tokens INTEGER NOT NULL DEFAULT 0 CHECK (tokens >= 0), updated_at TEXT NOT NULL) STRICT`,
+	"CREATE INDEX canon_chapter_extractions_book ON canon_chapter_extractions(book_id, chapter_ordinal)",
+	`CREATE TABLE canon_entities (book_id TEXT NOT NULL REFERENCES canon_books(id) ON DELETE CASCADE, name TEXT NOT NULL, aliases TEXT NOT NULL DEFAULT '[]', kind TEXT NOT NULL CHECK (kind IN ('人物', '地点', '势力', '物品', '其他')), first_chapter_ordinal INTEGER NOT NULL CHECK (first_chapter_ordinal >= 1), last_chapter_ordinal INTEGER NOT NULL CHECK (last_chapter_ordinal >= 1), PRIMARY KEY (book_id, name)) STRICT`,
+	`CREATE TABLE canon_events (
+		id INTEGER PRIMARY KEY AUTOINCREMENT, book_id TEXT NOT NULL REFERENCES canon_books(id) ON DELETE CASCADE,
+		chapter_id TEXT NOT NULL REFERENCES canon_chapters(id) ON DELETE CASCADE, chapter_ordinal INTEGER NOT NULL CHECK (chapter_ordinal >= 1),
+		seq INTEGER NOT NULL CHECK (seq >= 1), title TEXT NOT NULL, summary TEXT NOT NULL, digest TEXT NOT NULL,
+		participants TEXT NOT NULL DEFAULT '[]', location TEXT, time_text TEXT,
+		paragraph_start INTEGER NOT NULL CHECK (paragraph_start >= 1), paragraph_end INTEGER NOT NULL CHECK (paragraph_end >= 1),
+		is_interlude INTEGER NOT NULL DEFAULT 0 CHECK (is_interlude IN (0, 1)), created_at TEXT NOT NULL,
+		timeline_order INTEGER CHECK (timeline_order IS NULL OR timeline_order >= 1),
+		is_turning_point INTEGER NOT NULL DEFAULT 0 CHECK (is_turning_point IN (0, 1)),
+		UNIQUE (chapter_id, seq), CHECK (paragraph_end >= paragraph_start)
+	) STRICT`,
+	"CREATE INDEX canon_events_book ON canon_events(book_id, chapter_ordinal, is_interlude, seq)",
+	"CREATE INDEX canon_events_timeline ON canon_events(book_id, timeline_order)",
+	`CREATE TABLE canon_voices (id INTEGER PRIMARY KEY AUTOINCREMENT, book_id TEXT NOT NULL REFERENCES canon_books(id) ON DELETE CASCADE, chapter_id TEXT NOT NULL REFERENCES canon_chapters(id) ON DELETE CASCADE, chapter_ordinal INTEGER NOT NULL CHECK (chapter_ordinal >= 1), ordinal INTEGER NOT NULL CHECK (ordinal >= 1), character TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('speech', 'thought')), text TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE (chapter_id, ordinal)) STRICT`,
+	"CREATE INDEX canon_voices_book ON canon_voices(book_id, chapter_ordinal)",
+	`CREATE TABLE canon_facts (id INTEGER PRIMARY KEY AUTOINCREMENT, book_id TEXT NOT NULL REFERENCES canon_books(id) ON DELETE CASCADE, chapter_id TEXT NOT NULL REFERENCES canon_chapters(id) ON DELETE CASCADE, chapter_ordinal INTEGER NOT NULL CHECK (chapter_ordinal >= 1), entity_name TEXT NOT NULL, aliases TEXT NOT NULL DEFAULT '[]', entity_kind TEXT NOT NULL CHECK (entity_kind IN ('人物', '地点', '势力', '物品', '其他')), fact TEXT NOT NULL, created_at TEXT NOT NULL) STRICT`,
+	"CREATE INDEX canon_facts_book ON canon_facts(book_id, chapter_ordinal)",
+	`CREATE TABLE canon_compilations (book_id TEXT PRIMARY KEY REFERENCES canon_books(id) ON DELETE CASCADE, status TEXT NOT NULL DEFAULT 'idle' CHECK (status IN ('idle', 'running', 'done', 'failed')), model TEXT, llm_calls INTEGER NOT NULL DEFAULT 0 CHECK (llm_calls >= 0), llm_tokens INTEGER NOT NULL DEFAULT 0 CHECK (llm_tokens >= 0), last_error TEXT, started_at TEXT, updated_at TEXT NOT NULL) STRICT`,
+	`CREATE TABLE canon_compiled_entities (book_id TEXT NOT NULL REFERENCES canon_books(id) ON DELETE CASCADE, name TEXT NOT NULL, aliases TEXT NOT NULL DEFAULT '[]', kind TEXT NOT NULL CHECK (kind IN ('人物', '地点', '势力', '物品', '其他')), lead TEXT NOT NULL, base TEXT NOT NULL, base_entries TEXT NOT NULL DEFAULT '[]', first_chapter_ordinal INTEGER NOT NULL CHECK (first_chapter_ordinal >= 1), last_chapter_ordinal INTEGER NOT NULL CHECK (last_chapter_ordinal >= 1), PRIMARY KEY (book_id, name)) STRICT`,
+	"CREATE INDEX canon_compiled_entities_book ON canon_compiled_entities(book_id, first_chapter_ordinal)",
+	`CREATE TABLE story_canon (
+		story_id TEXT PRIMARY KEY REFERENCES stories(id) ON DELETE CASCADE, book_id TEXT NOT NULL REFERENCES canon_books(id) ON DELETE CASCADE,
+		start_event_id INTEGER NOT NULL REFERENCES canon_events(id) ON DELETE CASCADE, start_chapter_ordinal INTEGER NOT NULL CHECK (start_chapter_ordinal >= 1),
+		identity_kind TEXT NOT NULL CHECK (identity_kind IN ('canon', 'custom')), player_entity_name TEXT NOT NULL, player_page TEXT,
+		allow_full_book_spoilers INTEGER NOT NULL DEFAULT 0 CHECK (allow_full_book_spoilers IN (0, 1)), created_at TEXT NOT NULL,
+		window_mode TEXT NOT NULL DEFAULT 'summary_voice' CHECK (window_mode IN ('summary_only', 'summary_voice', 'full_text')),
+		pending_advance INTEGER NOT NULL DEFAULT 0 CHECK (pending_advance >= 0)
+	) STRICT`,
+	"CREATE TABLE canon_cursors (story_id TEXT NOT NULL REFERENCES stories(id) ON DELETE CASCADE, node_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE, event_id INTEGER NOT NULL REFERENCES canon_events(id) ON DELETE CASCADE, event_ordinal INTEGER NOT NULL CHECK (event_ordinal >= 1), chapter_ordinal INTEGER NOT NULL CHECK (chapter_ordinal >= 1), created_at TEXT NOT NULL, from_here INTEGER NOT NULL DEFAULT 0 CHECK (from_here IN (0, 1)), PRIMARY KEY (story_id, node_id)) STRICT",
+	`CREATE TABLE canon_event_edits (id INTEGER PRIMARY KEY AUTOINCREMENT, story_id TEXT NOT NULL REFERENCES stories(id) ON DELETE CASCADE, event_id INTEGER NOT NULL REFERENCES canon_events(id) ON DELETE CASCADE, node_id TEXT REFERENCES nodes(id) ON DELETE CASCADE, field TEXT NOT NULL CHECK (field IN ('title', 'summary', 'digest', 'voices', 'passage')), value TEXT NOT NULL, source TEXT NOT NULL CHECK (source IN ('player', 'rollback')), note TEXT, created_at TEXT NOT NULL) STRICT`,
+	"CREATE INDEX canon_event_edits_story_event ON canon_event_edits(story_id, event_id, field, id)",
+	`CREATE TRIGGER canon_event_edits_immutable BEFORE UPDATE ON canon_event_edits BEGIN SELECT RAISE(ABORT, '原著事件修改只追加，不可修改'); END`,
+];

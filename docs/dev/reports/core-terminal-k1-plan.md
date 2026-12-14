@@ -489,6 +489,15 @@ pnpm run invariants
 pnpm run typecheck
 ```
 
+**实测（2026-12-14）**
+
+- 运行时内核迁移为 `packages/core/src/store/migrations.ts` 一个文件、一个版本，新库 `user_version=1`；历史 v1–v109 链仅由 `scripts/legacy-v109/` 与离线工具使用。
+- 确定性生成器版本 `k1b-deterministic-v1`，种子 `k1b-2026-12-14`，向量维度 4，页面大小 4096、`auto_vacuum=INCREMENTAL`、`journal_mode=DELETE`。
+- v1 / v60 / v109 的 better-sqlite3 源库 SHA-256 分别为 `e1729cba97b2bff39ef1dce3ca1520ed23eeff4af4b0b1b20d02f622e5cde461`、`9e8b94484d897e027eb30dc0f35d8ff0ff6ef9cafb6140efed0dc05d8b22799c`、`d53473e8e092a7e73a234dc2b3a3f14af46a63ee62fa7bba9b36d0a610e58449`；node 驱动分别为 `0fc27631b38c28468091af7fdb4dadb90dcf3531430e1f256be869f76bfc6983`、`6f1cdb5e324866c3f85c3d2032975f1cbb689171594ece187f87a1e2e730bac1`、`31c1ff5a0cf7184fb8aaa7bc2bb3ed07306a28fcccdd7778cbc76fed8cb28d2c`。
+- 两个驱动的规范化 SHA-256 相同：v1 `d1aa65a3a588c228aaf5526c32031201625abe2d8c993e4d48a9deaae548f3a8`、v60 `dc7ec5a734a69a2c80423f12a5a21f693b62d3d591416ad00634d6fef53848dc`、v109 `17040364afa53ce883c6bf2baca967fc3af9f4a1c31c42c2c2f6c5ddd1ea1595`。
+- 比较覆盖核心结构、全部业务表数据、FTS 查询、Float32 小端向量位模式与媒体路径哈希；三个旧库差异数均为 0。数据、触发器与媒体故意破坏均判红。
+- 真实 Node CLI、WAL 已提交数据、源库 SHA-256 不变、向量维度校验、扩展表保留、媒体链接独立复制、输出已存在拒绝、原地迁移拒绝、迁移失败与媒体失败清理均有测试覆盖。
+
 **独立恢复**
 
 代码可以独立恢复。旧库迁移只写新文件并保留源库，失败清理临时输出且不生成备份（ADR-0189）。

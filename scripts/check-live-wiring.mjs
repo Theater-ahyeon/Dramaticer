@@ -319,9 +319,15 @@ function parseSourceFile(filePath, sourceText) {
 
 function collectMigrationTables(storeDir) {
 	const tables = new Set();
-	for (const name of readdirSync(storeDir).sort()) {
-		if (!/^migrations-(?:baseline|v)[^/]*\.ts$/.test(name)) continue;
-		const text = readFileSync(join(storeDir, name), "utf8");
+	const schemaPath = join(storeDir, "..", "storage", "schema.ts");
+	const files = [
+		...(existsSync(schemaPath) ? [schemaPath] : []),
+		...readdirSync(storeDir)
+			.filter((name) => /^migrations-(?:baseline|v)[^/]*\.ts$/.test(name))
+			.map((name) => join(storeDir, name)),
+	];
+	for (const path of files) {
+		const text = readFileSync(path, "utf8");
 		for (const match of text.matchAll(CREATE_TABLE_RE)) {
 			if (match[1]) tables.add(match[1]);
 		}
@@ -387,7 +393,7 @@ export function checkLiveTables(
 			}
 		} else if (!migrationTables.has(asset.name)) {
 			failures.push(
-				`[W1] 核心业务资产表 "${asset.name}" 未在 packages/core/src/store/migrations-*.ts 建表`,
+				`[W1] 核心业务资产表 "${asset.name}" 未在 storage/schema.ts 或迁移文件中建表`,
 			);
 			continue;
 		}

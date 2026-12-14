@@ -4,12 +4,11 @@ import Database from "better-sqlite3";
 import * as sqliteVec from "sqlite-vec";
 import { describe, expect, it, onTestFinished } from "vitest";
 import {
-	LATEST_SCHEMA_VERSION,
-	StoryStore,
-	chunkText,
-	chunkTextByParent,
-} from "../src/index.js";
-import { MIGRATIONS, applyMigrations } from "../src/store/migrations.js";
+	MIGRATIONS,
+	applyMigrations,
+} from "../../../scripts/legacy-v109/migrations.js";
+import { migrateLegacyDatabase } from "../../../scripts/migrate-legacy-v109.js";
+import { StoryStore, chunkText, chunkTextByParent } from "../src/index.js";
 import { openTempStore } from "./temp-store.js";
 
 describe("运行时分块与 BM25 索引", () => {
@@ -28,9 +27,7 @@ describe("运行时分块与 BM25 索引", () => {
 			chunkTextByParent(raw).length,
 		);
 		expect(store.countChunkParentsForNode(node.id)).toBe(2);
-		expect(store.getSchemaVersion()).toBe(
-			MIGRATIONS[MIGRATIONS.length - 1]?.version,
-		);
+		expect(store.getSchemaVersion()).toBe(1);
 	});
 
 	it("beforeNodeId 只检索祖先路径，排除自身与其他分支", () => {
@@ -175,12 +172,13 @@ describe("运行时分块与 BM25 索引", () => {
 
 	it("迁移后回填旧楼层，重复打开不产生重复块", () => {
 		const dir = mkdtempSync(join(import.meta.dirname, ".tmp-chunks-"));
-		const path = join(dir, "story.db");
+		const inputPath = join(dir, "legacy.db");
+		const outputPath = join(dir, "story.db");
 		onTestFinished(() =>
 			rmSync(dir, { recursive: true, force: true, maxRetries: 5 }),
 		);
 		const text = "乙".repeat(900);
-		const raw = new Database(path);
+		const raw = new Database(inputPath);
 		applyMigrations(raw, MIGRATIONS.slice(0, 9));
 		raw
 			.prepare("INSERT INTO stories (id, title, created_at) VALUES (?, ?, ?)")
@@ -194,18 +192,17 @@ describe("运行时分块与 BM25 索引", () => {
 		raw.close();
 
 		const expected = chunkTextByParent(text).length;
-		const store = StoryStore.open(path);
+		migrateLegacyDatabase(inputPath, outputPath);
+		const store = StoryStore.open(outputPath);
 		try {
-			expect(store.getSchemaVersion()).toBe(
-				MIGRATIONS[MIGRATIONS.length - 1]?.version,
-			);
+			expect(store.getSchemaVersion()).toBe(1);
 			expect(store.countChunksForNode("旧楼层")).toBe(expected);
 			expect(store.countChunkParentsForNode("旧楼层")).toBe(1);
 		} finally {
 			store.close();
 		}
 
-		const reopened = StoryStore.open(path);
+		const reopened = StoryStore.open(outputPath);
 		try {
 			expect(reopened.countChunksForNode("旧楼层")).toBe(expected);
 			expect(
@@ -218,12 +215,13 @@ describe("运行时分块与 BM25 索引", () => {
 
 	it("迁移清空旧块与向量，并把 embedding 任务退回待执行", () => {
 		const dir = mkdtempSync(join(import.meta.dirname, ".tmp-chunk-v35-"));
-		const path = join(dir, "story.db");
+		const inputPath = join(dir, "legacy.db");
+		const outputPath = join(dir, "story.db");
 		onTestFinished(() =>
 			rmSync(dir, { recursive: true, force: true, maxRetries: 5 }),
 		);
 		const text = "乙".repeat(900);
-		const raw = new Database(path);
+		const raw = new Database(inputPath);
 		sqliteVec.load(raw);
 		applyMigrations(raw, MIGRATIONS.slice(0, 34));
 		raw
@@ -270,9 +268,10 @@ describe("运行时分块与 BM25 索引", () => {
 			);
 		raw.close();
 
-		const store = StoryStore.open(path);
+		migrateLegacyDatabase(inputPath, outputPath);
+		const store = StoryStore.open(outputPath);
 		try {
-			expect(store.getSchemaVersion()).toBe(LATEST_SCHEMA_VERSION);
+			expect(store.getSchemaVersion()).toBe(1);
 			expect(store.countChunksForNode("迁移楼层")).toBe(
 				chunkTextByParent(text).length,
 			);

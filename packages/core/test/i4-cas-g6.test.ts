@@ -5,8 +5,13 @@ import Database from "better-sqlite3";
 import * as sqliteVec from "sqlite-vec";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+	DEFAULT_EMBEDDING_DIMENSIONS,
+	applyMigrations,
+	buildMigrations,
+} from "../../../scripts/legacy-v109/migrations.js";
+import { migrateLegacyDatabase } from "../../../scripts/migrate-legacy-v109.js";
+import {
 	CasConflictError,
-	LATEST_SCHEMA_VERSION,
 	LiteKernel,
 	type LlmAssistantNative,
 	type LlmClient,
@@ -24,11 +29,6 @@ import {
 	runChatTurn,
 	runTurnHook,
 } from "../src/index.js";
-import {
-	DEFAULT_EMBEDDING_DIMENSIONS,
-	applyMigrations,
-	buildMigrations,
-} from "../src/store/migrations.js";
 
 const tempDirs: string[] = [];
 
@@ -97,10 +97,11 @@ describe("G6: 数据库引擎级 I4 双 Trigger 与迁移存续断言", () => {
 		}
 	});
 
-	it("从历史旧库（v1 与 v86）一路前向迁移至最新版后双 Trigger 依然存在并生效", () => {
+	it("历史旧库（v1 与 v86）离线迁移后双 Trigger 依然存在并生效", () => {
 		for (const legacyVersion of [1, 86]) {
 			const dbPath = createTempDbPath();
-			const legacyDb = new Database(dbPath);
+			const inputPath = createTempDbPath();
+			const legacyDb = new Database(inputPath);
 			try {
 				legacyDb.pragma("foreign_keys = ON");
 				sqliteVec.load(legacyDb);
@@ -123,8 +124,9 @@ describe("G6: 数据库引擎级 I4 双 Trigger 与迁移存续断言", () => {
 				legacyDb.close();
 			}
 
+			migrateLegacyDatabase(inputPath, dbPath);
 			const upgraded = StoryStore.open(dbPath);
-			expect(upgraded.getSchemaVersion()).toBe(LATEST_SCHEMA_VERSION);
+			expect(upgraded.getSchemaVersion()).toBe(1);
 			expect(upgraded.getHeadState("s-old").headRevision).toBe(0);
 			upgraded.close();
 

@@ -1,14 +1,19 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
+import {
+	DEFAULT_EMBEDDING_DIMENSIONS,
+	applyMigrations,
+	buildMigrations,
+} from "../../../scripts/legacy-v109/migrations.js";
+import { migrateLegacyDatabase } from "../../../scripts/migrate-legacy-v109.js";
 import {
 	CHECKPOINTS_KV_KEY,
 	CasConflictError,
 	type CompiledAttachmentRef,
 	type CompiledPromptMessage,
 	ESTIMATED_TOKENS_PER_IMAGE_ATTACHMENT,
-	LATEST_SCHEMA_VERSION,
 	type LlmMessage,
 	type LlmRequest,
 	type LlmResult,
@@ -32,15 +37,6 @@ import {
 	mapGenerationParamsForProtocol,
 	serializeCompiledTurnIR,
 } from "../src/index.js";
-import {
-	ensurePreMigrationSnapshot,
-	restorePreMigrationSnapshot,
-} from "../src/store/migration-snapshot.js";
-import {
-	DEFAULT_EMBEDDING_DIMENSIONS,
-	applyMigrations,
-	buildMigrations,
-} from "../src/store/migrations.js";
 import {
 	openSqliteDatabase,
 	tryLoadSqliteVec,
@@ -136,9 +132,10 @@ function makeFakeStreamingClient(reply: string): {
 	return { client, requests };
 }
 
-describe("W2-C v106 迁移、空库基线一致、回滚与 StoryPack 往返", () => {
-	it("从 v105 增量迁移到 v106 与空库基线结构完全一致，且触发器拒绝跨故事绑定", () => {
+describe("W2-C v106 离线迁移、空库基线一致与 StoryPack 往返", () => {
+	it("v105 离线迁移保留空库核心结构，且触发器拒绝跨故事绑定", () => {
 		const incPath = makeTempDb("dramaticer-v106-inc-");
+		const outputPath = makeTempDb("dramaticer-v106-output-");
 		const freshPath = makeTempDb("dramaticer-v106-fresh-");
 
 		const rawDb = openSqliteDatabase(incPath);
@@ -159,16 +156,16 @@ describe("W2-C v106 迁移、空库基线一致、回滚与 StoryPack 往返", (
 			rawDb.close();
 		}
 
-		const upgraded = StoryStore.open(incPath);
+		migrateLegacyDatabase(incPath, outputPath);
+		const upgraded = StoryStore.open(outputPath);
 		const fresh = StoryStore.open(freshPath);
 		onTestFinished(() => {
 			upgraded.close();
 			fresh.close();
 		});
 
-		expect(LATEST_SCHEMA_VERSION).toBeGreaterThanOrEqual(106);
 		expect(upgraded.extensionDb.prepare("PRAGMA user_version").get()).toEqual({
-			user_version: LATEST_SCHEMA_VERSION,
+			user_version: 1,
 		});
 		expect(columnNames(upgraded.extensionDb, "stories")).toEqual(
 			columnNames(fresh.extensionDb, "stories"),
@@ -179,8 +176,16 @@ describe("W2-C v106 迁移、空库基线一致、回滚与 StoryPack 往返", (
 		expect(columnNames(upgraded.extensionDb, "node_attachments")).toEqual(
 			columnNames(fresh.extensionDb, "node_attachments"),
 		);
-		expect(listObjects(upgraded.extensionDb, "trigger")).toEqual(
-			listObjects(fresh.extensionDb, "trigger"),
+		const upgradedTriggers = listObjects(upgraded.extensionDb, "trigger");
+		const freshTriggers = listObjects(fresh.extensionDb, "trigger");
+		expect(upgradedTriggers).toEqual(expect.arrayContaining(freshTriggers));
+		expect(upgradedTriggers).toEqual(
+			expect.arrayContaining([
+				"node_flags_story_matches_node",
+				"node_flags_update_story_matches_node",
+				"node_attachments_story_matches_node",
+				"node_attachments_update_story_matches_node",
+			]),
 		);
 		expect(upgraded.getEditRevision("s1")).toBe(0);
 
@@ -218,8 +223,9 @@ describe("W2-C v106 迁移、空库基线一致、回滚与 StoryPack 往返", (
 		).toThrow(/story_id 必须与所在楼层一致/);
 	});
 
-	it("v105 升级到 v106 遇到迁移失败时可通过迁移前快照回滚", () => {
+	it("v105 离线迁移失败时清理输出并保留源库", () => {
 		const dbPath = makeTempDb("dramaticer-v106-rb-");
+		const outputPath = makeTempDb("dramaticer-v106-failed-");
 		const raw = openSqliteDatabase(dbPath);
 		try {
 			const vec0Available = tryLoadSqliteVec(raw);
@@ -234,16 +240,15 @@ describe("W2-C v106 迁移、空库基线一致、回滚与 StoryPack 往返", (
 			raw
 				.prepare("INSERT INTO stories (id, title, created_at) VALUES (?, ?, ?)")
 				.run("s-rb", "回滚故事", "2026-06-01T00:00:00.000Z");
-			const snap = ensurePreMigrationSnapshot(raw, dbPath, 106);
-			expect(snap).not.toBeNull();
+			raw.exec("CREATE TABLE node_flags (id INTEGER PRIMARY KEY) STRICT");
+		} finally {
 			raw.close();
-			if (snap !== null) {
-				restorePreMigrationSnapshot(dbPath, snap, 105);
-			}
-		} catch (err) {
-			raw.close();
-			throw err;
 		}
+		expect(() => migrateLegacyDatabase(dbPath, outputPath)).toThrow(
+			/node_flags/,
+		);
+		expect(existsSync(outputPath)).toBe(false);
+		expect(readdirSync(dirname(outputPath))).toEqual([]);
 		const reopened = openSqliteDatabase(dbPath);
 		try {
 			expect(reopened.prepare("PRAGMA user_version").get()).toEqual({

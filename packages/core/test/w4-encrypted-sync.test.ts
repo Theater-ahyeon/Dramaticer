@@ -20,6 +20,7 @@ import {
 	mergeHlc,
 	tickHlc,
 } from "../src/index.js";
+import { buildSchemaStatements } from "../src/storage/schema.js";
 import { applyMigrations, buildMigrations } from "../src/store/migrations.js";
 import { openSqliteDatabase } from "../src/store/sqlite-driver.js";
 
@@ -44,15 +45,24 @@ afterEach(() => {
 	}
 });
 
-describe("W4-A sync_oplog v108 与端到端加密增量同步", () => {
-	it("v108 空库基线与逐版增量迁移在当前 SQLite 驱动下严格等价", () => {
-		expect(LATEST_SCHEMA_VERSION).toBeGreaterThanOrEqual(108);
+describe("W4-A sync_oplog 与端到端加密增量同步", () => {
+	it("V1 空库结构与唯一迁移在当前 SQLite 驱动下严格等价", () => {
+		expect(LATEST_SCHEMA_VERSION).toBe(1);
 		const migrations = buildMigrations(1024, { vec0Available: false });
 		const baselineDb = openSqliteDatabase(":memory:");
 		const incrementalDb = openSqliteDatabase(":memory:");
 		try {
-			applyMigrations(baselineDb, migrations);
-			applyMigrations(incrementalDb, migrations, { forceIncremental: true });
+			applyMigrations(baselineDb, [
+				{
+					version: 1,
+					description: "冻结结构",
+					statements: buildSchemaStatements({
+						vec0Available: false,
+						embeddingDimensions: 1024,
+					}),
+				},
+			]);
+			applyMigrations(incrementalDb, migrations);
 			const readSyncSchema = (db: ReturnType<typeof openSqliteDatabase>) =>
 				db
 					.prepare(

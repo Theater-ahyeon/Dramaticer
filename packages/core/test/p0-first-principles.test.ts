@@ -521,7 +521,7 @@ describe("Phase 0 第一性原理 P0 回归套件（B1–B9 + SQLite WAL/v101）
 		onTestFinished(() => store.close());
 
 		expect(store.getSchemaVersion()).toBe(LATEST_SCHEMA_VERSION);
-		expect(LATEST_SCHEMA_VERSION).toBeGreaterThanOrEqual(101);
+		expect(LATEST_SCHEMA_VERSION).toBe(1);
 		const probe = new Database(dbPath, { readonly: true });
 		let journal = "";
 		try {

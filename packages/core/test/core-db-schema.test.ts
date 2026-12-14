@@ -4,14 +4,20 @@ import { join } from "node:path";
 import Database from "better-sqlite3";
 import * as sqliteVec from "sqlite-vec";
 import { afterEach, describe, expect, it } from "vitest";
+import {
+	applyMigrations,
+	buildMigrations,
+} from "../../../scripts/legacy-v109/migrations.js";
 import { AsyncUnitOfWorkError } from "../src/domain/ports.js";
 import {
 	CORE_SCHEMA_VERSION,
 	CORE_TABLE_NAMES,
 	CoreDb,
 } from "../src/storage/core-db.js";
-import { buildSchemaStatements } from "../src/storage/schema.js";
-import { applyMigrations, buildMigrations } from "../src/store/migrations.js";
+import {
+	applyMigrations as applyRuntimeMigrations,
+	buildMigrations as buildRuntimeMigrations,
+} from "../src/store/migrations.js";
 
 const tempDirs: string[] = [];
 
@@ -52,7 +58,6 @@ function captureSchema(db: Database.Database): MasterRow[] {
 		.prepare(
 			`SELECT type, name, tbl_name, sql FROM sqlite_master
 			 WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%'
-			   AND tbl_name NOT LIKE 'canon_%' AND tbl_name <> 'story_canon'
 			 ORDER BY type, name`,
 		)
 		.all() as MasterRow[];
@@ -78,15 +83,7 @@ function createFrozenDatabase(vec0Available: boolean): Database.Database {
 	const db = new Database(":memory:");
 	if (vec0Available) sqliteVec.load(db);
 	db.pragma("auto_vacuum = INCREMENTAL");
-	db.transaction(() => {
-		for (const statement of buildSchemaStatements({
-			vec0Available,
-			embeddingDimensions: 1024,
-		})) {
-			db.exec(statement);
-		}
-		db.pragma(`user_version = ${CORE_SCHEMA_VERSION}`);
-	})();
+	applyRuntimeMigrations(db, buildRuntimeMigrations(1024, { vec0Available }));
 	return db;
 }
 
@@ -98,8 +95,22 @@ function createLegacyDatabase(vec0Available: boolean): Database.Database {
 }
 
 describe("CoreDb frozen schema", () => {
+	it("新建库包含历史迁移创建的全部表，包括 canon 扩展表", () => {
+		const legacy = createLegacyDatabase(false);
+		const frozen = createFrozenDatabase(false);
+		try {
+			const legacyTables = [...tableNames(legacy)].sort();
+			const frozenTables = [...tableNames(frozen)].sort();
+			expect(frozenTables).toContain("canon_extractions");
+			expect(frozenTables).toEqual([...legacyTables, "story_payloads"].sort());
+		} finally {
+			frozen.close();
+			legacy.close();
+		}
+	});
+
 	it.each([false, true])(
-		"matches v109 core-owned structure (vec0=%s)",
+		"matches v109 full structure except the intentional ledger change (vec0=%s)",
 		(vec0Available) => {
 			const legacy = createLegacyDatabase(vec0Available);
 			const frozen = createFrozenDatabase(vec0Available);

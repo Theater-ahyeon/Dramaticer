@@ -36,9 +36,32 @@ describe("SQLite 表分类与故事包覆盖", () => {
 	it("所有迁移 CREATE TABLE 均已登记，故事域 fact 均有快照字段", () => {
 		const storeDir = join(import.meta.dirname, "..", "src", "store");
 		const created = new Set<string>();
-		for (const name of readdirSync(storeDir)) {
-			if (!/^migrations-(?:baseline|v)[^/]*\.ts$/.test(name)) continue;
-			const source = readFileSync(join(storeDir, name), "utf8");
+		const legacyDir = join(
+			import.meta.dirname,
+			"..",
+			"..",
+			"..",
+			"scripts",
+			"legacy-v109",
+		);
+		const schemaPath = join(
+			import.meta.dirname,
+			"..",
+			"src",
+			"storage",
+			"schema.ts",
+		);
+		const files = [
+			schemaPath,
+			...readdirSync(storeDir)
+				.filter((name) => /^migrations-(?:baseline|v)[^/]*\.ts$/.test(name))
+				.map((name) => join(storeDir, name)),
+			...readdirSync(legacyDir)
+				.filter((name) => /^migrations.*\.ts$/.test(name))
+				.map((name) => join(legacyDir, name)),
+		];
+		for (const path of files) {
+			const source = readFileSync(path, "utf8");
 			for (const match of source.matchAll(
 				/CREATE\s+(VIRTUAL\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?[`"]?([A-Za-z_][A-Za-z0-9_]*)/gi,
 			)) {

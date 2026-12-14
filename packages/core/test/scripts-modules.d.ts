@@ -90,7 +90,10 @@ declare module "*/scripts/sqlite-table-classification.mjs" {
 	>;
 	export const STORY_DOMAIN_FACT_TABLES: readonly string[];
 	export const STORY_PACK_FACT_FIELDS: Readonly<Record<string, string>>;
-	export function collectSqliteTables(storeDir: string): Map<string, string[]>;
+	export function collectSqliteTables(
+		storeDir: string,
+		legacyDir?: string,
+	): Map<string, string[]>;
 	export function auditSqliteTableClassification(
 		root: string,
 		fail: (code: string, message: string) => void,

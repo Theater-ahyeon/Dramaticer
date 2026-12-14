@@ -15,7 +15,9 @@ import {
 	StoryNotFoundError,
 	StoryStore,
 } from "../src/index.js";
+import { buildSchemaStatements } from "../src/storage/schema.js";
 import { mediaBlobFilePath } from "../src/store/media-blobs.js";
+import { CANON_TABLE_STATEMENTS } from "../src/store/migrations-canon.js";
 import {
 	DEFAULT_EMBEDDING_DIMENSIONS,
 	applyMigrations,
@@ -55,7 +57,7 @@ describe("W1-M4 / ADR-0179 故事级原子物理删除与单楼撤回（双 SQLi
 		{ driver: "better-sqlite3" as const, vec0Available: true },
 		{ driver: "node" as const, vec0Available: false },
 	])(
-		"v109 基线与增量触发器等价、整本物理清除连带清理媒体并保留全局与他库数据（驱动：$driver）",
+		"V1 冻结结构与迁移触发器等价、整本物理清除连带清理媒体并保留全局与他库数据（驱动：$driver）",
 		({ driver, vec0Available }) => {
 			process.env.DRAMATICER_SQLITE_DRIVER = driver;
 			const dir = createTempDir(`dramaticer-purge-${driver}-`);
@@ -65,7 +67,7 @@ describe("W1-M4 / ADR-0179 故事级原子物理删除与单楼撤回（双 SQLi
 			mkdirSync(mediaDir, { recursive: true });
 			mkdirSync(imagesMediaDir, { recursive: true });
 
-			// 1. 验证 v109 基线与全量增量迁移触发器完全一致
+			// 1. 验证 V1 冻结结构与唯一迁移的触发器完全一致
 			const baselineDb = openSqliteDatabase(":memory:");
 			const incDb = openSqliteDatabase(":memory:");
 			try {
@@ -74,8 +76,20 @@ describe("W1-M4 / ADR-0179 故事级原子物理删除与单楼撤回（双 SQLi
 					expect(tryLoadSqliteVec(incDb)).toBe(true);
 				}
 				const migrations = buildMigrations(1024, { vec0Available });
-				applyMigrations(baselineDb, migrations);
-				applyMigrations(incDb, migrations, { forceIncremental: true });
+				applyMigrations(baselineDb, [
+					{
+						version: 1,
+						description: "冻结结构",
+						statements: [
+							...buildSchemaStatements({
+								vec0Available,
+								embeddingDimensions: 1024,
+							}),
+							...CANON_TABLE_STATEMENTS,
+						],
+					},
+				]);
+				applyMigrations(incDb, migrations);
 				const readTriggers = (db: ReturnType<typeof openSqliteDatabase>) =>
 					(
 						db
@@ -92,7 +106,7 @@ describe("W1-M4 / ADR-0179 故事级原子物理删除与单楼撤回（双 SQLi
 							.trim(),
 					}));
 				expect(readTriggers(baselineDb)).toEqual(readTriggers(incDb));
-				expect(LATEST_SCHEMA_VERSION).toBeGreaterThanOrEqual(109);
+				expect(LATEST_SCHEMA_VERSION).toBe(1);
 			} finally {
 				baselineDb.close();
 				incDb.close();
