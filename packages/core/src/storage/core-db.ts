@@ -18,6 +18,7 @@ import {
 	openSqliteDatabase,
 	tryLoadSqliteVec,
 } from "../store/sqlite-driver.js";
+import type { Repos } from "../store/story-store-types.js";
 import { createUnitOfWorkPorts } from "../store/uow.js";
 import { type CoreRepos, assembleRepositories } from "./repos/index.js";
 import {
@@ -37,6 +38,8 @@ import {
 export { CORE_SCHEMA_VERSION, CORE_TABLE_NAMES } from "./schema.js";
 export type { CoreDbUnitOfWorkPorts, UnitOfWork } from "./uow.js";
 
+export const STORY_STORE_CORE_DB = Symbol.for("dramaticer.StoryStore.coreDb");
+
 export interface CoreDbOpenOptions {
 	readonly embeddingDimensions?: number;
 	readonly chunkStrategy?: ChunkStrategy;
@@ -51,6 +54,7 @@ export class CoreDb {
 	readonly #uow: UnitOfWork;
 	readonly #extensionDb: SqliteExtensionPort;
 	readonly #ports: CoreDbUnitOfWorkPorts;
+	readonly #slots: Repos;
 	readonly repos: CoreRepos;
 	readonly uow: UnitOfWork;
 	#closed = false;
@@ -62,6 +66,7 @@ export class CoreDb {
 		embeddingDimensions: number,
 		chunkStrategy: ChunkStrategy,
 		mediaDir?: string,
+		onBeforeDestructiveOp?: (reason: string) => void,
 	) {
 		this.#db = db;
 		this.#dbPath = dbPath;
@@ -72,7 +77,9 @@ export class CoreDb {
 			embeddingDimensions,
 			chunkStrategy,
 			mediaDir,
+			onBeforeDestructiveOp,
 		});
+		this.#slots = slots;
 		this.repos = repos;
 		this.#ports = createUnitOfWorkPorts(() => ({
 			...slots,
@@ -91,6 +98,32 @@ export class CoreDb {
 				return this.#uow.run(fn);
 			},
 		});
+	}
+
+	/** 包装已完成迁移与连接的数据库，供兼容门面复用同一组合根。 */
+	static fromDatabase(
+		db: Database.Database,
+		path: string,
+		options: CoreDbOpenOptions = {},
+		onBeforeDestructiveOp?: (reason: string) => void,
+	): CoreDb {
+		return new CoreDb(
+			db,
+			path,
+			options.embeddingDimensions ?? DEFAULT_EMBEDDING_DIMENSIONS,
+			options.chunkStrategy ?? DEFAULT_CHUNK_STRATEGY,
+			options.mediaDir,
+			onBeforeDestructiveOp,
+		);
+	}
+
+	get [STORY_STORE_CORE_DB](): this {
+		return this;
+	}
+
+	/** 兼容期槽位视图；新调用方应使用七个域仓储。 */
+	get repositorySlots(): Repos {
+		return this.#slots;
 	}
 
 	static open(path: string, options: CoreDbOpenOptions = {}): CoreDb {

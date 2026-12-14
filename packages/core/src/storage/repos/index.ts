@@ -71,6 +71,7 @@ export interface RepositoryAssemblyInput {
 	readonly embeddingDimensions: number;
 	readonly chunkStrategy: ChunkStrategy;
 	readonly mediaDir?: string;
+	readonly onBeforeDestructiveOp?: (reason: string) => void;
 }
 
 export interface AssembledRepositories {
@@ -100,6 +101,7 @@ export function assembleRepositories(
 		playerEdits: playerEditsPort,
 		embeddingDimensions: input.embeddingDimensions,
 		chunkStrategy: input.chunkStrategy,
+		onBeforeDestructiveOp: input.onBeforeDestructiveOp,
 		getRepos: () => holder.slots,
 	});
 	const args = [db, deps] as const;

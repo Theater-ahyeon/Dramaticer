@@ -316,7 +316,13 @@ export function invalidateActiveStoreReadScope(store: object): void {
 
 export function attachStoryStoreDelegates<
 	T extends Record<typeof REPOS, Repos>,
->(proto: object): void {
+>(
+	proto: object,
+	resolveDelegate: (repos: Repos, repo: keyof Repos, store: T) => object = (
+		repos,
+		repo,
+	) => repos[repo],
+): void {
 	for (const [repo, names] of Object.entries(STORY_STORE_DELEGATES) as [
 		keyof Repos,
 		readonly StoryStoreMethodName[],
@@ -326,7 +332,7 @@ export function attachStoryStoreDelegates<
 				configurable: true,
 				writable: true,
 				value(this: T, ...args: unknown[]): unknown {
-					const target = this[REPOS][repo];
+					const target = resolveDelegate(this[REPOS], repo, this);
 					const method: unknown = Reflect.get(target, name);
 					if (typeof method !== "function") {
 						throw new Error(`StoryStore 没有方法 ${name}`);

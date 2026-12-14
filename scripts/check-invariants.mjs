@@ -90,7 +90,7 @@ const OWNERSHIP = {
 	"run-log.ts": { layer: "L1", rank: 0 },
 	llm: { layer: "L1", rank: 1 },
 	store: { layer: "L1", rank: 2 },
-	storage: { layer: "L1", rank: 2.5 },
+	storage: { layer: "L1", rank: 2 },
 	settings: { layer: "L1", rank: 3 },
 	sandbox: { layer: "L1", rank: 3 },
 	retrieval: { layer: "L1", rank: 4 },
@@ -574,23 +574,33 @@ function scanTree(texts, ts) {
 		else for (const t of targets) addEdge(from, t);
 	}
 
-	const subEdges = new Set();
+	const rawSubEdges = new Set();
 	for (const e of fileEdges) {
 		const [u, v] = e.split("->");
 		const ou = ownerOf(u);
 		const ov = ownerOf(v);
-		if (ou !== ov) subEdges.add(`${ou}->${ov}`);
+		if (ou !== ov) rawSubEdges.add(`${ou}->${ov}`);
 	}
+	// ADR-0191：K1-A 过渡期把 store/storage 作为同一合并组检查子域环；
+	// 文件级环仍按真实路径检查，层序仍按原始边检查。
+	const mergeOwner = (owner) =>
+		owner === "store" || owner === "storage" ? "storage" : owner;
+	const subEdges = new Set(
+		[...rawSubEdges].flatMap((edge) => {
+			const [u, v] = edge.split("->").map(mergeOwner);
+			return u === v ? [] : [`${u}->${v}`];
+		}),
+	);
 	const subNodes = [...new Set([...subEdges].flatMap((e) => e.split("->")))];
 	const cyclicSubEdges = cyclicEdges([...subEdges], stronglyConnected(subNodes, [...subEdges]));
 	const cyclicFileEdges = cyclicEdges([...fileEdges], stronglyConnected([...texts.keys()], [...fileEdges]));
-	const orderEdges = [...subEdges]
+	const orderEdges = [...rawSubEdges]
 		.filter((e) => {
 			const [u, v] = e.split("->");
 			return orderViolation(u, v);
 		})
 		.sort();
-	const storeReverse = [...subEdges]
+	const storeReverse = [...rawSubEdges]
 		.filter((e) => {
 			const [u, v] = e.split("->");
 			return u === "store" && (OWNERSHIP[v]?.layer === "L2" || OWNERSHIP[v]?.layer === "L3");

@@ -3,6 +3,7 @@ import type {
 	NodesPort,
 	PlayerEditsPort,
 } from "../domain/ports.js";
+
 import type { SqliteLedgerDiffsPort } from "./ports/ledger-diffs-port.js";
 import type { SqliteNodesPort } from "./ports/nodes-port.js";
 import type { AssistantRepo } from "./repos/assistant.js";
@@ -76,7 +77,52 @@ type RepoDelegateMap = {
 	readonly [K in keyof Repos]: readonly (keyof Repos[K])[];
 };
 
-/** StoryStore 对各领域仓储的唯一权威委托清单（类型签名与运行时委托均从此派生，杜绝双处手写漂移）。 */
+/** 每个旧槽位在七域仓储中的唯一归属，门面委托与类型投影共用。 */
+export const STORY_STORE_DOMAINS = {
+	stories: "story",
+	entities: "knowledge",
+	nodesPort: "narrative",
+	nodes: "narrative",
+	ledgerDiffsPort: "narrative",
+	playerEditsPort: "narrative",
+	ledger: "narrative",
+	scenes: "direction",
+	"director-lines": "direction",
+	outline: "direction",
+	openings: "direction",
+	"director-plan": "direction",
+	memory: "knowledge",
+	lore: "knowledge",
+	turns: "runtime",
+	assistant: "assistant",
+	background: "runtime",
+	replay: "runtime",
+	sandbox: "runtime",
+	worldCodex: "knowledge",
+	personas: "authoringLibrary",
+	characterProfiles: "authoringLibrary",
+	loreLibraries: "knowledge",
+	textTransforms: "authoringLibrary",
+	storyCastMembers: "story",
+	mediaBlobs: "story",
+	nodeFlags: "narrative",
+	nodeAttachments: "narrative",
+	writingPresets: "authoringLibrary",
+	syncOplog: "runtime",
+	storyPurge: "runtime",
+	usage: "runtime",
+} as const satisfies Record<
+	keyof Repos,
+	| "story"
+	| "narrative"
+	| "direction"
+	| "knowledge"
+	| "runtime"
+	| "assistant"
+	| "authoringLibrary"
+>;
+
+/** StoryStore 对各领域仓储的唯一权威委托清单（类型签名与运行时委托均从此派生）。 */
 export const STORY_STORE_DELEGATES = {
 	stories: [
 		"createStory",
