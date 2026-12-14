@@ -9,6 +9,8 @@ export interface JobWorkerOptions {
 	readonly concurrency?: number;
 	readonly pollIntervalMs?: number;
 	readonly leaseMs?: number;
+	/** 续租间隔；默认租约的一半（至少 1 秒），测试可调小。 */
+	readonly heartbeatIntervalMs?: number;
 	readonly telemetry?: Telemetry;
 	readonly now?: () => number;
 }
@@ -20,6 +22,7 @@ export class JobWorker {
 	readonly #concurrency: number;
 	readonly #pollIntervalMs: number;
 	readonly #leaseMs: number;
+	readonly #heartbeatIntervalMs: number;
 	readonly #telemetry: Telemetry | undefined;
 	readonly #now: () => number;
 	readonly #handlers = new Map<string, JobHandler>();
@@ -33,6 +36,10 @@ export class JobWorker {
 		this.#concurrency = Math.max(1, Math.trunc(options.concurrency ?? 4));
 		this.#pollIntervalMs = Math.max(20, options.pollIntervalMs ?? 500);
 		this.#leaseMs = Math.max(1_000, options.leaseMs ?? 30_000);
+		this.#heartbeatIntervalMs = Math.max(
+			10,
+			options.heartbeatIntervalMs ?? Math.max(1_000, this.#leaseMs / 2),
+		);
 		this.#telemetry = options.telemetry;
 		this.#now = options.now ?? (() => Date.now());
 	}
@@ -81,6 +88,10 @@ export class JobWorker {
 		const handler = this.#handlers.get(job.type);
 		if (handler === undefined) return;
 		const startedAt = this.#now();
+		const heartbeat = setInterval(() => {
+			this.#queue.extendLease(job.id, this.#owner, this.#leaseMs);
+		}, this.#heartbeatIntervalMs);
+		heartbeat.unref?.();
 		try {
 			await handler(job);
 			const acked = this.#queue.ack(job.id, this.#owner);
@@ -110,6 +121,8 @@ export class JobWorker {
 				attempts: job.attempts,
 				error: error instanceof Error ? error.message : String(error),
 			});
+		} finally {
+			clearInterval(heartbeat);
 		}
 	}
 

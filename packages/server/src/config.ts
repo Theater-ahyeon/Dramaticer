@@ -1,3 +1,4 @@
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { SERVER_PASSWORD_ENV, TRUST_PROXY_ENV } from "./auth.js";
@@ -9,6 +10,12 @@ export const SERVER_USAGE =
 
 /** 仓库根目录；默认路径都从这里出发，与启动时的工作目录无关。 */
 export const repoRoot = fileURLToPath(new URL("../../../", import.meta.url));
+
+/** 未显式指定媒体目录时：内存库写入系统临时目录，其余放在库文件旁的 images/。 */
+export function defaultMediaDir(dbPath: string): string {
+	if (dbPath === ":memory:") return path.join(tmpdir(), "dramaticer-images");
+	return path.join(path.dirname(dbPath), "images");
+}
 
 export interface ServerConfig {
 	readonly dbPath: string;
@@ -62,9 +69,11 @@ export function parseServerArgs(
 			return value;
 		};
 		switch (flag) {
-			case "--db":
-				dbPath = path.resolve(cwd, readValue());
+			case "--db": {
+				const value = readValue();
+				dbPath = value === ":memory:" ? value : path.resolve(cwd, value);
 				break;
+			}
 			case "--env":
 				envPath = path.resolve(cwd, readValue());
 				break;
@@ -112,7 +121,7 @@ export function parseServerArgs(
 		envPath,
 		channelsPath,
 		imagesPath,
-		mediaDir: mediaDir ?? path.join(path.dirname(dbPath), "images"),
+		mediaDir: mediaDir ?? defaultMediaDir(dbPath),
 		docsRoot,
 		assistantWebSearch,
 		webRoot,

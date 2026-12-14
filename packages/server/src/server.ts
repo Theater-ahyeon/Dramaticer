@@ -46,7 +46,7 @@ import {
 	resolveSessionsFilePath,
 } from "./auth.js";
 import { BackgroundScheduler } from "./background.js";
-import { repoRoot } from "./config.js";
+import { defaultMediaDir, repoRoot } from "./config.js";
 import { ServerEventHub } from "./event-hub.js";
 import {
 	DEFAULT_LAN_PORT,
@@ -139,9 +139,7 @@ export async function startServer(
 		channels?.env === undefined ? process.env : { ...channels.env };
 	const imagesEnv = images?.env ?? channelsEnv;
 	const imagesMediaDir =
-		images?.mediaDir ??
-		options.mediaDir ??
-		path.join(path.dirname(options.dbPath), "images");
+		images?.mediaDir ?? options.mediaDir ?? defaultMediaDir(options.dbPath);
 	const sandboxAssetsDir = options.mediaDir ?? imagesMediaDir;
 	const bootNonce = randomBytes(16).toString("hex");
 	const [imagesConfig, { loadConfig, initialConfig }, vendorUrls] =
