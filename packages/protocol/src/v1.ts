@@ -209,6 +209,13 @@ export const V1CursorPageMetaSchema = z.object({
 
 export const V1UsagePageSchema = v1CursorPageSchema(V1UsageEventSchema);
 export const V1AuditPageSchema = v1CursorPageSchema(V1AuditEventSchema);
+
+/** 租户对象存储用量；`limitBytes=0` 表示不限额。 */
+export const V1StorageUsageSchema = z.object({
+	bytes: z.number().int().nonnegative(),
+	objects: z.number().int().nonnegative(),
+	limitBytes: z.number().int().nonnegative(),
+});
 export const V1MemberPageSchema = v1CursorPageSchema(V1MembershipSchema);
 export const V1StoryPageSchema = v1CursorPageSchema(V1StorySchema);
 export const V1StoryAuditPageSchema = v1CursorPageSchema(
@@ -252,6 +259,7 @@ export type V1UsageEvent = z.infer<typeof V1UsageEventSchema>;
 export type V1RecordUsageRequest = z.infer<typeof V1RecordUsageRequestSchema>;
 export type V1AuditEvent = z.infer<typeof V1AuditEventSchema>;
 export type V1UsagePage = z.infer<typeof V1UsagePageSchema>;
+export type V1StorageUsage = z.infer<typeof V1StorageUsageSchema>;
 export type V1AuditPage = z.infer<typeof V1AuditPageSchema>;
 export type V1MemberPage = z.infer<typeof V1MemberPageSchema>;
 export type V1UpdateOrgRequest = z.infer<typeof V1UpdateOrgRequestSchema>;

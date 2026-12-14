@@ -1,5 +1,7 @@
+import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { StoryStore } from "@dramaticer/core";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { ControlPlaneError } from "../src/control-plane/auth.js";
 import type { TenantBinding } from "../src/control-plane/tenant-resolver.js";
@@ -16,41 +18,46 @@ function tempDir(): string {
 
 const context = { actor: "user-1", requestId: "req-1" };
 
-function service(maxStorageBytes: number) {
+function service(
+	maxStorageBytes: number,
+	onUploadRollback?: ConstructorParameters<
+		typeof TenantStoryService
+	>[0]["onUploadRollback"],
+) {
 	const dir = tempDir();
-	return {
-		dir,
-		service: new TenantStoryService({
-			tenants: {
-				resolve: async (orgId: string): Promise<TenantBinding> => ({
-					org: {
-						id: orgId,
-						slug: orgId,
-						name: orgId,
-						planId: "free",
-						region: "local",
-						status: "active",
-						createdAt: "2026-01-01T00:00:00.000Z",
-					},
-					tenant: {
-						orgId,
-						region: "local",
-						volumeId: "local",
-						schemaVersion: 1,
-						status: "ready",
-						leaseOwner: null,
-						leaseFencingToken: 0,
-						leaseExpiresAt: null,
-						createdAt: "2026-01-01T00:00:00.000Z",
-						updatedAt: "2026-01-01T00:00:00.000Z",
-					},
-					databasePath: join(dir, "tenants", orgId, "story.sqlite"),
-				}),
-			},
-			objects: new LocalObjectStore(join(dir, "objects")),
-			maxStorageBytes,
-		}),
-	};
+	const objects = new LocalObjectStore(join(dir, "objects"));
+	const stories = new TenantStoryService({
+		tenants: {
+			resolve: async (orgId: string): Promise<TenantBinding> => ({
+				org: {
+					id: orgId,
+					slug: orgId,
+					name: orgId,
+					planId: "free",
+					region: "local",
+					status: "active",
+					createdAt: "2026-01-01T00:00:00.000Z",
+				},
+				tenant: {
+					orgId,
+					region: "local",
+					volumeId: "local",
+					schemaVersion: 1,
+					status: "ready",
+					leaseOwner: null,
+					leaseFencingToken: 0,
+					leaseExpiresAt: null,
+					createdAt: "2026-01-01T00:00:00.000Z",
+					updatedAt: "2026-01-01T00:00:00.000Z",
+				},
+				databasePath: join(dir, "tenants", orgId, "story.sqlite"),
+			}),
+		},
+		objects,
+		maxStorageBytes,
+		...(onUploadRollback === undefined ? {} : { onUploadRollback }),
+	});
+	return { dir, objects, service: stories };
 }
 
 describe("租户存储配额", () => {
@@ -107,5 +114,62 @@ describe("租户存储配额", () => {
 				context,
 			);
 		}
+	});
+
+	it("相同内容跨故事复用同一存储对象", async () => {
+		const { service: stories, objects } = service(0);
+		const first = await stories.create("org-a", "山门", context);
+		const second = await stories.create("org-a", "后山", context);
+		const body = new Uint8Array([1, 2, 3]);
+		const left = await stories.uploadAsset(
+			"org-a",
+			first.id,
+			body,
+			"image/png",
+			context,
+		);
+		const right = await stories.uploadAsset(
+			"org-a",
+			second.id,
+			body,
+			"image/png",
+			context,
+		);
+		expect(right.storageKey).toBe(left.storageKey);
+		const listing = await objects.list("tenants/org-a", { limit: 100 });
+		expect(listing.keys).toEqual([left.storageKey]);
+	});
+
+	it("数据库写入失败时删除刚写入的对象并回调", async () => {
+		const rollbacks: {
+			storageKey: string;
+			sha256: string;
+			cleaned: boolean;
+		}[] = [];
+		const {
+			service: stories,
+			objects,
+			dir,
+		} = service(0, (input) => {
+			rollbacks.push(input);
+		});
+		const story = await stories.create("org-a", "山门", context);
+		const dbPath = join(dir, "tenants", "org-a", "story.sqlite");
+		const raw = StoryStore.open(dbPath);
+		raw.uow.run((ports) => {
+			ports.sqlite.prepare("DROP TABLE story_assets").run();
+		});
+		raw.close();
+
+		const body = new Uint8Array([7, 8, 9]);
+		await expect(
+			stories.uploadAsset("org-a", story.id, body, "image/png", context),
+		).rejects.toThrow();
+		const sha256 = createHash("sha256").update(body).digest("hex");
+		const storageKey = `tenants/org-a/stories/${story.id}/assets/${sha256}`;
+		expect(await objects.head(storageKey)).toBeNull();
+		expect(rollbacks).toEqual([
+			{ storageKey, sha256, cleaned: true, error: expect.any(Error) },
+		]);
 	});
 });

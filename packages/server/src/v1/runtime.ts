@@ -147,6 +147,14 @@ export function createV1Runtime(options: V1RuntimeOptions): V1Runtime {
 		tenants,
 		objects,
 		maxStorageBytes,
+		onUploadRollback: ({ storageKey, sha256, cleaned, error }) => {
+			telemetry.log(cleaned ? "info" : "warn", "上传对象回滚", {
+				storageKey,
+				sha256,
+				cleaned,
+				error: error instanceof Error ? error.message : String(error),
+			});
+		},
 	});
 	const queue =
 		options.queue ??
