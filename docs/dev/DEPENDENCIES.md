@@ -16,7 +16,7 @@
 | `@types/better-sqlite3` | `packages/core`、`packages/st-compat`、`packages/eval` | dev | 类型 |
 | `@earendil-works/pi-ai` | `packages/core` | runtime | 模型层：流式生成、思考内容、用量与中止（ADR-0009） |
 | `yaml` | `packages/core` | runtime | 解析 `data/channels.yaml` 与 `data/images.yaml` 配置 |
-| `yaml` | `packages/visual-stage` | runtime | 解析 `data/images.yaml` 配置 |
+| `yaml` | `packages/media-runtime` | runtime | 解析 `data/images.yaml` 配置 |
 | `yaml` | `packages/st-compat`、`packages/eval` | runtime | 改写沙箱 ST 的 `config.yaml` 并保留原有键与注释（C-T01.b） |
 | `ejs` | `packages/st-compat` | runtime | ST-Prompt-Template 的模板语法与编译（Apache-2.0，ADR-0111） |
 | `lodash` | `packages/st-compat` | runtime | EJS 变量的路径读写与深合语义（MIT，ADR-0111） |
@@ -34,7 +34,7 @@
 | `@types/seedrandom` | `packages/st-compat` | dev | `seedrandom` 的类型声明 |
 | `semver` | `packages/core` | runtime | 卡片声明式插件的版本范围匹配（ADR-0089） |
 | `@types/semver` | `packages/core` | dev | `semver` 的类型声明 |
-| `fflate` | `packages/core`、`packages/st-compat`、`packages/eval` | runtime | 故事包与 `.charx` V3 ZIP 角色卡的解包 |
+| `fflate` | `packages/core`、`packages/st-compat`、`packages/eval`、`packages/visual-stage`、`packages/media-runtime` | runtime | 故事包、`.charx` V3 ZIP 角色卡、表情包与 NovelAI 响应的解包 |
 | `@standard-schema/spec` | `packages/core` | runtime | 插件配置 schema 的类型来源（ADR-0087）；只出现在公开类型声明里，不引入运行时代码 |
 | `sqlite-vec` | `packages/core` | runtime | 块向量的 vec0 虚拟表与 KNN 检索（DESIGN §13） |
 | `png-chunks-extract` | `packages/st-compat` | runtime | 解析角色卡 PNG 的块（ADR-0003） |

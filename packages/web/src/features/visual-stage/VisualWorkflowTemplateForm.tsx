@@ -3,14 +3,16 @@ import {
 	DEFAULT_NOVELAI_PARAMETERS,
 	type ImageProviderView,
 	type ImageWorkflowView,
+	type McpServerRecordDto,
 } from "@dramaticer/protocol";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "../../api";
+import { mcpApi } from "../../api/mcp-api";
 import { visualStageExtraApi } from "../../api/visual-stage-extra-api";
 import { useToast } from "../../lib/toast";
 
 export interface VisualWorkflowTemplateFormProps {
-	readonly kind: "novelai" | "comfyui";
+	readonly kind: "novelai" | "comfyui" | "mcp";
 	readonly providers: readonly ImageProviderView[];
 	readonly busy: boolean;
 	readonly onBusyChange: (busy: boolean) => void;
@@ -32,6 +34,64 @@ export function VisualWorkflowTemplateForm({
 	const [comfyName, setComfyName] = useState("ComfyUI 模板");
 	const [comfyJson, setComfyJson] = useState("");
 	const [detectedSlots, setDetectedSlots] = useState<ComfyUiSlots | null>(null);
+	const [mcpServers, setMcpServers] = useState<readonly McpServerRecordDto[]>(
+		[],
+	);
+	const [mcpServerId, setMcpServerId] = useState("");
+	const [mcpToolName, setMcpToolName] = useState("");
+	const [mcpName, setMcpName] = useState("MCP 生图模板");
+
+	useEffect(() => {
+		if (kind !== "mcp") return;
+		let active = true;
+		void mcpApi
+			.listServers()
+			.then((result) => {
+				if (!active) return;
+				const enabled = result.servers.filter((server) => server.enabled);
+				setMcpServers(enabled);
+				setMcpServerId((current) =>
+					enabled.some((server) => server.id === current)
+						? current
+						: (enabled[0]?.id ?? ""),
+				);
+			})
+			.catch(onError);
+		return () => {
+			active = false;
+		};
+	}, [kind, onError]);
+
+	const selectedMcpServer = mcpServers.find(
+		(server) => server.id === mcpServerId,
+	);
+	const approvedTools =
+		selectedMcpServer?.discoveredTools.filter((tool) =>
+			selectedMcpServer.approvedTools.includes(tool.name),
+		) ?? [];
+
+	const handleSaveMcp = async () => {
+		if (!mcpServerId || !mcpToolName) {
+			onError(new Error("请选择 MCP 服务器与已授权工具"));
+			return;
+		}
+		onBusyChange(true);
+		onError(null);
+		try {
+			const saved = await api.saveMcpImageWorkflow({
+				kind: "mcp",
+				name: mcpName.trim() || "MCP 生图模板",
+				provider: mcpServerId,
+				payload: { serverId: mcpServerId, toolName: mcpToolName },
+			});
+			onCreated(saved);
+			toast(`已保存 MCP 模板「${saved.name}」`);
+		} catch (error) {
+			onError(error);
+		} finally {
+			onBusyChange(false);
+		}
+	};
 
 	const handleSaveNai = async () => {
 		onBusyChange(true);
@@ -98,6 +158,65 @@ export function VisualWorkflowTemplateForm({
 			onBusyChange(false);
 		}
 	};
+
+	if (kind === "mcp") {
+		return (
+			<div className="next-card next-stack" style={{ padding: "8px" }}>
+				<label htmlFor="vs-mcp-workflow-name">MCP 模板名称</label>
+				<input
+					id="vs-mcp-workflow-name"
+					name="name"
+					className="next-input"
+					value={mcpName}
+					onChange={(event) => setMcpName(event.target.value)}
+				/>
+				<label htmlFor="vs-mcp-image-server">MCP 服务器</label>
+				<select
+					id="vs-mcp-image-server"
+					name="serverId"
+					className="next-select"
+					value={mcpServerId}
+					onChange={(event) => {
+						setMcpServerId(event.target.value);
+						setMcpToolName("");
+					}}
+				>
+					{mcpServers.length === 0 ? (
+						<option value="">暂无已启用服务器</option>
+					) : (
+						mcpServers.map((server) => (
+							<option key={server.id} value={server.id}>
+								{server.name}
+							</option>
+						))
+					)}
+				</select>
+				<label htmlFor="vs-mcp-image-tool">已授权生图工具</label>
+				<select
+					id="vs-mcp-image-tool"
+					name="toolName"
+					className="next-select"
+					value={mcpToolName}
+					onChange={(event) => setMcpToolName(event.target.value)}
+				>
+					<option value="">请选择工具</option>
+					{approvedTools.map((tool) => (
+						<option key={tool.name} value={tool.name}>
+							{tool.name}
+						</option>
+					))}
+				</select>
+				<button
+					type="button"
+					className="next-btn next-btn-primary"
+					disabled={busy || !mcpServerId || !mcpToolName}
+					onClick={() => void handleSaveMcp()}
+				>
+					保存 MCP 模板
+				</button>
+			</div>
+		);
+	}
 
 	if (kind === "novelai") {
 		return (

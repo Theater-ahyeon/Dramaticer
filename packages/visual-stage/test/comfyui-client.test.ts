@@ -6,7 +6,7 @@ import {
 	type ComfyUiWorkflow,
 	createComfyUiClient,
 	parseComfyUiWorkflow,
-} from "../src/index.js";
+} from "../../media-runtime/src/index.js";
 
 const provider: ComfyUiProviderConfig = {
 	id: "comfy",

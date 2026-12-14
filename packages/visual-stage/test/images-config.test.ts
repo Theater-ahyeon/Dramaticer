@@ -1,7 +1,10 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
-import { loadImagesConfig, parseImagesConfig } from "../src/index.js";
+import {
+	loadImagesConfig,
+	parseImagesConfig,
+} from "../../media-runtime/src/index.js";
 
 const env = {
 	COMFY_URL: "http://127.0.0.1:8188",

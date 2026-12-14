@@ -413,8 +413,36 @@ export interface NovelAiWorkflowRecord extends ImageWorkflowBase {
 	readonly slots: null;
 }
 
+export interface OpenAiImageParameters {
+	readonly model: string;
+	readonly size: string;
+	readonly quality: string;
+}
+
+export interface OpenAiImageWorkflowRecord extends ImageWorkflowBase {
+	readonly kind: "openai";
+	readonly payload: OpenAiImageParameters;
+	readonly slots: null;
+}
+
+export interface McpMediaTarget {
+	readonly serverId: string;
+	readonly toolName: string;
+}
+
+/** 通过标准 MCP 工具生成的模板。 */
+export interface McpImageWorkflowRecord extends ImageWorkflowBase {
+	readonly kind: "mcp";
+	readonly payload: McpMediaTarget;
+	readonly slots: null;
+}
+
 /** 保存在数据库里的出图模板，按 `kind` 区分后端。 */
-export type ImageWorkflowRecord = ComfyUiWorkflowRecord | NovelAiWorkflowRecord;
+export type ImageWorkflowRecord =
+	| ComfyUiWorkflowRecord
+	| NovelAiWorkflowRecord
+	| OpenAiImageWorkflowRecord
+	| McpImageWorkflowRecord;
 
 export type SaveImageWorkflowInput =
 	| {
@@ -429,6 +457,18 @@ export type SaveImageWorkflowInput =
 			readonly name: string;
 			readonly provider: string;
 			readonly payload: NovelAiParameters;
+	  }
+	| {
+			readonly kind: "openai";
+			readonly name: string;
+			readonly provider: string;
+			readonly payload: OpenAiImageParameters;
+	  }
+	| {
+			readonly kind: "mcp";
+			readonly name: string;
+			readonly provider: string;
+			readonly payload: McpMediaTarget;
 	  };
 
 /** 舞台背景资产记录（v96 `background_assets` 表）。 */

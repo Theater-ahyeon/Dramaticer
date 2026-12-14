@@ -4,7 +4,7 @@ import {
 	DEFAULT_IMAGE_NEGATIVE_PROMPT,
 	compileImagePrompt,
 	emptyVisualSlotGrid,
-} from "../src/index.js";
+} from "../../media-runtime/src/index.js";
 
 const rin: CharacterVisualProfile = {
 	character: "凛",

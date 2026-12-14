@@ -8,6 +8,7 @@
 	"references": [
 		{ "path": "../canon" },
 		{ "path": "../core" },
+		{ "path": "../media-runtime" },
 		{ "path": "../protocol" },
 		{ "path": "../st-compat" },
 		{ "path": "../visual-stage" }

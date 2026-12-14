@@ -7,6 +7,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { visualStageStore } from "@dramaticer/media-runtime";
 import {
 	type ApiErrorResponse,
 	DEFAULT_IMAGE_CONFIG,
@@ -25,7 +26,6 @@ import {
 	type StoryVisualProfilesView,
 	emptyVisualSlotGrid,
 } from "@dramaticer/protocol";
-import { visualStageStore } from "@dramaticer/visual-stage";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { type RunningServer, startServer } from "../src/index.js";
 

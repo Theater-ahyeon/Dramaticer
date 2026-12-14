@@ -113,6 +113,24 @@ importers:
         specifier: ^9.6.0
         version: 9.6.0
 
+  packages/media-runtime:
+    dependencies:
+      '@dramaticer/core':
+        specifier: workspace:*
+        version: link:../core
+      '@dramaticer/protocol':
+        specifier: workspace:*
+        version: link:../protocol
+      '@dramaticer/visual-stage':
+        specifier: workspace:*
+        version: link:../visual-stage
+      fflate:
+        specifier: ^0.8.3
+        version: 0.8.3
+      yaml:
+        specifier: ^2.9.1
+        version: 2.9.1
+
   packages/protocol:
     dependencies:
       '@dramaticer/core':
@@ -130,6 +148,9 @@ importers:
       '@dramaticer/core':
         specifier: workspace:*
         version: link:../core
+      '@dramaticer/media-runtime':
+        specifier: workspace:*
+        version: link:../media-runtime
       '@dramaticer/protocol':
         specifier: workspace:*
         version: link:../protocol
@@ -157,6 +178,9 @@ importers:
       '@dramaticer/core':
         specifier: workspace:*
         version: link:../core
+      '@dramaticer/media-runtime':
+        specifier: workspace:*
+        version: link:../media-runtime
       '@dramaticer/visual-stage':
         specifier: workspace:*
         version: link:../visual-stage
@@ -248,9 +272,9 @@ importers:
       '@dramaticer/protocol':
         specifier: workspace:*
         version: link:../protocol
-      yaml:
-        specifier: ^2.9.1
-        version: 2.9.1
+      fflate:
+        specifier: ^0.8.3
+        version: 0.8.3
 
   packages/web:
     dependencies:

@@ -4,7 +4,7 @@ import {
 	groupTagLibraryEntries,
 	matchTagLibraryEntries,
 	visualStageStore,
-} from "../src/index.js";
+} from "../../media-runtime/src/index.js";
 import { openTempStore } from "./temp-store.js";
 
 function tag(

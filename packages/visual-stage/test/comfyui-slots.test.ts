@@ -4,7 +4,7 @@ import {
 	detectComfyUiSlots,
 	parseComfyUiWorkflow,
 	resolveComfyUiSlots,
-} from "../src/index.js";
+} from "../../media-runtime/src/index.js";
 
 interface TestWorkflowNode {
 	class_type: string;

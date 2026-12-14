@@ -22,7 +22,7 @@ import {
 	validateVisualProfilePayload,
 	visualProfileNeedsRun,
 	visualStageStore,
-} from "../src/index.js";
+} from "../../media-runtime/src/index.js";
 import { openTempStore } from "./temp-store.js";
 
 const FIXED_NOW = Date.UTC(2026, 10, 9, 12, 0, 0);

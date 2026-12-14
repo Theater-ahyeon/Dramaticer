@@ -5,10 +5,8 @@ import {
 	readWritingEntries,
 	writeWritingEntries,
 } from "@dramaticer/core";
-import {
-	type TagLibraryEntryInput,
-	visualStageStore,
-} from "@dramaticer/visual-stage";
+import { visualStageStore } from "@dramaticer/media-runtime";
+import type { TagLibraryEntryInput } from "@dramaticer/visual-stage";
 import {
 	type ParsedImageCharacterLibrary,
 	parseImageCharacterLibrary,

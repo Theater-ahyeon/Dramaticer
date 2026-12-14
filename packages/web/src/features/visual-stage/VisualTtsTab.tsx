@@ -19,6 +19,7 @@ import {
 	speakWithBrowserTts,
 	stopAllBrowserTts,
 } from "../../lib/tts-player";
+import { VisualTtsMcpSettings } from "./VisualTtsMcpSettings";
 
 export interface VisualTtsTabProps {
 	readonly storyId: string;
@@ -176,7 +177,7 @@ export function VisualTtsTab({
 		para: TtsAttributedParagraph,
 		signal: AbortSignal,
 	) => {
-		if (settings.mode === "endpoint") {
+		if (settings.mode === "endpoint" || settings.mode === "mcp") {
 			const blob = await api.speakStoryTts(
 				storyId,
 				{
@@ -284,6 +285,7 @@ export function VisualTtsTab({
 								>
 									<option value="browser">浏览器本地合成</option>
 									<option value="endpoint">兼容语音接口（服务端代理）</option>
+									<option value="mcp">MCP 语音服务</option>
 								</select>
 							</label>
 							<label className="vs-field-label" style={{ flex: "1 1 160px" }}>
@@ -304,7 +306,13 @@ export function VisualTtsTab({
 							</label>
 						</div>
 
-						{settings.mode === "endpoint" ? (
+						{settings.mode === "mcp" ? (
+							<VisualTtsMcpSettings
+								settings={settings}
+								onChange={setSettings}
+								onError={setError}
+							/>
+						) : settings.mode === "endpoint" ? (
 							<div className="next-stack">
 								<div className="next-row">
 									<label

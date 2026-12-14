@@ -19,14 +19,13 @@ import {
 	illustrateNeedsRun,
 	imageOrganizerNeedsRun,
 	loadImagesConfig,
-	runImagesCli,
 	visualProfileNeedsRun,
 	visualStageStore,
-} from "@dramaticer/visual-stage";
+} from "@dramaticer/media-runtime";
 import { runChatCli } from "./chat/cli.js";
 
 const USAGE =
-	"用法：dramaticer <probe|chat|work|ledger|open|director|actions|explain|images|stats> ...";
+	"用法：dramaticer <probe|chat|work|ledger|open|director|actions|explain|stats> ...";
 
 async function main(args: readonly string[]): Promise<void> {
 	const command = args[0];
@@ -104,10 +103,6 @@ async function main(args: readonly string[]): Promise<void> {
 	}
 	if (command === "stats") {
 		await runStatsCli(args);
-		return;
-	}
-	if (command === "images") {
-		await runImagesCli(args);
 		return;
 	}
 	throw new Error(USAGE);

@@ -129,7 +129,11 @@ describe("CoreDb frozen schema", () => {
 							),
 					)
 					.map((row) => row.name);
-				expect(changedNames).toEqual(["ledger_change_cards", "story_payloads"]);
+				expect(changedNames).toEqual([
+					"image_workflows",
+					"ledger_change_cards",
+					"story_payloads",
+				]);
 				expect(
 					legacySchema
 						.filter(
@@ -142,16 +146,19 @@ describe("CoreDb frozen schema", () => {
 								),
 						)
 						.map((row) => row.name),
-				).toEqual(["ledger_change_cards"]);
+				).toEqual(["image_workflows", "ledger_change_cards"]);
 				expect(
 					captureSchema(frozen).filter(
 						(row) =>
 							row.name !== "story_payloads" &&
-							row.name !== "ledger_change_cards",
+							row.name !== "ledger_change_cards" &&
+							row.name !== "image_workflows",
 					),
 				).toEqual(
 					captureSchema(legacy).filter(
-						(row) => row.name !== "ledger_change_cards",
+						(row) =>
+							row.name !== "ledger_change_cards" &&
+							row.name !== "image_workflows",
 					),
 				);
 				for (const table of CORE_TABLE_NAMES) {

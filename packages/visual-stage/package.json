@@ -18,6 +18,6 @@
 	"dependencies": {
 		"@dramaticer/core": "workspace:*",
 		"@dramaticer/protocol": "workspace:*",
-		"yaml": "^2.9.1"
+		"fflate": "^0.8.3"
 	}
 }

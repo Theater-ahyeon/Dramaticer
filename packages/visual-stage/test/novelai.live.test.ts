@@ -7,7 +7,7 @@ import {
 	DEFAULT_NOVELAI_PARAMETERS,
 	NOVELAI_DEFAULT_BASE_URL,
 	createNovelAiClient,
-} from "../src/index.js";
+} from "../../media-runtime/src/index.js";
 
 const repoRoot = fileURLToPath(new URL("../../../", import.meta.url));
 const envPath = path.join(repoRoot, ".env");

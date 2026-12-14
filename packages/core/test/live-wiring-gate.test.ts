@@ -88,7 +88,7 @@ function createMinimalHealthyFixture(): string {
 	);
 	putFile(
 		root,
-		"packages/visual-stage/src/runtime.ts",
+		"packages/media-runtime/src/runtime.ts",
 		"export function wireVisual(store: any) { store.listImageWorkflows(); store.listBackgroundAssets(); }\n",
 	);
 	putFile(

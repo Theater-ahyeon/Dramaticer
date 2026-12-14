@@ -100,7 +100,7 @@ export const CORE_LIVE_ASSET_TABLES = Object.freeze([
 			"getImageWorkflow",
 			"image_workflows",
 		],
-		requiredRuntimePrefixes: ["packages/visual-stage/src/"],
+		requiredRuntimePrefixes: ["packages/media-runtime/src/"],
 	},
 	{
 		name: "background_assets",
@@ -110,7 +110,7 @@ export const CORE_LIVE_ASSET_TABLES = Object.freeze([
 			"getBackgroundAsset",
 			"background_assets",
 		],
-		requiredRuntimePrefixes: ["packages/visual-stage/src/"],
+		requiredRuntimePrefixes: ["packages/media-runtime/src/"],
 	},
 	{
 		name: "world_axioms",

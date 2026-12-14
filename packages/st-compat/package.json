@@ -17,6 +17,7 @@
 	},
 	"dependencies": {
 		"@dramaticer/core": "workspace:*",
+		"@dramaticer/media-runtime": "workspace:*",
 		"@dramaticer/visual-stage": "workspace:*",
 		"@jitl/quickjs-ng-wasmfile-release-sync": "^0.32.0",
 		"@tailwindcss/browser": "^4.3.5",

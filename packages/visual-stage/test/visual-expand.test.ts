@@ -9,7 +9,7 @@ import {
 	expandVisualProfile,
 	normalizeCharacterOutfit,
 	selectCharacterOutfit,
-} from "../src/index.js";
+} from "../../media-runtime/src/index.js";
 
 function slotGrid(): Record<string, Record<string, Record<string, string[]>>> {
 	const grid: Record<string, Record<string, Record<string, string[]>>> = {};

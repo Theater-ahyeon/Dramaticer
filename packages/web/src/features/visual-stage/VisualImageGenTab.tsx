@@ -66,7 +66,7 @@ export function VisualImageGenTab({
 	const [error, setError] = useState<unknown>(null);
 
 	const [templateEditorKind, setTemplateEditorKind] = useState<
-		"none" | "novelai" | "comfyui"
+		"none" | "novelai" | "comfyui" | "mcp"
 	>("none");
 
 	useEffect(() => {
@@ -249,8 +249,15 @@ export function VisualImageGenTab({
 							) : (
 								workflows.map((wf) => (
 									<option key={wf.id} value={wf.id}>
-										[{wf.kind === "novelai" ? "NovelAI" : "ComfyUI"}] {wf.name}
-										（{wf.provider}）
+										[
+										{wf.kind === "novelai"
+											? "NovelAI"
+											: wf.kind === "openai"
+												? "OpenAI"
+												: wf.kind === "mcp"
+													? "MCP"
+													: "ComfyUI"}
+										] {wf.name}（{wf.provider}）
 									</option>
 								))
 							)}
@@ -278,6 +285,18 @@ export function VisualImageGenTab({
 							}
 						>
 							导入 ComfyUI JSON
+						</button>
+						<button
+							type="button"
+							className="next-btn"
+							data-testid="visual-workflow-new-mcp-btn"
+							onClick={() =>
+								setTemplateEditorKind((current) =>
+									current === "mcp" ? "none" : "mcp",
+								)
+							}
+						>
+							绑定 MCP 生图
 						</button>
 					</div>
 				)}

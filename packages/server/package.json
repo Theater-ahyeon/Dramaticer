@@ -22,6 +22,7 @@
 	"dependencies": {
 		"@dramaticer/canon": "workspace:*",
 		"@dramaticer/core": "workspace:*",
+		"@dramaticer/media-runtime": "workspace:*",
 		"@dramaticer/protocol": "workspace:*",
 		"@dramaticer/st-compat": "workspace:*",
 		"@dramaticer/visual-stage": "workspace:*",

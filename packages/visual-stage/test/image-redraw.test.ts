@@ -13,7 +13,7 @@ import {
 	enqueueIllustrateBackgroundJob,
 	illustrateNeedsRun,
 	visualStageStore,
-} from "../src/index.js";
+} from "../../media-runtime/src/index.js";
 import { openTempStore } from "./temp-store.js";
 
 const PNG = Buffer.from(

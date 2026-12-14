@@ -1,4 +1,4 @@
-export const TTS_MODES = ["browser", "endpoint"] as const;
+export const TTS_MODES = ["browser", "endpoint", "mcp"] as const;
 export type TtsMode = (typeof TTS_MODES)[number];
 
 export const TTS_SPEAKER_KINDS = ["narrator", "character"] as const;
@@ -35,12 +35,18 @@ export interface TtsEndpointConfig {
 	readonly allowLocalhost: boolean;
 }
 
+export interface McpTtsBinding {
+	readonly serverId: string;
+	readonly toolName: string;
+}
+
 export interface TtsStorySettings {
 	readonly enabled: boolean;
 	readonly mode: TtsMode;
 	readonly narrator: TtsVoiceConfig;
 	readonly characters: readonly TtsVoiceAssignment[];
 	readonly endpoint: TtsEndpointConfig;
+	readonly mcp?: McpTtsBinding;
 }
 
 export const DEFAULT_TTS_VOICE_CONFIG: TtsVoiceConfig = {

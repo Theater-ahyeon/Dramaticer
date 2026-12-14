@@ -7,11 +7,11 @@ import {
 	VISUAL_STAGE_PLUGIN_ID,
 	buildStageModeStateView,
 	extractExpressionZip,
-	importStoryStageExpressions,
 	listStoryStageExpressions,
 	normalizeEmotionLabel,
 	sniffExpressionImage,
-} from "../src/index.js";
+} from "../../media-runtime/src/index.js";
+import { importStoryStageExpressions } from "../../server/src/visual-stage/expression-import.js";
 import { openTempStore } from "./temp-store.js";
 
 const MINI_PNG = new Uint8Array([

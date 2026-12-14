@@ -37,7 +37,7 @@ import {
 	visualStageStore,
 	withVisualStageHostExtensions,
 	writeStoryTtsSettings,
-} from "../src/index.js";
+} from "../../media-runtime/src/index.js";
 import { openTempStore } from "./temp-store.js";
 
 function makeTempDir(prefix: string): string {

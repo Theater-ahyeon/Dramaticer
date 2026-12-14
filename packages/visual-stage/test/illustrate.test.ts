@@ -29,7 +29,7 @@ import {
 	validateImagePromptRequest,
 	visualStageStore,
 	withVisualStageHostExtensions,
-} from "../src/index.js";
+} from "../../media-runtime/src/index.js";
 import { openTempStore } from "./temp-store.js";
 
 const USAGE = {

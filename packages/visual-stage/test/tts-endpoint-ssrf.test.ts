@@ -5,7 +5,7 @@ import {
 	assertSafeTtsEndpointUrl,
 	assertTtsStorySettings,
 	synthesizeEndpointSpeech,
-} from "../src/index.js";
+} from "../../media-runtime/src/index.js";
 
 const HTTP_SCHEME = "http:" + "//";
 const HTTPS_SCHEME = "https:" + "//";

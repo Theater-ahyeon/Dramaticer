@@ -111,7 +111,7 @@ describe("未启用视觉舞台时的故事 TTS", () => {
 		);
 		expect(speak.status).toBe(409);
 		expect(await speak.json()).toMatchObject({
-			error: { message: "当前未开启兼容语音接口朗读模式" },
+			error: { message: "当前未开启服务端朗读模式" },
 		});
 
 		for (const suffix of ["", "/attribute", "/speak"]) {

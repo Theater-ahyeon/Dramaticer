@@ -1,9 +1,14 @@
+import { inflateRawSync } from "node:zlib";
 import {
 	STAGE_CANONICAL_EMOTIONS,
 	type StageCanonicalEmotion,
 	type StageExpressionSkippedItem,
 } from "@dramaticer/protocol";
-import { extractZipEntriesSafe } from "./zip.js";
+import { Unzip, UnzipPassThrough } from "fflate";
+
+class RawDeflate extends UnzipPassThrough {
+	static override compression = 8;
+}
 
 export const EXPRESSION_PACK_MAX_BODY_BYTES = 32 * 1024 * 1024;
 export const DEFAULT_MAX_EXPRESSION_ENTRIES = 128;
@@ -219,15 +224,74 @@ export function extractExpressionZip(
 	readonly images: readonly ExtractedExpressionImage[];
 	readonly skipped: readonly StageExpressionSkippedItem[];
 } {
-	const res = extractZipEntriesSafe(zipBytes, {
-		maxEntries: limits.maxEntries ?? DEFAULT_MAX_EXPRESSION_ENTRIES,
-		maxEntryBytes: limits.maxEntryBytes ?? DEFAULT_MAX_EXPRESSION_ENTRY_BYTES,
-		maxTotalBytes: limits.maxTotalBytes ?? DEFAULT_MAX_EXPRESSION_TOTAL_BYTES,
-		shouldSkip: checkExpressionZipEntryPath,
+	const maxEntries = limits.maxEntries ?? DEFAULT_MAX_EXPRESSION_ENTRIES;
+	const maxEntryBytes =
+		limits.maxEntryBytes ?? DEFAULT_MAX_EXPRESSION_ENTRY_BYTES;
+	const maxTotalBytes =
+		limits.maxTotalBytes ?? DEFAULT_MAX_EXPRESSION_TOTAL_BYTES;
+	const skipped: StageExpressionSkippedItem[] = [];
+	const entries: { readonly name: string; readonly bytes: Uint8Array }[] = [];
+	let entryCount = 0;
+	let totalBytes = 0;
+	const unzip = new Unzip((file) => {
+		entryCount += 1;
+		if (entryCount > maxEntries) {
+			throw new Error(`ZIP 条目数超过安全上限（${maxEntries}）`);
+		}
+		if (file.name.endsWith("/")) return;
+		const skipReason = checkExpressionZipEntryPath(file.name);
+		if (skipReason !== null) {
+			skipped.push({ fileName: file.name, reason: skipReason });
+			return;
+		}
+		if (
+			(file.originalSize ?? 0) > maxEntryBytes ||
+			totalBytes + (file.originalSize ?? 0) > maxTotalBytes
+		) {
+			throw new Error("ZIP 解压体积超过安全上限");
+		}
+		const chunks: Uint8Array[] = [];
+		file.ondata = (error, chunk, final) => {
+			if (error) throw error;
+			if (chunk !== null) chunks.push(chunk);
+			if (!final) return;
+			const compressed = Buffer.concat(chunks.map((part) => Buffer.from(part)));
+			let bytes: Uint8Array;
+			if (file.compression === 0) {
+				bytes = compressed;
+			} else {
+				try {
+					bytes = new Uint8Array(
+						inflateRawSync(compressed, {
+							maxOutputLength:
+								Math.min(maxEntryBytes, maxTotalBytes - totalBytes) + 1,
+						}),
+					);
+				} catch (inflateError) {
+					if (
+						typeof inflateError === "object" &&
+						inflateError !== null &&
+						"code" in inflateError &&
+						inflateError.code === "ERR_BUFFER_TOO_LARGE"
+					) {
+						throw new Error("ZIP 解压体积超过安全上限");
+					}
+					throw inflateError;
+				}
+			}
+			totalBytes += bytes.byteLength;
+			if (bytes.byteLength > maxEntryBytes || totalBytes > maxTotalBytes) {
+				throw new Error("ZIP 解压体积超过安全上限");
+			}
+			entries.push({ name: file.name, bytes });
+		};
+		file.start();
 	});
+	unzip.register(UnzipPassThrough);
+	unzip.register(RawDeflate);
+	unzip.push(zipBytes, true);
 	const images: ExtractedExpressionImage[] = [];
-	const skipped: StageExpressionSkippedItem[] = [...res.skipped];
-	for (const entry of res.entries) {
+	for (const entry of entries) {
 		const sniffed = sniffExpressionImage(entry.bytes);
 		if (!sniffed) {
 			skipped.push({

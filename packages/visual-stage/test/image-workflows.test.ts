@@ -6,7 +6,7 @@ import {
 	parseComfyUiWorkflow,
 	parseImagesConfig,
 	visualStageStore,
-} from "../src/index.js";
+} from "../../media-runtime/src/index.js";
 import { openTempStore } from "./temp-store.js";
 
 const env = { COMFY_URL: "http://127.0.0.1:8188" };

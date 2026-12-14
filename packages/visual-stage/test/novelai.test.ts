@@ -15,7 +15,7 @@ import {
 	resolveImageProvider,
 	saveNovelAiTemplate,
 	visualStageStore,
-} from "../src/index.js";
+} from "../../media-runtime/src/index.js";
 import { openTempStore } from "./temp-store.js";
 
 const PNG = new Uint8Array([

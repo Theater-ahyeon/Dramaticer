@@ -6,6 +6,7 @@ import {
 	readLoreCopy,
 	readStoryGreetings,
 } from "@dramaticer/core";
+import { VISUAL_PROFILE_JOB_KIND } from "@dramaticer/media-runtime";
 import type {
 	ApiErrorResponse,
 	ExportChatResult,
@@ -15,7 +16,6 @@ import type {
 	StorySettings,
 	StoryView,
 } from "@dramaticer/protocol";
-import { VISUAL_PROFILE_JOB_KIND } from "@dramaticer/visual-stage";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { type RunningServer, startServer } from "../src/index.js";
 

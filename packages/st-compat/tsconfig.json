@@ -5,5 +5,9 @@
 		"outDir": "dist"
 	},
 	"include": ["src/**/*"],
-	"references": [{ "path": "../core" }, { "path": "../visual-stage" }]
+	"references": [
+		{ "path": "../core" },
+		{ "path": "../media-runtime" },
+		{ "path": "../visual-stage" }
+	]
 }

@@ -6,7 +6,7 @@ import {
 	readWritingEntries,
 	writeWritingEntries,
 } from "@dramaticer/core";
-import { visualStageStore } from "@dramaticer/visual-stage";
+import { visualStageStore } from "@dramaticer/media-runtime";
 import { describe, expect, it } from "vitest";
 import {
 	importImageCharacterLibrary,

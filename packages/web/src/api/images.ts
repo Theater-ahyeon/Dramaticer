@@ -13,6 +13,7 @@ import type {
 	NodeImageRecord,
 	NodeImageRedrawRequest,
 	NodeImagesView,
+	SaveImageWorkflowInput,
 	StageModeBackgroundActionRequest,
 	StageModeBackgroundActionResult,
 	StageModeStateView,
@@ -89,6 +90,16 @@ export function createImagesApi(http: HttpTransport) {
 			return http.json<ImageWorkflowView>(
 				"POST",
 				"/api/images/workflows/import",
+				request,
+			);
+		},
+
+		saveMcpImageWorkflow: async (
+			request: Extract<SaveImageWorkflowInput, { kind: "mcp" }>,
+		): Promise<ImageWorkflowView> => {
+			return http.json<ImageWorkflowView>(
+				"POST",
+				"/api/images/workflows/mcp",
 				request,
 			);
 		},

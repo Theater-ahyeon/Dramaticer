@@ -241,7 +241,12 @@ export function isNodeImageStatus(value: unknown): value is NodeImageStatus {
 	);
 }
 
-export const IMAGE_WORKFLOW_KINDS = ["comfyui", "novelai"] as const;
+export const IMAGE_WORKFLOW_KINDS = [
+	"comfyui",
+	"novelai",
+	"openai",
+	"mcp",
+] as const;
 
 export type ImageWorkflowKind = (typeof IMAGE_WORKFLOW_KINDS)[number];
 

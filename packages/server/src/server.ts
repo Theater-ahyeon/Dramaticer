@@ -18,6 +18,14 @@ import {
 	createLlmChannel,
 	isJsonObject,
 } from "@dramaticer/core";
+import {
+	createVisualStageBackgroundPlugins,
+	emptyImagesConfig,
+	enqueueVisualProfileBackgroundJob,
+	loadImagesConfig,
+	visualStageStore,
+	withVisualStageHostExtensions,
+} from "@dramaticer/media-runtime";
 import type { SandboxVendorAssetUrls } from "@dramaticer/protocol";
 import {
 	createCardPromptRegexClient,
@@ -25,16 +33,6 @@ import {
 	createStCompatHostExtensions,
 	readStVendorAssets,
 } from "@dramaticer/st-compat";
-import {
-	createVisualStageBackgroundPlugins,
-	dispatchVisualStageApiRoute,
-	emptyImagesConfig,
-	enqueueVisualProfileBackgroundJob,
-	loadImagesConfig,
-	toNodeImage,
-	visualStageStore,
-	withVisualStageHostExtensions,
-} from "@dramaticer/visual-stage";
 import { AssistantRuntimeManager } from "./assistant-runtime.js";
 import {
 	AssistantCompactionCoordinator,
@@ -57,6 +55,7 @@ import {
 	LanAccessController,
 	resolveLanSessionsFilePath,
 } from "./lan-access.js";
+import { resolveMcpPolicy } from "./mcp-policy.js";
 import { createMaintenanceState } from "./routes-backup.js";
 import { requireStory } from "./routes-common.js";
 import { dispatchStoryCardExportRoute } from "./routes-export.js";
@@ -91,6 +90,9 @@ import {
 } from "./server-request.js";
 import { SSE_HEARTBEAT_MS } from "./sse.js";
 import { TurnCoordinator, TurnRunRegistry } from "./turns.js";
+import { createMcpMediaPorts } from "./visual-stage/mcp-ports.js";
+import { toNodeImage } from "./visual-stage/routes-common.js";
+import { dispatchVisualStageApiRoute } from "./visual-stage/routes.js";
 
 export {
 	MAX_JSON_BODY_BYTES,
@@ -162,10 +164,6 @@ export async function startServer(
 	const baseExtensions = withCanonHostExtensions(
 		options.extensions ?? createStCompatHostExtensions(),
 	);
-	const extensions = withVisualStageHostExtensions(baseExtensions, {
-		imagesConfig,
-		mediaDir: imagesMediaDir,
-	});
 	const sandboxAssets: SandboxAssetsContext = {
 		dir: sandboxAssetsDir,
 		bootNonce,
@@ -174,10 +172,19 @@ export async function startServer(
 	const maintenanceState = createMaintenanceState();
 	const embeddingDimensions =
 		initialConfig?.embeddings.get("default")?.dimensions;
-	const store = StoryStore.open(
-		options.dbPath,
-		embeddingDimensions === undefined ? {} : { embeddingDimensions },
-	);
+	const store = StoryStore.open(options.dbPath, {
+		mediaDir: imagesMediaDir,
+		...(embeddingDimensions === undefined ? {} : { embeddingDimensions }),
+	});
+	const mediaPorts = createMcpMediaPorts({
+		store,
+		policy: resolveMcpPolicy({ serverHost: options.host, env: process.env }),
+	});
+	const extensions = withVisualStageHostExtensions(baseExtensions, {
+		imagesConfig,
+		mediaDir: imagesMediaDir,
+		mediaPort: mediaPorts.media,
+	});
 	recoverCoreInterruptedState(store);
 	visualStageStore(store.extensionDb).requeueRunningNodeImages();
 	// 原著抽取不自动续跑：上次进程留下的 running 退回 paused，等玩家点继续；全书汇编标为失败。
@@ -376,6 +383,7 @@ export async function startServer(
 						extensions,
 						scheduler,
 						ttsEnv: channelsEnv,
+						speechPort: mediaPorts.speech,
 						serverPort: () => activeServerPort.value,
 					},
 				}),

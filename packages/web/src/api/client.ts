@@ -169,6 +169,7 @@ export class ApiClient {
 	readonly getImageWorkflows: ImagesApi["getImageWorkflows"];
 	readonly detectImageWorkflow: ImagesApi["detectImageWorkflow"];
 	readonly importImageWorkflow: ImagesApi["importImageWorkflow"];
+	readonly saveMcpImageWorkflow: ImagesApi["saveMcpImageWorkflow"];
 	readonly deleteImageWorkflow: ImagesApi["deleteImageWorkflow"];
 	readonly getVisualProfiles: ImagesApi["getVisualProfiles"];
 	readonly generateVisualProfiles: ImagesApi["generateVisualProfiles"];
@@ -395,6 +396,7 @@ export class ApiClient {
 		this.getImageWorkflows = images.getImageWorkflows;
 		this.detectImageWorkflow = images.detectImageWorkflow;
 		this.importImageWorkflow = images.importImageWorkflow;
+		this.saveMcpImageWorkflow = images.saveMcpImageWorkflow;
 		this.deleteImageWorkflow = images.deleteImageWorkflow;
 		this.getVisualProfiles = images.getVisualProfiles;
 		this.generateVisualProfiles = images.generateVisualProfiles;
