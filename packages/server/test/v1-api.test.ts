@@ -203,6 +203,7 @@ describe("探针与文档", () => {
 			"/api/v1/orgs/{orgId}/stories/{storyId}/assets",
 			"/api/v1/orgs/{orgId}/stories/{storyId}/assets/{assetId}",
 			"/api/v1/orgs/{orgId}/usage",
+			"/api/v1/orgs/{orgId}/storage-usage",
 			"/api/v1/orgs/{orgId}/audit",
 		]) {
 			expect(doc.paths[path]).toBeDefined();
@@ -775,6 +776,17 @@ describe("租户故事数据面", () => {
 		).toEqual([{ id: asset.id, sha256: asset.sha256 }]);
 		expect(page.nextCursor).toBeNull();
 
+		const storageUsage = await api.get(
+			`/api/v1/orgs/${owner.orgId}/storage-usage`,
+			bearer(owner.token),
+		);
+		expect(storageUsage.status).toBe(200);
+		expect(await bodyOf(storageUsage)).toEqual({
+			bytes: bytes.length,
+			objects: 1,
+			limitBytes: 0,
+		});
+
 		const download = await api.get(
 			`${assetsPath}/${asset.id}`,
 			bearer(owner.token),
@@ -814,6 +826,45 @@ describe("租户故事数据面", () => {
 			await bodyOf<{ items: { action: string }[] }>(audit)
 		).items.map((event) => event.action);
 		expect(actions).toContain("story.asset_add");
+	});
+
+	it("存储配额超限返回 409，用量接口报告真实字节", async () => {
+		const api = client(
+			await startApp({ DRAMATICER_TENANT_STORAGE_BYTES: "10" }),
+		);
+		const owner = await register(api, "quota@example.com");
+		const storiesPath = `/api/v1/orgs/${owner.orgId}/stories`;
+		const story = await bodyOf<{ id: string }>(
+			await api.post(storiesPath, { title: "Quota" }, bearer(owner.token)),
+		);
+		const assetsPath = `${storiesPath}/${story.id}/assets`;
+		const upload = (body: Buffer) =>
+			fetch(`${api.app.origin}${assetsPath}`, {
+				method: "POST",
+				headers: {
+					...bearer(owner.token),
+					"Content-Type": "image/png",
+				},
+				body: body as unknown as BodyInit,
+			});
+
+		expect((await upload(Buffer.alloc(11))).status).toBe(409);
+		expect((await upload(Buffer.alloc(10))).status).toBe(201);
+		const over = await upload(Buffer.alloc(1));
+		expect(over.status).toBe(409);
+		expect(await bodyOf<{ error: { code: string } }>(over)).toMatchObject({
+			error: { code: "quota_exceeded" },
+		});
+
+		const usage = await api.get(
+			`/api/v1/orgs/${owner.orgId}/storage-usage`,
+			bearer(owner.token),
+		);
+		expect(await bodyOf(usage)).toEqual({
+			bytes: 10,
+			objects: 1,
+			limitBytes: 10,
+		});
 	});
 });
 

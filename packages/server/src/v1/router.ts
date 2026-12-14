@@ -748,6 +748,27 @@ async function handleTenant(ctx: RouteContext, orgId: string): Promise<void> {
 	}
 }
 
+async function handleStorageUsage(
+	ctx: RouteContext,
+	orgId: string,
+): Promise<void> {
+	if (!methodIs(ctx.method, ["GET"])) {
+		rejectMethod(ctx.method, ["GET"]);
+	}
+	await requireOrg(ctx, orgId, "usage:read");
+	const usage = await ctx.runtime.stories.storageUsage(orgId);
+	sendV1Json(
+		ctx.res,
+		200,
+		{
+			bytes: usage.bytes,
+			objects: usage.objects,
+			limitBytes: ctx.runtime.maxStorageBytes,
+		},
+		ctx.requestId,
+	);
+}
+
 async function handleUsage(ctx: RouteContext, orgId: string): Promise<void> {
 	if (methodIs(ctx.method, ["GET"])) {
 		await requireOrg(ctx, orgId, "usage:read");
@@ -1002,6 +1023,10 @@ async function route(ctx: RouteContext): Promise<void> {
 		}
 		if (third === "usage") {
 			await handleUsage(ctx, orgId);
+			return;
+		}
+		if (third === "storage-usage") {
+			await handleStorageUsage(ctx, orgId);
 			return;
 		}
 		if (third === "audit") {

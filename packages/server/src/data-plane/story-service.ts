@@ -31,6 +31,13 @@ export interface TenantStoryServiceOptions {
 	readonly maxOpenTenants?: number;
 	/** 租户对象总字节上限；0 表示不限制。 */
 	readonly maxStorageBytes?: number;
+	/** 对象已写入但数据库提交失败时的清理回调；用于记录是否回滚成功。 */
+	readonly onUploadRollback?: (input: {
+		readonly storageKey: string;
+		readonly sha256: string;
+		readonly cleaned: boolean;
+		readonly error: unknown;
+	}) => void;
 }
 
 export interface StoryAsset {
@@ -86,6 +93,7 @@ export class TenantStoryService {
 	readonly #objects: ObjectStore;
 	readonly #maxOpenTenants: number;
 	readonly #maxStorageBytes: number;
+	readonly #onUploadRollback: TenantStoryServiceOptions["onUploadRollback"];
 	readonly #stores = new Map<string, StoryStore>();
 
 	constructor(options: TenantStoryServiceOptions) {
@@ -93,6 +101,7 @@ export class TenantStoryService {
 		this.#objects = options.objects;
 		this.#maxOpenTenants = Math.max(1, options.maxOpenTenants ?? 16);
 		this.#maxStorageBytes = Math.max(0, options.maxStorageBytes ?? 0);
+		this.#onUploadRollback = options.onUploadRollback;
 	}
 
 	async #storeFor(orgId: string): Promise<StoryStore> {
@@ -156,6 +165,14 @@ export class TenantStoryService {
 			}
 			return left.id < right.id ? 1 : -1;
 		});
+	}
+
+	/** 租户已登记对象的总字节与数量；用于用量接口与配额展示。 */
+	async storageUsage(
+		orgId: string,
+	): Promise<{ readonly bytes: number; readonly objects: number }> {
+		const store = await this.#storeFor(orgId);
+		return store.uow.run((ports) => tenantStorageUsage(ports.sqlite));
 	}
 
 	async get(orgId: string, storyId: string): Promise<Story> {
@@ -225,30 +242,67 @@ export class TenantStoryService {
 			}
 		}
 		const storageKey = `tenants/${orgId}/stories/${storyId}/assets/${sha256}`;
-		const stored = await this.#objects.put(storageKey, body, {
-			contentType: mime,
-		});
-		const record = store.uow.run((ports) => {
-			const ref = upsertObjectRef(ports.sqlite, {
-				sha256: stored.sha256,
-				sizeBytes: stored.size,
-				mime: stored.contentType,
+		let stored: {
+			key: string;
+			size: number;
+			contentType: string;
+			sha256: string;
+		};
+		let created = false;
+		if (existingRef === null) {
+			stored = await this.#objects.put(storageKey, body, {
+				contentType: mime,
+			});
+			created = true;
+		} else {
+			stored = {
+				key: existingRef.storageKey,
+				size: existingRef.sizeBytes,
+				contentType: existingRef.mime,
+				sha256: existingRef.sha256,
+			};
+		}
+		let record: ReturnType<typeof attachStoryAsset>;
+		try {
+			record = store.uow.run((ports) => {
+				const ref = upsertObjectRef(ports.sqlite, {
+					sha256: stored.sha256,
+					sizeBytes: stored.size,
+					mime: stored.contentType,
+					storageKey: stored.key,
+				});
+				const asset = attachStoryAsset(ports.sqlite, {
+					storyId,
+					objectRefId: ref.id,
+				});
+				appendStoryAudit(ports.sqlite, {
+					storyId,
+					actor: context.actor,
+					action: "story.asset_add",
+					target: `object:${ref.id}`,
+					afterHash: ref.sha256,
+					requestId: context.requestId,
+				});
+				return asset;
+			});
+		} catch (error) {
+			let cleaned = false;
+			if (created) {
+				try {
+					await this.#objects.delete(stored.key);
+					cleaned = true;
+				} catch {
+					cleaned = false;
+				}
+			}
+			this.#onUploadRollback?.({
 				storageKey: stored.key,
+				sha256,
+				cleaned,
+				error,
 			});
-			const asset = attachStoryAsset(ports.sqlite, {
-				storyId,
-				objectRefId: ref.id,
-			});
-			appendStoryAudit(ports.sqlite, {
-				storyId,
-				actor: context.actor,
-				action: "story.asset_add",
-				target: `object:${ref.id}`,
-				afterHash: ref.sha256,
-				requestId: context.requestId,
-			});
-			return asset;
-		});
+			throw error;
+		}
 		return {
 			id: record.objectRefId,
 			sha256: record.sha256,

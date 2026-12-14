@@ -17,6 +17,7 @@ import {
 	V1ReadySchema,
 	V1RecordUsageRequestSchema,
 	V1RegisterRequestSchema,
+	V1StorageUsageSchema,
 	V1StoryAuditPageSchema,
 	V1StoryPageSchema,
 	V1StorySchema,
@@ -71,6 +72,7 @@ const SCHEMAS = {
 	V1TenantRecord: V1TenantRecordSchema,
 	V1UsageEvent: V1UsageEventSchema,
 	V1UsagePage: V1UsagePageSchema,
+	V1StorageUsage: V1StorageUsageSchema,
 	V1RecordUsageRequest: V1RecordUsageRequestSchema,
 	V1AuditEvent: V1AuditEventSchema,
 	V1AuditPage: V1AuditPageSchema,
@@ -429,6 +431,12 @@ export function buildOpenApiDocument(
 					response: "V1UsageEvent",
 					parameters: [ORG_ID],
 					errors: ["400", "401", "403", "404", "409", "429", "500"],
+				}),
+			},
+			"/api/v1/orgs/{orgId}/storage-usage": {
+				get: protectedOperation("查询租户对象存储用量", {
+					response: "V1StorageUsage",
+					parameters: [ORG_ID],
 				}),
 			},
 			"/api/v1/orgs/{orgId}/audit": {
