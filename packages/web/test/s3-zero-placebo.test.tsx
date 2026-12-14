@@ -24,7 +24,10 @@ import { createResourceStore } from "../src/lib/resource-store";
 import { ToastProvider } from "../src/lib/toast";
 import { NextQuickReplyBar } from "../src/shell/NextQuickReplyBar";
 import { NextSettingsBackupSection } from "../src/shell/NextSettingsBackupSection";
-import { routeQuickReplyMessage } from "../src/shell/quick-reply-router";
+import {
+	isStScriptOrSlashCommand,
+	routeQuickReplyMessage,
+} from "../src/shell/quick-reply-router";
 import { NEXT_TESTIDS } from "../src/shell/testids";
 
 afterEach(() => {
@@ -121,6 +124,50 @@ describe("Stage 3 快捷指令防误发", () => {
 		expect(onSend).toHaveBeenCalledExactlyOnceWith("继续描写");
 		expect(onQueue).not.toHaveBeenCalled();
 		expect(composerStore.getSnapshot().text).toBe("");
+	});
+
+	it("指令边界仅覆盖已知命令与管道，RP 斜杠正文保持可发送", async () => {
+		const deps = {
+			sendOrQueueText: vi.fn(),
+			insertDraft: vi.fn(),
+			setDraftText: vi.fn(),
+			onToast: vi.fn(),
+			onPopup: vi.fn(),
+		};
+		for (const command of [
+			"/setvar",
+			"/getvar",
+			"/echo",
+			"/popup",
+			"/input",
+			"/let",
+			"/var",
+			"/if",
+			"/while",
+			"/getwi",
+			"/setwi",
+			"/genraw",
+			"/run",
+		]) {
+			expect(isStScriptOrSlashCommand(`${command} 测试`)).toBe(true);
+		}
+		expect(isStScriptOrSlashCommand("/setvar x=1 | /echo 完成")).toBe(true);
+		expect(isStScriptOrSlashCommand('/echo "a | b"')).toBe(true);
+		expect(isStScriptOrSlashCommand('他说 "a | b"')).toBe(false);
+		for (const text of ["/me 推开门", "/say 你来了", "普通正文"]) {
+			expect(isStScriptOrSlashCommand(text)).toBe(false);
+			await routeQuickReplyMessage(text, deps);
+		}
+		expect(deps.sendOrQueueText.mock.calls).toEqual([
+			["/me 推开门"],
+			["/say 你来了"],
+			["普通正文"],
+		]);
+		await routeQuickReplyMessage("/setvar x=1 | /echo 完成", deps);
+		expect(deps.sendOrQueueText).toHaveBeenCalledTimes(3);
+		expect(deps.onToast).toHaveBeenCalledWith(
+			expect.stringContaining("未发送给模型"),
+		);
 	});
 
 	it("活跃沙箱收到完整 STScript，普通文本不会转发沙箱", async () => {

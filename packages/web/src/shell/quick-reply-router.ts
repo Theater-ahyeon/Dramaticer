@@ -60,11 +60,42 @@ export function hasUnquotedStScriptPipe(text: string): boolean {
 	return false;
 }
 
-/** 判断快捷指令内容是否属于斜杠命令或含 `|` 管道的 STScript（不可回落为普通 LLM 发言）。 */
+const STSCRIPT_COMMANDS: Readonly<Record<string, true>> = {
+	"/setvar": true,
+	"/getvar": true,
+	"/echo": true,
+	"/popup": true,
+	"/input": true,
+	"/let": true,
+	"/var": true,
+	"/if": true,
+	"/while": true,
+	"/getwi": true,
+	"/setwi": true,
+	"/genraw": true,
+	"/run": true,
+};
+
+const NATIVE_COMMANDS: Readonly<Record<string, true>> = {
+	"/continue": true,
+	"/push": true,
+	"/scene": true,
+	"/jump": true,
+	"/assistant": true,
+	"/insert": true,
+	"/send": true,
+	"/setinput": true,
+};
+
+/** 仅拦截已知 STScript、原生命令与含未加引号管道的命令；RP 的 `/me`、`/say` 保持正文。 */
 export function isStScriptOrSlashCommand(raw: string): boolean {
 	const text = raw.trim();
 	if (!text) return false;
-	return text.startsWith("/") || hasUnquotedStScriptPipe(text);
+	if (hasUnquotedStScriptPipe(text)) return true;
+	const command = text.split(/\s+/, 1)[0]?.toLowerCase() ?? "";
+	return (
+		STSCRIPT_COMMANDS[command] === true || NATIVE_COMMANDS[command] === true
+	);
 }
 
 /** 剥离 `/echo severity=info title="提示" 正文` 前置命名参数，提取可读正文。 */

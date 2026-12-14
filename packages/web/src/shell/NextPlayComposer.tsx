@@ -30,6 +30,7 @@ import {
 	streamImpersonateDraft,
 } from "./impersonate-stream";
 import { NEXT_TESTIDS } from "./testids";
+import { useComposerCommand } from "./use-composer-command";
 
 export { streamImpersonateDraft } from "./impersonate-stream";
 
@@ -153,6 +154,22 @@ export const NextPlayComposer = memo(function NextPlayComposer({
 	const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
 	const impersonateAbortRef = useRef<AbortController | null>(null);
 	const attachSeqRef = useRef(0);
+	const { routeCommand, submitText } = useComposerCommand({
+		...draft,
+		storyId,
+		composerStore,
+		generating,
+		attachments,
+		onSend,
+		onQueue,
+		onPush,
+		onOpenAssistant,
+		onCommandSent: () => setAttachments([]),
+		onDraftSent: () => {
+			composerStore.clear();
+			setAttachments([]);
+		},
+	});
 
 	useEffect(() => {
 		return () => {
@@ -268,29 +285,12 @@ export const NextPlayComposer = memo(function NextPlayComposer({
 	const submitOrQueue = () => {
 		const text = draft.text.trim();
 		if (!text && attachments.length === 0) return;
-		if (generating) {
-			onQueue({
-				id: `q-${Date.now()}`,
-				text,
-				sendKind: draft.sendKind,
-				oocNote: draft.oocNote.trim(),
-			});
-			composerStore.clear();
-			return;
-		}
-		onSend({
-			text,
-			sendKind: draft.sendKind,
-			oocNote: draft.oocNote.trim(),
-			attachments,
-		});
-		composerStore.clear();
-		setAttachments([]);
+		void submitText(text);
 	};
 
-	const submitSteer = () => {
+	const submitSteer = async () => {
 		const text = draft.text.trim();
-		if (!canSteer || !text) return;
+		if (!canSteer || !text || (await routeCommand(text))) return;
 		onSteer(text);
 		composerStore.clear();
 	};
@@ -299,13 +299,13 @@ export const NextPlayComposer = memo(function NextPlayComposer({
 		if (event.nativeEvent.isComposing || event.keyCode === 229) return;
 		if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
 			event.preventDefault();
-			if (canSteer) submitSteer();
-			else submitOrQueue();
+			if (canSteer) void submitSteer();
+			else void submitOrQueue();
 			return;
 		}
 		if (event.key === "Enter" && !event.shiftKey && !isMobile) {
 			event.preventDefault();
-			submitOrQueue();
+			void submitOrQueue();
 		}
 	};
 

@@ -642,4 +642,184 @@ describe("Stage 1 · Stream B: 标准富文本、千楼虚拟滚动、高频 RP 
 			await env.restore();
 		}
 	});
+
+	it("写作台提交 /echo 时不得发给模型，并显示拦截提示", async () => {
+		const env = installHappyDom();
+		const composerStore = createComposerStore({
+			initialStoryId: "s-1",
+			storage: null,
+		});
+		const streamingStore = createStreamingStore();
+		const onSend = vi.fn();
+		try {
+			await act(async () => {
+				env.root.render(
+					<ToastProvider>
+						<NextPlayComposer
+							storyId=""
+							composerStore={composerStore}
+							streamingStore={streamingStore}
+							turnMode="fast"
+							isMobile={false}
+							queuedMessage={null}
+							onSend={onSend}
+							onQueue={noop}
+							onCancelQueue={noop}
+							onSteer={noop}
+							onStop={noop}
+							onPush={noop}
+							onChangeMode={noop}
+							onOpenWorkbench={noop}
+						/>
+					</ToastProvider>,
+				);
+			});
+			await act(async () => {
+				setInputValue(
+					byTestId(
+						env.container,
+						NEXT_TESTIDS.composerTextarea,
+					) as HTMLInputElement,
+					"/echo 你好",
+				);
+			});
+			await act(async () => {
+				byTestId(env.container, NEXT_TESTIDS.composerSendBtn)?.click();
+			});
+			expect(onSend).not.toHaveBeenCalled();
+			expect(env.container.textContent).toContain("你好");
+			expect(composerStore.getSnapshot().text).toBe("");
+		} finally {
+			composerStore.dispose();
+			streamingStore.dispose();
+			await env.restore();
+		}
+	});
+
+	it("写作台引导路径同样拦截 STScript，不调用 onSteer", async () => {
+		const env = installHappyDom();
+		const composerStore = createComposerStore({ storage: null });
+		const streamingStore = createStreamingStore();
+		streamingStore.set({
+			mode: "deep",
+			said: "测试",
+			pushLabel: null,
+			text: "正在生成",
+			blocks: null,
+			stages: [],
+			checks: [],
+			error: null,
+			runId: "run-1",
+		});
+		composerStore.setText("/run check");
+		const onSteer = vi.fn();
+		try {
+			await act(async () => {
+				env.root.render(
+					<ToastProvider>
+						<NextPlayComposer
+							composerStore={composerStore}
+							streamingStore={streamingStore}
+							turnMode="deep"
+							isMobile={false}
+							queuedMessage={null}
+							onSend={noop}
+							onQueue={noop}
+							onCancelQueue={noop}
+							onSteer={onSteer}
+							onStop={noop}
+							onPush={noop}
+							onChangeMode={noop}
+							onOpenWorkbench={noop}
+						/>
+					</ToastProvider>,
+				);
+			});
+			await act(async () => {
+				byTestId(env.container, NEXT_TESTIDS.composerSteerBtn)?.click();
+			});
+			expect(onSteer).not.toHaveBeenCalled();
+			expect(env.container.textContent).toContain("未发送给模型");
+		} finally {
+			composerStore.dispose();
+			streamingStore.dispose();
+			await env.restore();
+		}
+	});
+
+	it("写作台保留 /me 角色扮演正文，并拦截生成期管道指令排队", async () => {
+		const env = installHappyDom();
+		const composerStore = createComposerStore({
+			initialStoryId: "s-1",
+			storage: null,
+		});
+		const streamingStore = createStreamingStore();
+		const onSend = vi.fn();
+		const onQueue = vi.fn();
+		try {
+			await act(async () => {
+				env.root.render(
+					<ToastProvider>
+						<NextPlayComposer
+							composerStore={composerStore}
+							streamingStore={streamingStore}
+							turnMode="fast"
+							isMobile={false}
+							queuedMessage={null}
+							onSend={onSend}
+							onQueue={onQueue}
+							onCancelQueue={noop}
+							onSteer={noop}
+							onStop={noop}
+							onPush={noop}
+							onChangeMode={noop}
+							onOpenWorkbench={noop}
+						/>
+					</ToastProvider>,
+				);
+			});
+			await act(async () => {
+				setInputValue(
+					byTestId(
+						env.container,
+						NEXT_TESTIDS.composerTextarea,
+					) as HTMLInputElement,
+					"/me 推开门",
+				);
+			});
+			await act(async () => {
+				byTestId(env.container, NEXT_TESTIDS.composerSendBtn)?.click();
+			});
+			expect(onSend).toHaveBeenCalledExactlyOnceWith(
+				expect.objectContaining({ text: "/me 推开门" }),
+			);
+
+			await act(async () => {
+				streamingStore.set({
+					mode: "fast",
+					said: "测试",
+					pushLabel: null,
+					text: "正在生成",
+					blocks: null,
+					stages: [],
+					checks: [],
+					error: null,
+					runId: "run-1",
+				});
+			});
+			await act(async () => {
+				composerStore.setText("/setvar x=1 | /echo 完成");
+			});
+			await act(async () => {
+				byTestId(env.container, NEXT_TESTIDS.composerSendBtn)?.click();
+			});
+			expect(onQueue).not.toHaveBeenCalled();
+			expect(onSend).toHaveBeenCalledTimes(1);
+			expect(env.container.textContent).toContain("未发送给模型");
+		} finally {
+			composerStore.dispose();
+			streamingStore.dispose();
+			await env.restore();
+		}
+	});
 });
