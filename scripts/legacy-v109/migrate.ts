@@ -11,7 +11,15 @@ import {
 	statSync,
 	unlinkSync,
 } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import {
+	basename,
+	dirname,
+	isAbsolute,
+	join,
+	relative,
+	resolve,
+	sep,
+} from "node:path";
 import { backfillMissingChunks } from "../../packages/core/src/storage/chunk-backfill.js";
 import { CoreDb } from "../../packages/core/src/storage/core-db.js";
 import { buildSchemaStatements } from "../../packages/core/src/storage/schema.js";
@@ -72,6 +80,47 @@ function sameFile(left: string, right: string): boolean {
 		resolve(left) === resolve(right) ||
 		(leftStat.dev === rightStat.dev && leftStat.ino === rightStat.ino)
 	);
+}
+
+function canonicalDirectoryPath(path: string): string {
+	const absolute = resolve(path);
+	if (existsSync(absolute)) return realpathSync(absolute);
+	const parent = dirname(absolute);
+	return existsSync(parent)
+		? join(realpathSync(parent), basename(absolute))
+		: absolute;
+}
+
+function resolveSourceMediaDir(
+	input: string,
+	explicitSourceMediaDir: string | undefined,
+): string | null {
+	if (explicitSourceMediaDir !== undefined) {
+		if (explicitSourceMediaDir.trim().length === 0) {
+			throw new Error("源媒体目录不能为空");
+		}
+		const source = resolve(explicitSourceMediaDir);
+		if (!existsSync(source)) throw new Error(`源媒体目录不存在：${source}`);
+		if (!statSync(source).isDirectory()) {
+			throw new Error(`源媒体路径必须是目录：${source}`);
+		}
+		return source;
+	}
+
+	const inputDirectory = dirname(resolve(input));
+	const images = join(inputDirectory, "images");
+	const media = join(inputDirectory, "media");
+	const hasImages = existsSync(images);
+	const hasMedia = existsSync(media);
+	if (hasImages && hasMedia) {
+		throw new Error("检测到 images 与 media 两个媒体目录，请显式指定 --source-media-dir");
+	}
+	if (!hasImages && !hasMedia) return null;
+	const source = hasImages ? images : media;
+	if (!statSync(source).isDirectory()) {
+		throw new Error(`源媒体路径必须是目录：${source}`);
+	}
+	return source;
 }
 
 function assertInput(input: string, output: string): void {
@@ -291,19 +340,42 @@ export function migrateLegacyDatabase(
 		throw new Error("embeddingDimensions 必须是正整数");
 	}
 	const directory = dirname(resolve(output));
-	mkdirSync(directory, { recursive: true });
 	const token = `${process.pid}-${randomUUID()}`;
 	const legacyPath = join(directory, `.${token}-legacy.sqlite`);
 	const targetPath = join(directory, `.${token}-target.sqlite`);
-	const sourceMediaDir = options.sourceMediaDir ?? join(dirname(resolve(input)), "media");
-	const targetMediaDir = options.mediaDir ?? join(directory, "media");
-	const hasSourceMedia = existsSync(sourceMediaDir);
-	if (hasSourceMedia && !statSync(sourceMediaDir).isDirectory()) {
-		throw new Error(`源媒体路径必须是目录：${sourceMediaDir}`);
+	const sourceMediaDir = resolveSourceMediaDir(input, options.sourceMediaDir);
+	if (options.mediaDir !== undefined && options.mediaDir.trim().length === 0) {
+		throw new Error("输出媒体目录不能为空");
 	}
-	if (existsSync(targetMediaDir)) {
-		throw new Error(`输出媒体目录已存在：${targetMediaDir}`);
+	const targetMediaDir = options.mediaDir === undefined ? join(directory, "images") : resolve(options.mediaDir);
+	const hasSourceMedia = sourceMediaDir !== null;
+	const outputPath = resolve(output);
+	if (resolve(targetMediaDir) === outputPath || resolve(directory, "images") === outputPath) {
+		throw new Error("输出数据库不能与输出媒体目录同路径");
 	}
+	if (sourceMediaDir !== null) {
+		const outputRelativeToSource = relative(canonicalDirectoryPath(sourceMediaDir), canonicalDirectoryPath(outputPath));
+		if (outputRelativeToSource === "" || (!isAbsolute(outputRelativeToSource) && outputRelativeToSource !== ".." && !outputRelativeToSource.startsWith(`..${sep}`))) {
+			throw new Error("输出数据库不能位于源媒体目录内");
+		}
+	}
+	let mediaAlreadyInPlace = false;
+	if (sourceMediaDir !== null) {
+		const sourceMediaPath = canonicalDirectoryPath(sourceMediaDir);
+		const targetMediaPath = canonicalDirectoryPath(targetMediaDir);
+		const targetRelativeToSource = relative(sourceMediaPath, targetMediaPath);
+		if (targetRelativeToSource === "") {
+			mediaAlreadyInPlace = true;
+		} else {
+			if (!isAbsolute(targetRelativeToSource) && targetRelativeToSource !== ".." && !targetRelativeToSource.startsWith(`..${sep}`)) {
+				throw new Error("目标媒体目录不能位于源媒体目录内，请换到空目录");
+			}
+			if (existsSync(targetMediaDir)) {
+				throw new Error(`输出媒体目录已存在：${targetMediaDir}`);
+			}
+		}
+	}
+	mkdirSync(directory, { recursive: true });
 	let moved = false;
 	let mediaCreated = false;
 	try {
@@ -339,7 +411,7 @@ export function migrateLegacyDatabase(
 		} finally {
 			backfillDb.close();
 		}
-		if (hasSourceMedia) {
+		if (hasSourceMedia && !mediaAlreadyInPlace) {
 			mkdirSync(targetMediaDir);
 			mediaCreated = true;
 			copyDereferencedDirectory(sourceMediaDir, targetMediaDir);

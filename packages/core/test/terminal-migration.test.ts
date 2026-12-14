@@ -215,7 +215,7 @@ describe.each(LEGACY_VERSIONS)("v%i 确定性旧库字节级等价", (version) =
 				).toEqual({ count: 1 });
 			}
 			candidate = exportNormalizedDatabase(db, {
-				mediaDir: join(outputDir, "media"),
+				mediaDir: join(outputDir, "images"),
 			});
 		} finally {
 			db.close();
@@ -386,16 +386,16 @@ describe("迁移失败与比较器反例", () => {
 			embeddingDimensions: LEGACY_EMBEDDING_DIMENSIONS,
 		});
 		writeFileSync(join(external, "linked.bin"), "after");
-		expect(lstatSync(join(outputDir, "media", "linked")).isSymbolicLink()).toBe(
-			false,
-		);
+		expect(
+			lstatSync(join(outputDir, "images", "linked")).isSymbolicLink(),
+		).toBe(false);
 		expect(
 			lstatSync(
-				join(outputDir, "media", "linked", "linked.bin"),
+				join(outputDir, "images", "linked", "linked.bin"),
 			).isSymbolicLink(),
 		).toBe(false);
 		expect(
-			readFileSync(join(outputDir, "media", "linked", "linked.bin"), "utf8"),
+			readFileSync(join(outputDir, "images", "linked", "linked.bin"), "utf8"),
 		).toBe("before");
 	});
 
@@ -425,7 +425,7 @@ describe("迁移失败与比较器反例", () => {
 		migrateLegacyDatabase(source, output, {
 			embeddingDimensions: LEGACY_EMBEDDING_DIMENSIONS,
 		});
-		const outputMedia = join(outputDir, "media");
+		const outputMedia = join(outputDir, "images");
 		const baselineStructure = candidateStructure(output);
 		const db = openSqliteDatabase(output);
 		try {
