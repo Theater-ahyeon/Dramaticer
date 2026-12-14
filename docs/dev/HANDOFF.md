@@ -9,6 +9,8 @@
 - 安全点与轻量备份提取到 `storage/story-store-safety.ts`、`storage/story-store-export.ts`；`StoryStore` 主文件 595 行，稳定 `ports`/`extensionDb` 句柄跨数据库替换继续有效。
 - ADR-0191 将 `store/storage` 设为 K1-A 同秩合并组；文件级环、原始层序边与 Store 对 L2/L3 反引仍独立检查。
 - 验证：core unit 219 文件通过、6 文件跳过，1680 测试通过、13 跳过；server/st-compat unit 172 文件通过、2 文件跳过，1025 测试通过、2 跳过；`biome check` 8 文件通过；`pnpm run invariants` 通过；`pnpm run typecheck` 通过。
+- 2026-12-14：完成三个限定模块的代码级变异测试；运行器、定义、自测与报告分别在 `scripts/mutation-run.mjs`、`scripts/mutation-suites.json`、`scripts/mutation-run.test.mjs`、`docs/dev/MUTATION.md`（零依赖；精确唯一文本替换；`finally` 还原并校验 HEAD 字节哈希）。
+- 变异得分：备份恢复 7/8（87.5%）、EJS 6/8（75%）、存储 6/8（75%），合计 19/24（79.17%）；5 个存活体均为等价变异，理由逐条记录在报告。
 
 ## 下一步
 - 执行后续 K1 步骤：迁移调用方到 `CoreDb.repos` 与领域窄端口，删除 `StoryStore` 和旧 `store/` 代理，并移除 ADR-0191 的过渡合并组规则。

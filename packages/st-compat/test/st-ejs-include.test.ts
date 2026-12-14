@@ -5,6 +5,7 @@ import {
 	createStEjsRuntime,
 	createStEjsSandbox,
 } from "../src/st-ejs/index.js";
+import { StEjsTemplateRegistry } from "../src/st-ejs/templates.js";
 
 const sandboxes: StEjsSandbox[] = [];
 
@@ -24,6 +25,14 @@ afterEach(async () => {
 });
 
 describe("EJS include 注册表", () => {
+	it("注册表拒绝空白名称，并允许注册后覆盖同名模板", () => {
+		const registry = new StEjsTemplateRegistry();
+		expect(() => registry.register("   ", "正文")).toThrow(/非空字符串/);
+		expect(() => registry.read("缺失")).toThrow(/未注册/);
+		registry.register("片段", "旧正文");
+		registry.register("片段", "新正文");
+		expect(registry.size).toBe(1);
+	});
 	it("只渲染已注册的模板，并接受 include 数据", async () => {
 		const { runtime } = runtimeWithTemplates({
 			片段: "你好，<%= name %>",

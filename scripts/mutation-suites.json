@@ -1,0 +1,49 @@
+{
+	"modules": [
+		{
+			"name": "backup",
+			"command": ["node", "node_modules/vitest/vitest.mjs", "run", "packages/server/test/backup-restore.test.ts", "packages/server/test/backup-restore-streaming.test.ts", "--project", "unit", "--maxWorkers=1"],
+			"timeoutMs": 120000,
+			"mutations": [
+				{ "id": "zip-signature-condition", "file": "packages/server/src/routes-backup.ts", "old": "buf[2] === 0x03 || buf[2] === 0x05", "new": "buf[2] !== 0x03 && buf[2] !== 0x05" },
+				{ "id": "zip-declared-size-guard", "file": "packages/server/src/zip-stream.ts", "old": "if (declaredTotal > MAX_BACKUP_ARCHIVE_UNCOMPRESSED_BYTES)", "new": "if (false)" },
+				{ "id": "zip-actual-size-accounting", "file": "packages/server/src/zip-stream.ts", "old": "actualTotal += chunk.length;", "new": "actualTotal += 0;" },
+				{ "id": "zip-duplicate-guard", "file": "packages/server/src/zip-stream.ts", "old": "if (seenEntries.has(entryPath))", "new": "if (false)" },
+				{ "id": "zip-secondary-media-guard", "file": "packages/server/src/zip-stream.ts", "old": "includeSecondaryMedia &&\n\t\t\tentryPath.startsWith(\"media/\")", "new": "!includeSecondaryMedia &&\n\t\t\tentryPath.startsWith(\"media/\")" },
+				{ "id": "restore-empty-body-boundary", "file": "packages/server/src/routes-backup.ts", "old": "if (size === 0) {", "new": "if (size <= 0) {", "rationale": "等价：size 由 chunk.length 累加，长度不可能为负。" },
+				{ "id": "restore-invalid-format-400-to-500", "file": "packages/server/src/routes-backup.ts", "old": "\t\t\t\tthrow fieldError(\n\t\t\t\t\t\"backup\",\n\t\t\t\t\t\"不支持的备份文件格式，请上传 .sqlite 或完整备份 .zip\",\n\t\t\t\t);", "new": "\t\t\t\tthrow new HttpError(500, \"internal\", \"不支持的备份文件格式\");" },
+				{ "id": "restore-io-classification", "file": "packages/server/src/routes-backup.ts", "old": "throw toRestoreError(error);", "new": "throw toBadRequest(error, \"backup\");" }
+			]
+		},
+		{
+			"name": "ejs",
+			"command": ["node", "node_modules/vitest/vitest.mjs", "run", "packages/st-compat/test/st-ejs-include.test.ts", "packages/st-compat/test/st-ejs-generation.test.ts", "packages/st-compat/test/st-ejs-sandbox.test.ts", "--project", "unit", "--maxWorkers=1"],
+			"timeoutMs": 120000,
+			"mutations": [
+				{ "id": "registry-unknown-guard", "file": "packages/st-compat/src/st-ejs/templates.ts", "old": "if (template === undefined) {", "new": "if (false) {" },
+				{ "id": "registry-name-condition", "file": "packages/st-compat/src/st-ejs/templates.ts", "old": "name.trim().length === 0", "new": "name.trim().length !== 0" },
+				{ "id": "include-data-guard", "file": "packages/st-compat/src/st-ejs/templates.ts", "old": "return { template: this.read(name) };", "new": "return { template: this.read(name), data: {} };", "rationale": "等价：ejs 的 include 只读取 includer 返回的 filename 与 template，额外 data 字段不参与执行。" },
+				{ "id": "sandbox-undefined-condition", "file": "packages/st-compat/src/st-ejs/sandbox.ts", "old": "if (value === undefined) return { [UNDEFINED_KEY]: true };", "new": "if (value !== undefined) return { [UNDEFINED_KEY]: true };" },
+				{ "id": "sandbox-depth-boundary", "file": "packages/st-compat/src/st-ejs/sandbox.ts", "old": "if (depth >= MAX_DEPTH)", "new": "if (depth >= 64)", "rationale": "等价：MAX_DEPTH 的声明值就是 64，比较边界与操作数均保持不变。" },
+				{ "id": "generation-unknown-option", "file": "packages/st-compat/src/st-ejs/generation.ts", "old": "if (value === undefined || value === null) return {};", "new": "if (value === undefined || value === null) return { maxTokens: 1 };" },
+				{ "id": "generation-positive-comparison", "file": "packages/st-compat/src/st-ejs/generation.ts", "old": "value <= 0", "new": "value < 0" },
+				{ "id": "generation-array-condition", "file": "packages/st-compat/src/st-ejs/generation.ts", "old": "typeof value !== \"object\" || Array.isArray(value)", "new": "typeof value !== \"object\" || !Array.isArray(value)" }
+			]
+		},
+		{
+			"name": "storage",
+			"command": ["node", "node_modules/vitest/vitest.mjs", "run", "packages/core/test/core-db-schema.test.ts", "packages/core/test/domain-uow-ports.test.ts", "packages/core/test/storage-repositories.test.ts", "--project", "unit", "--maxWorkers=1"],
+			"timeoutMs": 120000,
+			"mutations": [
+				{ "id": "nodes-immutable-trigger", "file": "packages/core/src/storage/schema.ts", "old": "\t\"CREATE TRIGGER nodes_immutable BEFORE UPDATE ON nodes BEGIN SELECT RAISE(ABORT, '楼层节点的原文不可修改'); END\",\n", "new": "" },
+				{ "id": "player-edits-delete-trigger", "file": "packages/core/src/storage/schema.ts", "old": "\t\"CREATE TRIGGER player_edits_no_delete BEFORE DELETE ON player_edits WHEN NOT EXISTS (SELECT 1 FROM story_purge_guard WHERE story_id = old.story_id) BEGIN SELECT RAISE(ABORT, '玩家的修改不可删除'); END\",\n", "new": "" },
+				{ "id": "schema-dimension-boundary", "file": "packages/core/src/storage/schema.ts", "old": "options.embeddingDimensions < 1", "new": "options.embeddingDimensions <= 0", "rationale": "等价：守卫先执行 Number.isInteger；整数域中 < 1 与 <= 0 接受同一组值。" },
+				{ "id": "uow-rollback-guard", "file": "packages/core/src/storage/uow.ts", "old": "\t\t} catch (error) {\n\t\t\trollback();\n\t\t\tthrow error;\n\t\t}", "new": "\t\t} catch (error) {\n\t\t\tthrow error;\n\t\t}" },
+				{ "id": "uow-outer-rollback", "file": "packages/core/src/storage/uow.ts", "old": "this.#db.exec(\"ROLLBACK\");", "new": "this.#db.exec(\"COMMIT\");" },
+				{ "id": "uow-savepoint-rollback", "file": "packages/core/src/storage/uow.ts", "old": "this.#db.exec(`ROLLBACK TO SAVEPOINT ${savepoint}`);", "new": "this.#db.exec(`RELEASE SAVEPOINT ${savepoint}`);" },
+				{ "id": "cas-revision-comparison", "file": "packages/core/src/store/ports/nodes-port.ts", "old": "WHERE id = ? AND head_revision = ?`,\n\t\t\t\t)\n\t\t\t\t.run(nodeId, storyId, current.headRevision);", "new": "WHERE id = ?`,\n\t\t\t\t)\n\t\t\t\t.run(nodeId, storyId);", "rationale": "等价：setHead 在同一连接同步事务内先由 #assertCas 读取并比较修订号，随后才执行 UPDATE；期间没有其他写入者可以插入，移除 SQL 重复比较不改变结果。" },
+				{ "id": "player-lock-guard", "file": "packages/core/src/store/repos/director-lines.ts", "old": "if (edits.get(id)?.locked === true) {", "new": "if (false) {" }
+			]
+		}
+	]
+}

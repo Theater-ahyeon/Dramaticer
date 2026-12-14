@@ -6,6 +6,7 @@
 
 | 依赖 | 位置 | 范围 | 理由 |
 |---|---|---|---|
+| 无（Node 内置模块） | `scripts/mutation-run.mjs` | dev | 三个限定模块的代码级变异测试；使用 Node 内置 `child_process`、`crypto`、`fs`、`path`、`url` 调用仓库现有 vitest，零新增依赖（I3） |
 | `typescript` | 根目录 | dev | 类型检查与编译 |
 | `vitest` | 根目录 | dev | 测试 |
 | `@biomejs/biome` | 根目录 | dev | lint 与格式化 |

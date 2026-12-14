@@ -252,6 +252,7 @@ describe("EJS 模板发起的生成", () => {
 		expect(scheduler.get("st-ejs-gen-1")).toMatchObject({
 			prompt: "写摘要",
 		});
+		expect(scheduler.get("st-ejs-gen-1")?.maxTokens).toBeUndefined();
 		await expect(
 			runtime.render("<% generate('写摘要', { maxTokens: 0 }) %>"),
 		).rejects.toThrow(/正整数/);

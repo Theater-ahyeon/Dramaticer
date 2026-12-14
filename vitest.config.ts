@@ -49,6 +49,9 @@ export default defineConfig({
 			// 本机走查截图脚本（Playwright，不入库）。
 			"packages/web/.walk/**",
 			"**/.worktrees/**",
+			// 变异运行器的夹具与 node 自测脚本不是 vitest 套件（自测走 `pnpm run mutation:selftest`）。
+			"scripts/fixtures/**",
+			"scripts/mutation-run.test.mjs",
 		],
 		// Windows 上并行跑整个仓库时，单个文件与文件系统、数据库的测试会比单独运行慢十几倍；
 		// 本机临时目录被扫描拖慢，r6-compare 与 world-model-compare 单跑也要四五分钟。
