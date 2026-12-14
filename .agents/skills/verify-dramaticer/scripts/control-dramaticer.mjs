@@ -761,6 +761,38 @@ async function cmdBrowser(positionals, flags) {
 	console.log(JSON.stringify(resp.result, null, 2));
 }
 
+const TEXT_APPLICATION_CONTENT_TYPES = new Set([
+	"application/json",
+	"application/x-ndjson",
+	"application/jsonl",
+	"application/xml",
+	"application/javascript",
+	"application/x-javascript",
+	"application/ecmascript",
+	"application/yaml",
+	"application/x-yaml",
+	"application/toml",
+	"application/x-toml",
+	"application/sql",
+	"application/graphql",
+	"application/x-www-form-urlencoded",
+]);
+
+function isBinaryContentType(contentType) {
+	if (contentType === null) return false;
+	const mimeType = contentType.split(";", 1)[0].trim().toLowerCase();
+	if (mimeType.startsWith("text/")) return false;
+	if (mimeType.endsWith("+json") || mimeType.endsWith("+xml")) return false;
+	if (TEXT_APPLICATION_CONTENT_TYPES.has(mimeType)) return false;
+	return (
+		mimeType.startsWith("image/") ||
+		mimeType.startsWith("audio/") ||
+		mimeType.startsWith("video/") ||
+		mimeType.startsWith("font/") ||
+		mimeType.startsWith("application/")
+	);
+}
+
 async function cmdApi(positionals, flags) {
 	const method = (positionals[0] ?? "GET").toUpperCase();
 	const endpoint = positionals[1];
@@ -783,6 +815,48 @@ async function cmdApi(positionals, flags) {
 
 	const url = new URL(endpoint, state.origin).toString();
 	const res = await fetch(url, { method, headers, body });
+	const contentType = res.headers.get("content-type");
+	if (isBinaryContentType(contentType)) {
+		const bytes = Buffer.from(await res.arrayBuffer());
+		const record = {
+			request: {
+				method,
+				path: endpoint,
+				authenticated: flags["no-auth"] !== true,
+			},
+			response: {
+				status: res.status,
+				contentType,
+				bodyByteLength: bytes.byteLength,
+			},
+		};
+		if (typeof flags.out === "string") {
+			const savedPath = resolveEvidenceOut(state, flags.out);
+			const envelopePath = `${savedPath}.json`;
+			writeFileSync(savedPath, bytes);
+			writeFileSync(
+				envelopePath,
+				`${JSON.stringify(
+					{
+						...record,
+						response: {
+							...record.response,
+							body: bytes.toString("base64"),
+							bodyEncoding: "base64",
+						},
+					},
+					null,
+					2,
+				)}\n`,
+				"utf8",
+			);
+			record.savedPath = savedPath;
+			record.envelopePath = envelopePath;
+		}
+		console.log(JSON.stringify(record, null, 2));
+		return;
+	}
+
 	const raw = await res.text();
 	let parsedBody = raw;
 	try {
@@ -795,7 +869,7 @@ async function cmdApi(positionals, flags) {
 		request: { method, path: endpoint, authenticated: flags["no-auth"] !== true },
 		response: {
 			status: res.status,
-			contentType: res.headers.get("content-type"),
+			contentType,
 			body: parsedBody,
 		},
 	};

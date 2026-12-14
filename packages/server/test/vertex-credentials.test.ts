@@ -1,25 +1,40 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
-import os from "node:os";
+import {
+	existsSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	statSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { startServer } from "../src/index.js";
 
-describe("Google Vertex AI 凭证上传与渠道视图脱敏", () => {
-	const tempDirs: string[] = [];
-
-	afterEach(async () => {
-		for (const dir of tempDirs.splice(0)) {
-			await rm(dir, { recursive: true, force: true });
-		}
+function tempDir(): string {
+	const dir = mkdtempSync(path.join(tmpdir(), "dramaticer-vertex-"));
+	onTestFinished(() => {
+		rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
 	});
+	return dir;
+}
 
+describe("Google Vertex AI 凭证上传与渠道视图脱敏", () => {
 	it("支持上传服务账号 JSON、脱敏返回邮箱与项目 ID，并可保存为 google-vertex 渠道", async () => {
-		const dir = await mkdtemp(path.join(os.tmpdir(), "dramaticer-vertex-"));
-		tempDirs.push(dir);
+		const dir = tempDir();
+		const repoRootSandboxAssets = path.join(
+			process.cwd(),
+			"images",
+			"sandbox-assets",
+		);
+		const repoRootExistedBefore = existsSync(repoRootSandboxAssets);
+		const repoRootMtimeBefore = repoRootExistedBefore
+			? statSync(repoRootSandboxAssets).mtimeMs
+			: 0;
 		const channelsPath = path.join(dir, "channels.yaml");
 		const envFile = path.join(dir, ".env");
 		const server = await startServer({
 			dbPath: ":memory:",
+			mediaDir: path.join(dir, "media"),
 			webRoot: dir,
 			host: "127.0.0.1",
 			port: 0,
@@ -130,7 +145,7 @@ describe("Google Vertex AI 凭证上传与渠道视图脱敏", () => {
 				"runner@my-vertex-project.iam.gserviceaccount.com",
 			);
 
-			const yamlText = await readFile(channelsPath, "utf8");
+			const yamlText = readFileSync(channelsPath, "utf8");
 			expect(yamlText).not.toContain("FAKE_KEY_BODY");
 			expect(yamlText).toContain("vertexProject: my-vertex-project");
 
@@ -149,6 +164,14 @@ describe("Google Vertex AI 凭证上传与渠道视图脱敏", () => {
 				readonly models: readonly string[];
 			};
 			expect(modelsPayload.models).toContain("gemini-2.5-pro");
+
+			expect(existsSync(path.join(dir, "media", "sandbox-assets"))).toBe(true);
+			expect(existsSync(repoRootSandboxAssets)).toBe(repoRootExistedBefore);
+			if (repoRootExistedBefore) {
+				expect(statSync(repoRootSandboxAssets).mtimeMs).toBe(
+					repoRootMtimeBefore,
+				);
+			}
 		} finally {
 			await server.close();
 		}

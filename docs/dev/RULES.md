@@ -21,14 +21,21 @@
 - 2026-12-13 · 本地 `pnpm run lint`（`biome check .`）在主仓与各 worktree 都失败 · 工作区里的未跟踪杂物（`images/`、`.yq/`、截图等）会被 Biome 检查 · 本地验证用限定范围 `pnpm exec biome check packages/ .agents/ apps/`；`pnpm check` 的全量 lint 只在干净检出（CI）上成立。
   为什么机器判不了：杂物因人而异，无法在仓库里枚举。
 
+## 现行（追加）
+
+- 2026-12-13 · 卫生切片的新断言写成「仓库根不存在 `images/sandbox-assets`」，在早已有该目录的工作区必然失败 · 断言耦合了工作区的既有状态 · 测试断言只能针对「本次测试自己创建/改动的东西」（用前后快照比对存在性与 mtime），不要断言环境的绝对状态。
+  为什么机器判不了：断言是否过度耦合环境属于判断。
+
 ## 待机器化（已定位根因，尚未落地）
 
-- `.agents/skills/verify-dramaticer/scripts/control-dramaticer.mjs` 的 `api --out` 对二进制响应写的是 JSON 信封而非原始字节：取备份 ZIP 必须改用 curl 直接下载，否则会把「上传垃圾数据被正确拒绝」误判成产品缺陷。
-- 有测试把 `images/sandbox-assets` 写进仓库根目录，污染工作区（直接导致 `biome check .` 失败）：应改用临时目录，或把该产物加入 `.gitignore`。
 - `packages/server/test/backup-restore.test.ts` 的 128 MiB 流式恢复用例在高负载下约 2/3 概率返回 400（机器空闲后连跑 6 次全过）：需判定是服务端恢复路径的健壮性问题还是测试时序问题，并给出红相。
 
 ## 已机器化（不在本文件维护）
 
+- 验证工具二进制响应导出
+  → `control-dramaticer.mjs` 按 Content-Type 将 `api --out` 的二进制响应写为原始字节，JSON 信封另存为 `<path>.json`。
+- 测试产物目录隔离
+  → `packages/server/test/vertex-credentials.test.ts` 断言沙箱资产写入临时 `media/sandbox-assets`，并用前后快照确认仓库根 `images/sandbox-assets` 未被本次测试创建或改动。
 - 每个改动都要跑测试、提交写明跑了什么与没试什么、每个修复要有在旧代码上失败的测试
   → `scripts/check-commit-discipline.mjs`（`pnpm run commits`，已并入 `pnpm check`）。
 - 块注释里写进 `*/`（如把 `packages/<pkg>/src` 写成通配）导致注释提前闭合、模块加载即崩。
