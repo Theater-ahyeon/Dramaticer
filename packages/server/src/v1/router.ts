@@ -181,6 +181,25 @@ function rejectMethod(method: string, allowed: readonly string[]): never {
 	);
 }
 
+function clientKey(req: IncomingMessage): string {
+	return req.socket?.remoteAddress ?? "unknown";
+}
+
+/** 同一来源连续失败过多时拒绝；按窗口滑动计数，成功登录清零。 */
+function requireLoginBudget(ctx: RouteContext): void {
+	const check = ctx.runtime.loginLimiter.check(clientKey(ctx.req));
+	if (check.allowed) return;
+	throw new V1HttpError(
+		429,
+		"too_many_requests",
+		"登录尝试过于频繁，请稍后再试",
+		{
+			retryable: true,
+			retryAfterSeconds: check.retryAfterSeconds,
+		},
+	);
+}
+
 function methodIs(method: string, allowed: readonly string[]): boolean {
 	return allowed.includes(method);
 }
@@ -190,6 +209,7 @@ async function handleAuthRegister(ctx: RouteContext): Promise<void> {
 	if (!ctx.runtime.allowRegistration) {
 		throw v1Error(403, "forbidden", "当前部署未开放自助注册");
 	}
+	requireLoginBudget(ctx);
 	const body = parseBody(
 		V1RegisterRequestSchema,
 		await readBody(ctx.req, ctx.runtime),
@@ -219,12 +239,15 @@ async function handleAuthRegister(ctx: RouteContext): Promise<void> {
 
 async function handleAuthLogin(ctx: RouteContext): Promise<void> {
 	if (!methodIs(ctx.method, ["POST"])) rejectMethod(ctx.method, ["POST"]);
+	requireLoginBudget(ctx);
 	const body = parseBody(
 		V1LoginRequestSchema,
 		await readBody(ctx.req, ctx.runtime),
 	);
+	const key = clientKey(ctx.req);
 	try {
 		const result = await ctx.runtime.auth.login(body.email, body.password);
+		ctx.runtime.loginLimiter.reset(key);
 		const orgs = await ctx.runtime.auth.orgsForUser(result.user.id);
 		sendV1Json(
 			ctx.res,
@@ -238,6 +261,10 @@ async function handleAuthLogin(ctx: RouteContext): Promise<void> {
 			ctx.requestId,
 		);
 	} catch (error) {
+		// 本次失败照常返回 401；达到阈值后由下一次请求的 check 拒绝。
+		if (error instanceof ControlPlaneError && error.status === 401) {
+			ctx.runtime.loginLimiter.recordFailure(key);
+		}
 		throw mapControlPlaneError(error);
 	}
 }
@@ -421,7 +448,7 @@ async function handleUsage(ctx: RouteContext, orgId: string): Promise<void> {
 			ctx.url.pathname,
 			body,
 		);
-		const begin = ctx.runtime.idempotency.begin(scope, key, requestHash);
+		const begin = await ctx.runtime.idempotency.begin(scope, key, requestHash);
 		if (begin.kind === "conflict") {
 			throw new V1HttpError(
 				409,
@@ -466,14 +493,14 @@ async function handleUsage(ctx: RouteContext, orgId: string): Promise<void> {
 				targetId: event.id,
 				requestId: ctx.requestId,
 			});
-			ctx.runtime.idempotency.complete(scope, key, 201, event);
+			await ctx.runtime.idempotency.complete(scope, key, 201, event);
 			ctx.runtime.telemetry.recordCounter("usage_events_total", 1, {
 				orgId,
 				role: body.role,
 			});
 			sendV1Json(ctx.res, 201, event, ctx.requestId);
 		} catch (error) {
-			ctx.runtime.idempotency.fail(scope, key);
+			await ctx.runtime.idempotency.fail(scope, key);
 			throw mapControlPlaneError(error);
 		}
 		return;
