@@ -1,0 +1,203 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import Database from "better-sqlite3";
+import { describe, expect, it, onTestFinished } from "vitest";
+import {
+	StoryStore,
+	appendOutboxEvent,
+	appendStoryAudit,
+	findObjectRefBySha,
+	listPendingOutboxEvents,
+	listStoryAudit,
+	listTenantMeta,
+	markOutboxDelivered,
+	readTenantMeta,
+	rescheduleOutboxEvent,
+	upsertObjectRef,
+	writeTenantMeta,
+} from "../src/index.js";
+import { applyMigrations, buildMigrations } from "../src/store/migrations.js";
+
+function tempDir(): string {
+	const dir = mkdtempSync(join(import.meta.dirname, ".tmp-v110-"));
+	onTestFinished(() => {
+		rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+	});
+	return dir;
+}
+
+function openStore(version = "v110") {
+	const dir = tempDir();
+	const store = StoryStore.open(join(dir, `${version}.sqlite`));
+	onTestFinished(() => store.close());
+	store.createStory({ id: "story-1", title: "山门" });
+	return { store, dir };
+}
+
+describe("v110 租户平台表", () => {
+	it("从 v109 增量迁移到 v110 且新库直接包含全部表", () => {
+		const dir = tempDir();
+		const dbPath = join(dir, "migrate.sqlite");
+		const migrations = buildMigrations(1024, { vec0Available: false });
+		const db = new Database(dbPath);
+		try {
+			applyMigrations(db, migrations.slice(0, 109));
+			expect(db.pragma("user_version", { simple: true })).toBe(109);
+			applyMigrations(db, migrations);
+			expect(db.pragma("user_version", { simple: true })).toBe(110);
+			const tables = (
+				db
+					.prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+					.all() as { name: string }[]
+			).map((row) => row.name);
+			expect(tables).toEqual(
+				expect.arrayContaining([
+					"tenant_meta",
+					"object_refs",
+					"outbox_events",
+					"story_audit",
+				]),
+			);
+		} finally {
+			db.close();
+		}
+	});
+
+	it("tenant_meta 支持写入、读取与按 key 排序", () => {
+		const { store } = openStore();
+		expect(
+			readTenantMeta(
+				store.uow.run((ports) => ports.sqlite),
+				"missing",
+			),
+		).toBeNull();
+		store.uow.run((ports) => {
+			writeTenantMeta(ports.sqlite, "region", "cn-east");
+			writeTenantMeta(ports.sqlite, "plan", "pro");
+			writeTenantMeta(ports.sqlite, "plan", "team");
+			expect(readTenantMeta(ports.sqlite, "plan")).toBe("team");
+			expect(listTenantMeta(ports.sqlite)).toEqual({
+				plan: "team",
+				region: "cn-east",
+			});
+		});
+	});
+
+	it("object_refs 按 sha256 去重并保留首次存储键", () => {
+		const { store } = openStore();
+		store.uow.run((ports) => {
+			const first = upsertObjectRef(ports.sqlite, {
+				sha256: "abc123",
+				sizeBytes: 10,
+				mime: "image/png",
+				storageKey: "objects/abc123",
+				id: "ref-1",
+				createdAt: "2026-01-01T00:00:00.000Z",
+			});
+			const second = upsertObjectRef(ports.sqlite, {
+				sha256: "abc123",
+				sizeBytes: 10,
+				mime: "image/png",
+				storageKey: "objects/other",
+				id: "ref-2",
+				createdAt: "2026-01-02T00:00:00.000Z",
+			});
+			expect(second.storageKey).toBe("objects/abc123");
+			expect(second.id).toBe(first.id);
+			expect(findObjectRefBySha(ports.sqlite, "abc123")?.sizeBytes).toBe(10);
+			expect(findObjectRefBySha(ports.sqlite, "nope")).toBeNull();
+		});
+	});
+
+	it("outbox 幂等写入、延迟投递与重试计数", () => {
+		const { store } = openStore();
+		store.uow.run((ports) => {
+			const first = appendOutboxEvent(ports.sqlite, {
+				kind: "usage",
+				payload: "{}",
+				idempotencyKey: "usage:1",
+				id: "event-1",
+				createdAt: "2026-01-01T00:00:00.000Z",
+			});
+			const duplicate = appendOutboxEvent(ports.sqlite, {
+				kind: "usage",
+				payload: "{}",
+				idempotencyKey: "usage:1",
+				id: "event-2",
+				createdAt: "2026-01-01T00:00:01.000Z",
+			});
+			expect(duplicate.id).toBe(first.id);
+			const sync = appendOutboxEvent(ports.sqlite, {
+				kind: "sync",
+				payload: "{}",
+				idempotencyKey: "sync:1",
+				nextAttemptAt: "2026-01-02T00:00:00.000Z",
+			});
+			expect(
+				listPendingOutboxEvents(ports.sqlite, {
+					now: "2026-01-01T12:00:00.000Z",
+				}).map((event) => event.id),
+			).toEqual(["event-1"]);
+			rescheduleOutboxEvent(
+				ports.sqlite,
+				"event-1",
+				"2026-01-03T00:00:00.000Z",
+			);
+			const retried = listPendingOutboxEvents(ports.sqlite, {
+				now: "2026-01-02T00:00:00.000Z",
+			});
+			expect(retried.map((event) => event.id)).toEqual([sync.id]);
+			expect(retried[0]?.attempts).toBe(0);
+			markOutboxDelivered(ports.sqlite, "event-1", "2026-01-04T00:00:00.000Z");
+			markOutboxDelivered(ports.sqlite, sync.id, "2026-01-04T00:00:00.000Z");
+			expect(
+				listPendingOutboxEvents(ports.sqlite, {
+					now: "2026-01-05T00:00:00.000Z",
+				}),
+			).toHaveLength(0);
+		});
+	});
+
+	it("story_audit 只追加，仅在 purge guard 下允许整本删除", () => {
+		const { store } = openStore();
+		store.uow.run((ports) => {
+			appendStoryAudit(ports.sqlite, {
+				storyId: "story-1",
+				actor: "user-1",
+				action: "story.update",
+				afterHash: "hash-2",
+				requestId: "req-1",
+				id: "audit-1",
+				createdAt: "2026-01-01T00:00:00.000Z",
+			});
+			appendStoryAudit(ports.sqlite, {
+				storyId: "story-1",
+				actor: "user-1",
+				action: "story.update",
+				id: "audit-2",
+				createdAt: "2026-01-01T00:00:01.000Z",
+			});
+			expect(
+				listStoryAudit(ports.sqlite, "story-1").map((entry) => entry.id),
+			).toEqual(["audit-2", "audit-1"]);
+			expect(() =>
+				ports.sqlite
+					.prepare("UPDATE story_audit SET action = 'tampered' WHERE id = ?")
+					.run("audit-1"),
+			).toThrow(/只追加/);
+			expect(() =>
+				ports.sqlite
+					.prepare("DELETE FROM story_audit WHERE id = ?")
+					.run("audit-1"),
+			).toThrow(/只追加/);
+			ports.sqlite
+				.prepare("INSERT INTO story_purge_guard (story_id) VALUES (?)")
+				.run("story-1");
+			expect(() =>
+				ports.sqlite
+					.prepare("DELETE FROM story_audit WHERE id = ?")
+					.run("audit-1"),
+			).not.toThrow();
+		});
+	});
+});
