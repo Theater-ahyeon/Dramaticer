@@ -254,10 +254,10 @@ describe("酒馆正则引擎", () => {
 		).toBe("b");
 	});
 
-	it("只影响显示、只影响 prompt 与两处都不设的脚本互斥执行", () => {
+	it("普通脚本同时作用于显示与 prompt，专用脚本保持互斥", () => {
 		const plain = regexScript();
-		expect(apply(plain, "a", { isMarkdown: true })).toBe("a");
-		expect(apply(plain, "a", { isPrompt: true })).toBe("a");
+		expect(apply(plain, "a", { isMarkdown: true })).toBe("b");
+		expect(apply(plain, "a", { isPrompt: true })).toBe("b");
 		expect(apply(plain, "a")).toBe("b");
 		const markdownOnly = regexScript({ markdownOnly: true });
 		expect(apply(markdownOnly, "a", { isMarkdown: true })).toBe("b");

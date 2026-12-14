@@ -7,6 +7,7 @@ import {
 	type EmbeddingClient,
 	type HostExtensions,
 	type LlmChannelsConfig,
+	type LlmClient,
 	type LlmStreamingClient,
 	type LlmToolTransport,
 	type RerankClient,
@@ -79,8 +80,8 @@ export interface StoryRuntime {
 	readonly template: ContextTemplate;
 	readonly providers: ContextSlotProviders;
 	readonly chatClient: LlmStreamingClient;
-	readonly backgroundClient: LlmStreamingClient | null;
-	readonly plannerClient: LlmStreamingClient | null;
+	readonly backgroundClient: LlmClient | null;
+	readonly plannerClient: LlmClient | null;
 	readonly embedder: EmbeddingClient | null;
 	readonly reranker: RerankClient | null;
 }
@@ -92,6 +93,12 @@ export interface StoryRuntimeManagerOptions {
 	readonly globalPluginDefaults?: Readonly<Record<string, boolean>>;
 	readonly createClient?: RuntimeClientFactory;
 	readonly createEmbedder?: RuntimeEmbedderFactory;
+	/** 组合根注入故事级客户端包装；兼容层在服务端装配入口绑定。 */
+	readonly wrapStoryClient?: (client: LlmClient, storyId: string) => LlmClient;
+	readonly wrapStoryStreamingClient?: (
+		client: LlmStreamingClient,
+		storyId: string,
+	) => LlmStreamingClient;
 }
 
 interface CachedRuntime {
@@ -117,6 +124,11 @@ export class StoryRuntimeManager {
 	readonly #assembler = new StoryPluginAssembler();
 	readonly #createClient: RuntimeClientFactory;
 	readonly #createEmbedder: RuntimeEmbedderFactory;
+	#wrapStoryClient: (client: LlmClient, storyId: string) => LlmClient;
+	#wrapStoryStreamingClient: (
+		client: LlmStreamingClient,
+		storyId: string,
+	) => LlmStreamingClient;
 	readonly #cache = new Map<string, CachedRuntime>();
 	readonly #scopeCache = new Map<string, CachedScope>();
 	readonly #inFlightRuntime = new Map<
@@ -147,6 +159,9 @@ export class StoryRuntimeManager {
 				}));
 		this.#createEmbedder =
 			options.createEmbedder ?? ((config) => createEmbeddingClient(config));
+		this.#wrapStoryClient = options.wrapStoryClient ?? ((client) => client);
+		this.#wrapStoryStreamingClient =
+			options.wrapStoryStreamingClient ?? ((client) => client);
 	}
 
 	async get(storyId: string): Promise<StoryRuntime> {
@@ -430,15 +445,21 @@ export class StoryRuntimeManager {
 					settings.maxTokens === DEFAULT_STORY_SETTINGS_VALUES.maxTokens
 				? Math.max(settings.maxTokens, adaptiveMaxTokens)
 				: settings.maxTokens;
-		const chatClient = this.#createClient(config, modelAlias);
+		const rawChatClient = this.#createClient(config, modelAlias);
 		const backgroundClient =
 			settlerAlias === null
 				? null
-				: this.#backgroundClient(config, settlerAlias);
+				: this.#wrapStoryClient(
+						this.#backgroundClient(config, settlerAlias),
+						storyId,
+					);
 		const plannerClient =
 			plannerAlias === null
 				? null
-				: this.#backgroundClient(config, plannerAlias);
+				: this.#wrapStoryClient(
+						this.#backgroundClient(config, plannerAlias),
+						storyId,
+					);
 		const storyScope = await this.#assembler.assemble({
 			store: this.#store,
 			storyId,
@@ -455,6 +476,9 @@ export class StoryRuntimeManager {
 				...this.#globalPluginDefaults,
 			},
 		});
+		const chatClient = storyScope.isPluginEnabled("compat.st-card-sandbox")
+			? rawChatClient
+			: this.#wrapStoryStreamingClient(rawChatClient, storyId);
 		return {
 			settings,
 			storyScope,

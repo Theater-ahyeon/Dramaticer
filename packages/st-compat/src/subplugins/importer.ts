@@ -60,6 +60,7 @@ import {
 	parseChatDocument,
 	serializeChatJsonl,
 } from "../chat-jsonl.js";
+import { applyCardRegexesToCharacterPrompt } from "../chat/card-prompt.js";
 import { importCardContent } from "../chat/session.js";
 import {
 	importImageCharacterLibrary,
@@ -500,6 +501,11 @@ export function createStCardContentCodec(): CardContentCodec<StoryStore> {
 			});
 			archiveCardWorldBooks(store, storyId, card, worlds);
 			archiveLosslessCardAssets(store, storyId, card);
+			const characterPrompt = applyCardRegexesToCharacterPrompt(
+				card,
+				result.characterPrompt,
+				{ store, storyId },
+			);
 			migrateLoreEntriesToNative(store, storyId);
 			const xiaobaixWarning = detectXiaobaixTasks(card);
 			if (xiaobaixWarning !== null) {
@@ -509,7 +515,7 @@ export function createStCardContentCodec(): CardContentCodec<StoryStore> {
 				seedMvuInitVarsForStory(store, storyId);
 			}
 			return {
-				characterPrompt: result.characterPrompt,
+				characterPrompt,
 				cardName: result.cardName,
 				entities: result.entities,
 				lore: result.lore,

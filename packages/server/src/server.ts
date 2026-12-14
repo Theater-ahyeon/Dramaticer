@@ -20,6 +20,8 @@ import {
 } from "@dramaticer/core";
 import type { SandboxVendorAssetUrls } from "@dramaticer/protocol";
 import {
+	createCardPromptRegexClient,
+	createCardPromptRegexStreamingClient,
 	createStCompatHostExtensions,
 	readStVendorAssets,
 } from "@dramaticer/st-compat";
@@ -238,6 +240,10 @@ export async function startServer(
 		store,
 		loadConfig,
 		extensions,
+		wrapStoryClient: (client, storyId) =>
+			createCardPromptRegexClient(client, store, storyId),
+		wrapStoryStreamingClient: (client, storyId) =>
+			createCardPromptRegexStreamingClient(client, store, storyId),
 		...(channels?.createClient === undefined
 			? {}
 			: { createClient: channels.createClient }),

@@ -16,6 +16,7 @@ export * from "./card-export.js";
 export * from "./character-card.js";
 export * from "./charx.js";
 export * from "./blueprint-export.js";
+export * from "./chat/card-prompt.js";
 export * from "./chat/character.js";
 export * from "./chat/session.js";
 export * from "./chat-export.js";

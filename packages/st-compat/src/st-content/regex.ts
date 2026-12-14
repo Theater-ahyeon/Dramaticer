@@ -21,6 +21,10 @@ export const ST_REGEX_PLACEMENT = {
 export type StRegexPlacement =
 	(typeof ST_REGEX_PLACEMENT)[keyof typeof ST_REGEX_PLACEMENT];
 
+/** 未指定 `placement` 时采用的全部位置（卡片内容流经的每个位置）。 */
+export const ALL_ST_REGEX_PLACEMENTS: readonly StRegexPlacement[] =
+	Object.freeze(Object.values(ST_REGEX_PLACEMENT));
+
 /**
  * 将消息角色穷尽映射到酒馆 prompt 正则作用位置（编译期 `never` 守卫）：
  * `system` / `tool` 绝不受 `userInput` / `aiOutput` 正则改写。
@@ -97,12 +101,15 @@ export function parseStRegexScript(raw: unknown): StRegexScript | null {
 	const trimStrings = Array.isArray(raw.trimStrings)
 		? raw.trimStrings.filter((item): item is string => typeof item === "string")
 		: [];
+	// 未指定 `placement`（字段缺失、为 null 或非数组）视为「卡片内容流经的所有位置」：
+	// 真实 ST 卡常省略该字段，而应用侧按 `placement.includes(...)` 过滤，
+	// 空数组会让规则在任何位置都被静默丢弃。显式空数组仍尊重为「不生效」。
 	const placement = Array.isArray(raw.placement)
 		? raw.placement.filter(
 				(item): item is number =>
 					typeof item === "number" && Number.isFinite(item),
 			)
-		: [];
+		: [...ALL_ST_REGEX_PLACEMENTS];
 	return {
 		id: readRawString(raw, "id"),
 		scriptName: readRawString(raw, "scriptName"),
@@ -244,10 +251,7 @@ export function applyStRegexScripts(
 		const appliesByTarget =
 			(script.markdownOnly && options.isMarkdown === true) ||
 			(script.promptOnly && options.isPrompt === true) ||
-			(!script.markdownOnly &&
-				!script.promptOnly &&
-				options.isMarkdown !== true &&
-				options.isPrompt !== true);
+			(!script.markdownOnly && !script.promptOnly);
 		if (!appliesByTarget) continue;
 		if (options.isEdit === true && !script.runOnEdit) continue;
 		if (typeof options.depth === "number") {

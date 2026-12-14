@@ -4,6 +4,7 @@ import { deflateSync } from "node:zlib";
 const WRITER_PATH = "/writer/v1/chat/completions";
 const BACKGROUND_PATH = "/background/v1/chat/completions";
 const CAPTURE_REQUESTS_PATH = "/__capture/requests";
+const CAPTURE_STREAM_PATH = "/__capture/stream";
 const MAX_CAPTURED_REQUESTS = 200;
 const COMFY_PREFIX = "/comfy";
 const PNG_SIGNATURE = Buffer.from([
@@ -628,6 +629,7 @@ export async function startFakeChannel(options = {}) {
 			seq: captureSeq,
 			channel,
 			path: reqPath,
+			stream: body.stream === true,
 			capturedAt: new Date().toISOString(),
 			model: typeof body.model === "string" ? body.model : null,
 			temperature:
@@ -651,6 +653,26 @@ export async function startFakeChannel(options = {}) {
 	};
 	const server = createServer((req, res) => {
 		const reqUrl = new URL(req.url ?? "/", "http://127.0.0.1");
+		if (reqUrl.pathname === CAPTURE_STREAM_PATH && req.method === "GET") {
+			const channelFilter = reqUrl.searchParams.get("channel");
+			const sinceSeqRaw = reqUrl.searchParams.get("sinceSeq");
+			const sinceSeq = sinceSeqRaw ? Number(sinceSeqRaw) : 0;
+			const filtered = capturedRequests.filter((entry) => {
+				if (!entry.stream) return false;
+				if (channelFilter && entry.channel !== channelFilter) return false;
+				if (Number.isFinite(sinceSeq) && entry.seq <= sinceSeq) return false;
+				return true;
+			});
+			res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+			res.end(
+				JSON.stringify({
+					total: filtered.length,
+					latestSeq: captureSeq,
+					requests: filtered,
+				}),
+			);
+			return;
+		}
 		if (reqUrl.pathname === CAPTURE_REQUESTS_PATH && req.method === "GET") {
 			const channelFilter = reqUrl.searchParams.get("channel");
 			const sinceSeqRaw = reqUrl.searchParams.get("sinceSeq");
@@ -793,8 +815,17 @@ export async function startFakeChannel(options = {}) {
 		req.on("data", (chunk) => chunks.push(chunk));
 		req.on("end", () => {
 			const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-			if (req.url === WRITER_PATH) {
-				recordCapturedRequest("writer", WRITER_PATH, body);
+			const requestPath = new URL(
+				req.url ?? "/",
+				"http://127.0.0.1",
+			).pathname.replace(/\/+$/, "");
+			const channel = requestPath.endsWith("/chat/completions")
+				? requestPath.startsWith("/background/")
+					? "background"
+					: "writer"
+				: null;
+			if (channel !== null) recordCapturedRequest(channel, requestPath, body);
+			if (channel === "writer") {
 				const userText = lastUserText(body);
 				if (systemText(body).includes("上下文压缩器")) {
 					streamText(
@@ -857,8 +888,7 @@ export async function startFakeChannel(options = {}) {
 				streamText(res, splitForStream(writerText(userText)), streamDelayMs);
 				return;
 			}
-			if (req.url === BACKGROUND_PATH) {
-				recordCapturedRequest("background", BACKGROUND_PATH, body);
+			if (channel === "background") {
 				const floorRaw = targetFloorRaw(allUserText(body));
 				const shouldFail =
 					backgroundRule.mode === "fail-all" ||

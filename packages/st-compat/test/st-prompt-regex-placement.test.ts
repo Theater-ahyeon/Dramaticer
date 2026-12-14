@@ -33,7 +33,7 @@ function makeRegexScript(
 	};
 }
 
-describe("ST prompt 正则角色穷尽映射与系统槽位保护契约", () => {
+describe("ST prompt 正则角色穷尽映射与卡正则语义", () => {
 	it("resolveStPromptRegexPlacement 仅映射 user/assistant，system 与 tool 返回 null", () => {
 		expect(resolveStPromptRegexPlacement("user")).toBe(
 			ST_REGEX_PLACEMENT.userInput,
@@ -45,7 +45,7 @@ describe("ST prompt 正则角色穷尽映射与系统槽位保护契约", () => 
 		expect(resolveStPromptRegexPlacement("tool")).toBeNull();
 	});
 
-	it("applyCardPromptRegexesToIR 绝不改写任何 system 槽位、保留上游降级元数据且保留 user attachments", () => {
+	it("applyCardPromptRegexesToIR 脱敏 system 槽位、保留上游降级元数据且保留 user attachments", () => {
 		const attachments = [
 			{
 				mediaId: "m-1",
@@ -86,7 +86,7 @@ describe("ST prompt 正则角色穷尽映射与系统槽位保护契约", () => 
 		});
 
 		const substitute = vi.fn((text: string) => text);
-		const untouched = applyCardPromptRegexesToIR(
+		const rewrittenSystem = applyCardPromptRegexesToIR(
 			systemOnlyIR,
 			[
 				makeRegexScript({
@@ -99,20 +99,21 @@ describe("ST prompt 正则角色穷尽映射与系统槽位保护契约", () => 
 		);
 
 		expect(
-			untouched.messages
+			rewrittenSystem.messages
 				.filter((m) => m.role === "system")
 				.map((m) => m.content),
 		).toEqual([
-			"冷前缀 SECRET",
-			"章摘要 SECRET",
-			"场锚点 SECRET",
-			"【台账】SECRET",
-			"【契约】SECRET",
+			"冷前缀 MUTATED",
+			"章摘要 MUTATED",
+			"场锚点 MUTATED",
+			"【台账】MUTATED",
+			"【契约】MUTATED",
 		]);
-		expect(untouched.degraded).toBe(true);
-		expect(untouched.degradationReason).toBe("上游世界书中插");
-		expect(untouched.breakFloor).toBe(3);
-		expect(substitute).not.toHaveBeenCalled();
+		expect(rewrittenSystem.degraded).toBe(true);
+		expect(rewrittenSystem.degradationReason).toBe(
+			"compat.st-card-sandbox: 应用角色卡提示词正则",
+		);
+		expect(rewrittenSystem.breakFloor).toBe(1);
 
 		const mixedIR = createCompiledTurnIR({
 			coldPrefix: [{ role: "system", content: "USER_TOK AI_TOK" }],
@@ -147,7 +148,7 @@ describe("ST prompt 正则角色穷尽映射与系统槽位保护契约", () => 
 		);
 
 		expect(rewritten.messages.map((m) => [m.role, m.content])).toEqual([
-			["system", "USER_TOK AI_TOK"],
+			["system", "U_OK AI_TOK"],
 			["user", "U_OK AI_TOK"],
 			["assistant", "USER_TOK A_OK"],
 		]);

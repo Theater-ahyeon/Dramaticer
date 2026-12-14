@@ -579,6 +579,140 @@ describe("W0-3 预设宏状态与输出后处理", () => {
 });
 
 describe("W0-3 卡片 promptOnly 独立接线", () => {
+	it("普通卡片正则与预设同时启用时按卡片、预设顺序作用于提示词", () => {
+		const store = openStore();
+		store.appendNode({
+			id: "u1",
+			storyId: "story-1",
+			parentId: null,
+			role: "user",
+			raw: "SECRET",
+		});
+		store.setHead("story-1", "u1");
+		store.setStoryValue("story-1", ST_CARD_ASSETS_KV_KEY, {
+			regexScripts: [regexScript({ promptOnly: false })].map((script) => ({
+				...script,
+				trimStrings: [...script.trimStrings],
+				placement: [...script.placement],
+			})),
+		});
+		store.setStoryValue("story-1", ST_PRESET_RAW_KV_KEY, {
+			prompts: [],
+			extensions: {
+				regex_scripts: [
+					{
+						id: "preset-rule",
+						scriptName: "预设规则",
+						findRegex: "/公开内容/g",
+						replaceString: "预设处理",
+						placement: [ST_REGEX_PLACEMENT.userInput],
+						promptOnly: true,
+					},
+				],
+			},
+		});
+		const cardRewriter = installPlugin(
+			createStCardSandboxPluginFactory(),
+			store,
+			"story-1",
+		).rewriters.get(90);
+		const presetRewriter = installPlugin(
+			createStPresetPluginFactory(),
+			store,
+			"story-1",
+		).rewriters.get(100);
+		if (cardRewriter === undefined || presetRewriter === undefined) {
+			throw new Error("提示词正则改写器缺失");
+		}
+		const cardResult = cardRewriter(
+			compiledIR([{ nodeId: "u1", role: "user", content: "SECRET" }]),
+		);
+		expect(cardResult.messages.map((message) => message.content)).toEqual([
+			"角色定义",
+			"公开内容",
+		]);
+		const finalIR = createCompiledTurnIR({
+			coldPrefix: [{ role: "system", content: "角色定义" }],
+			historyBlocks: cardResult.messages
+				.filter((message) => message.role !== "system")
+				.map((message, index) => ({
+					nodeId: `n${index}`,
+					role: message.role === "user" ? "user" : "assistant",
+					content: message.content,
+				})),
+			hotSuffix: [],
+		});
+		const finalResult = presetRewriter(finalIR);
+		expect(finalResult.messages.map((message) => message.content)).toEqual([
+			"角色定义",
+			"预设处理",
+		]);
+		expect(store.getNode("u1")?.raw).toBe("SECRET");
+	});
+	it("卡片提示词正则遵守 markdownOnly、disabled、placement 与深度范围", () => {
+		const store = openStore();
+		store.setStoryValue("story-1", ST_CARD_ASSETS_KV_KEY, {
+			regexScripts: [
+				regexScript({
+					id: "card-user",
+					findRegex: "/SECRET/g",
+					replaceString: "用户公开",
+					placement: [ST_REGEX_PLACEMENT.userInput],
+					promptOnly: false,
+				}),
+				regexScript({
+					id: "card-markdown",
+					findRegex: "/用户公开/g",
+					replaceString: "显示专用",
+					markdownOnly: true,
+					promptOnly: false,
+				}),
+				regexScript({
+					id: "card-disabled",
+					findRegex: "/用户公开/g",
+					replaceString: "停用规则",
+					disabled: true,
+					promptOnly: false,
+				}),
+				regexScript({
+					id: "card-assistant",
+					findRegex: "/SECRET/g",
+					replaceString: "助手公开",
+					placement: [ST_REGEX_PLACEMENT.aiOutput],
+					promptOnly: false,
+				}),
+				regexScript({
+					id: "card-latest",
+					findRegex: "/助手公开/g",
+					replaceString: "最新助手",
+					placement: [ST_REGEX_PLACEMENT.aiOutput],
+					maxDepth: 0,
+					promptOnly: false,
+				}),
+			].map((script) => ({
+				...script,
+				trimStrings: [...script.trimStrings],
+				placement: [...script.placement],
+			})),
+		});
+		const rewriter = installPlugin(
+			createStCardSandboxPluginFactory(),
+			store,
+			"story-1",
+		).rewriters.get(90);
+		if (rewriter === undefined) throw new Error("卡片提示词改写器缺失");
+		const result = rewriter(
+			compiledIR([
+				{ nodeId: "u1", role: "user", content: "SECRET" },
+				{ nodeId: "a1", role: "assistant", content: "SECRET" },
+			]),
+		);
+		expect(result.messages.map((message) => message.content)).toEqual([
+			"角色定义",
+			"用户公开",
+			"最新助手",
+		]);
+	});
 	it("未启用 compat.st-preset 时，卡片 promptOnly 正则仍作用于发送上下文", () => {
 		const store = openStore();
 		store.appendNode({

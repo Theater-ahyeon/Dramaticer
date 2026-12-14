@@ -34,6 +34,7 @@ import {
 import { type StCardMapping, mapCharacterCard } from "../st-content/card.js";
 import { archiveCardPromptFields } from "../subplugins/st-ejs-plugin.js";
 import type { StWorldInfo } from "../world-info.js";
+import { applyCardRegexesToCharacterPrompt } from "./card-prompt.js";
 import { renderCharacterPrompt } from "./character.js";
 
 export interface ImportCardContentOptions {
@@ -201,9 +202,13 @@ export async function createChatProviders(
 	store: StoryStore,
 	options: CreateChatProvidersOptions,
 ): Promise<ContextSlotProviders> {
+	const characterPrompt = applyCardRegexesToCharacterPrompt(
+		options.card,
+		renderCharacterPrompt(options.card),
+	);
 	const slots = await createStandardChatSlots({
 		store,
-		characterPrompt: renderCharacterPrompt(options.card),
+		characterPrompt,
 		embedder: options.embedder,
 		reranker: options.reranker,
 		historyBlockPolicy: options.historyBlockPolicy,

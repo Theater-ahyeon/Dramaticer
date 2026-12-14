@@ -10,70 +10,22 @@ import {
 	createTokenEstimator,
 	serializeCompiledTurnIR,
 } from "@dramaticer/core";
-import type { StRegexScript } from "../preset.js";
-import {
-	applyStRegexScripts,
-	resolveStPromptRegexPlacement,
-} from "../st-content/regex.js";
 import {
 	type SandboxPromptPlan,
 	type SandboxPromptPlanItem,
 	readLazySandboxPromptPlan,
 } from "../st-renderer/config.js";
+import { applyCardPromptRegexesToIR } from "./card-prompt-regex.js";
 import { readArchivedCardRegexScripts } from "./importer.js";
 import { registerStCardEjsSlotIfLeader } from "./st-ejs-plugin.js";
 import { createStStoryMacroRuntime } from "./story-macros.js";
 
 export const ST_CARD_SANDBOX_PLUGIN_ID = "compat.st-card-sandbox";
 
-export function applyCardPromptRegexesToIR(
-	baseIR: CompiledTurnIR,
-	scripts: readonly StRegexScript[],
-	options: {
-		readonly characterName?: string | null;
-		readonly substitute?: Parameters<
-			typeof applyStRegexScripts
-		>[2]["substitute"];
-	},
-): TransportRewriterResult {
-	const promptScripts = scripts.filter(
-		(script) => script.promptOnly && !script.disabled && !script.markdownOnly,
-	);
-	const baseMessages = serializeCompiledTurnIR(baseIR);
-	if (promptScripts.length === 0) {
-		return {
-			messages: baseMessages,
-			degraded: baseIR.cache.degraded,
-			degradationReason:
-				baseIR.cache.degradationReason ?? "无角色卡 promptOnly 正则",
-			breakFloor: baseIR.cache.breakFloor,
-		};
-	}
-	let changed = false;
-	const messages = baseMessages.map((message, index) => {
-		const placement = resolveStPromptRegexPlacement(message.role);
-		if (placement === null) return message;
-		const content = applyStRegexScripts(message.content, placement, {
-			scripts: promptScripts,
-			isPrompt: true,
-			depth: baseMessages.length - 1 - index,
-			characterName: options.characterName ?? undefined,
-			substitute: options.substitute,
-		});
-		if (content === message.content) return message;
-		changed = true;
-		return { ...message, content };
-	});
-	return {
-		messages: changed ? Object.freeze(messages) : baseMessages,
-		degraded: changed || baseIR.cache.degraded,
-		degradationReason: changed
-			? "compat.st-card-sandbox: 应用角色卡 promptOnly 正则"
-			: (baseIR.cache.degradationReason ??
-				"角色卡 promptOnly 正则未改变上下文"),
-		breakFloor: changed ? 1 : baseIR.cache.breakFloor,
-	};
-}
+export {
+	applyCardPromptRegexesToIR,
+	applyCardPromptRegexesToMessages,
+} from "./card-prompt-regex.js";
 
 /**
  * 将故事级沙箱临时注入池条目按位置与深度安全编入 CompiledTurnIR：
@@ -224,15 +176,13 @@ export function createStCardSandboxPluginFactory(): StoryExtensionPluginFactory<
 				pluginId: ST_CARD_SANDBOX_PLUGIN_ID,
 				order: 90,
 				rewriter(baseIR) {
-					const scripts = readArchivedCardRegexScripts(store, storyId).filter(
-						(script) => script.promptOnly,
-					);
+					const scripts = readArchivedCardRegexScripts(store, storyId);
 					if (scripts.length === 0) {
 						return {
 							messages: serializeCompiledTurnIR(baseIR),
 							degraded: baseIR.cache.degraded,
 							degradationReason:
-								baseIR.cache.degradationReason ?? "无角色卡 promptOnly 正则",
+								baseIR.cache.degradationReason ?? "无角色卡提示词正则",
 							breakFloor: baseIR.cache.breakFloor,
 						};
 					}
