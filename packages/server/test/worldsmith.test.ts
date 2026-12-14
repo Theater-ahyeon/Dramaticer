@@ -52,6 +52,7 @@ function fakeConfig(modelId = "fake-worldsmith"): LlmChannelsConfig {
 					maxRetries: 0,
 					retryBaseDelayMs: 0,
 					timeoutMs: 1_000,
+					cacheRetention: "none",
 				},
 			],
 		]),
@@ -74,6 +75,7 @@ function fakeConfig(modelId = "fake-worldsmith"): LlmChannelsConfig {
 		]),
 		roles: new Map(),
 		embeddings: new Map(),
+		reranker: null,
 	};
 }
 
@@ -134,9 +136,9 @@ class ScriptedClient implements LlmStreamingClient {
 			continuation: null,
 		};
 		let pos = 0;
-		return {
+		const stream: LlmStream & AsyncIterator<LlmStreamEvent> = {
 			[Symbol.asyncIterator]() {
-				return this;
+				return stream;
 			},
 			async next(): Promise<IteratorResult<LlmStreamEvent>> {
 				const signal = request.signal;
@@ -162,6 +164,7 @@ class ScriptedClient implements LlmStreamingClient {
 				return result;
 			},
 		};
+		return stream;
 	}
 }
 

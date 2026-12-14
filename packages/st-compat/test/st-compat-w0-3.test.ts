@@ -182,7 +182,7 @@ describe("W0-3 显示正则与故事宏", () => {
 		expect(result.applied).toBe(true);
 	});
 
-	it("maxDepth: 0 只渲染最新楼层，placement 过滤与故事宏同时生效", () => {
+	it("maxDepth: 0 只渲染最新楼层，placement 过滤与故事宏同时生效", async () => {
 		const store = openStore();
 		store.appendNode({
 			id: "old",
@@ -252,7 +252,7 @@ describe("W0-3 显示正则与故事宏", () => {
 				state: null,
 			}),
 		).toBeNull();
-		const rendered = renderer.render({
+		const rendered = await renderer.render({
 			nodeId: "head",
 			raw: "<stat>{{user}}/{{getvar::hp}}</stat>",
 			blocks: [],
@@ -589,8 +589,15 @@ describe("W0-3 卡片 promptOnly 独立接线", () => {
 			raw: "SECRET",
 		});
 		store.setHead("story-1", "u1");
+		const regex = regexScript({ replaceString: "{{user}} 的公开内容" });
 		store.setStoryValue("story-1", ST_CARD_ASSETS_KV_KEY, {
-			regexScripts: [regexScript({ replaceString: "{{user}} 的公开内容" })],
+			regexScripts: [
+				{
+					...regex,
+					trimStrings: [...regex.trimStrings],
+					placement: [...regex.placement],
+				},
+			],
 		});
 		const plugin = installPlugin(
 			createStCardSandboxPluginFactory(),

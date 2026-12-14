@@ -2,6 +2,7 @@ import Database from "better-sqlite3";
 import { describe, expect, it } from "vitest";
 import {
 	CONTEXT_PACK_VERSION,
+	type ContextPackPayload,
 	type ContextSlotContent,
 	type ContextSlotProvider,
 	type ContextSlotRequest,
@@ -418,7 +419,7 @@ describe("上下文包存储", () => {
 		expect(store.getSchemaVersion()).toBe(LATEST_SCHEMA_VERSION);
 
 		const payload = {
-			version: CONTEXT_PACK_VERSION as const,
+			version: CONTEXT_PACK_VERSION,
 			fingerprint: "abc",
 			assembled: {
 				messages: [{ role: "system" as const, content: "旧内容" }],
@@ -436,7 +437,7 @@ describe("上下文包存储", () => {
 				retrievalNodeIds: [],
 				ledgerSnapshot: { nodeId: "u1", diffCount: 0 },
 			},
-		};
+		} satisfies ContextPackPayload;
 		store.saveContextPack({
 			nodeId: "u1",
 			storyId: "s1",

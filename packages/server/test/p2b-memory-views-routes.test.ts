@@ -37,7 +37,7 @@ describe("Phase 2b：零 LLM 记忆派生视图路由与 SQLite app_kv 全局插
 		);
 		const started = await startServer({
 			dbPath: join(dir, "story.db"),
-			webRoot: null,
+			webRoot: join(dir, "web"),
 			port: 0,
 			host: "127.0.0.1",
 			password: null,
@@ -113,7 +113,6 @@ describe("Phase 2b：零 LLM 记忆派生视图路由与 SQLite app_kv 全局插
 				text: "林疏与陈墨在钟楼汇合",
 				participants: ["林疏", "陈墨"],
 				importance: 0.7,
-				epistemic: "public",
 				knowers: ["林疏", "陈墨"],
 			},
 			{
@@ -124,7 +123,6 @@ describe("Phase 2b：零 LLM 记忆派生视图路由与 SQLite app_kv 全局插
 				text: "真钥匙藏在林疏袖口",
 				participants: ["林疏"],
 				importance: 0.9,
-				epistemic: "restricted",
 				knowers: ["林疏"],
 			},
 		]);

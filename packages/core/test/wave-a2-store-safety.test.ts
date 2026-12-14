@@ -328,7 +328,6 @@ describe("Wave A2 Core：写方法穷举缓存失效、同步 withReadScope 守�
 					{
 						entityId: entity.id,
 						progress: "进一步靠近码头",
-						importance: 0.7,
 					},
 				],
 			}),
@@ -517,7 +516,7 @@ describe("Wave A2 Core：写方法穷举缓存失效、同步 withReadScope 守�
 			role: "user",
 			raw: "我去钟楼看看。",
 		});
-		const missing = store.listChunksMissingVectors(a1.id, 10);
+		const missing = store.listChunksMissingVectors(a1.id);
 		expect(missing.length).toBeGreaterThan(0);
 		const vec = new Array<number>(1024).fill(0);
 		vec[0] = 1;
@@ -536,7 +535,7 @@ describe("Wave A2 Core：写方法穷举缓存失效、同步 withReadScope 守�
 			query: "齿轮声",
 			beforeNodeId: u1.id,
 			embedder: {
-				modelId: "test-embed",
+				model: "test-embed",
 				dimensions: 1024,
 				async embed() {
 					return [vec];

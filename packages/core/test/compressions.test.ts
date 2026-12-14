@@ -146,7 +146,7 @@ describe("八段压缩解析", () => {
 	});
 
 	it("缺键、未知键、非字符串与空正文都指出字段", () => {
-		const missing = sections() as Record<string, string>;
+		const missing = sections() as Record<string, string | undefined>;
 		missing.用户意志 = undefined;
 		expect(() => parseCompressionSections(JSON.stringify(missing))).toThrow(
 			/用户意志/,
@@ -279,7 +279,7 @@ describe("八段压缩存储", () => {
 			}),
 		).toThrow("压缩级别不合法");
 
-		const broken = sections() as Record<string, string>;
+		const broken = sections() as Record<string, string | undefined>;
 		broken.当前情况 = undefined;
 		expect(() =>
 			store.insertChapterCompression({
@@ -413,7 +413,7 @@ describe("章节压缩任务", () => {
 			chapterSize: 2,
 			mainlineSize: 100,
 		});
-		const broken = sections() as Record<string, string>;
+		const broken = sections() as Record<string, string | undefined>;
 		broken.伏笔与约定 = undefined;
 		const { client } = scriptedClient([JSON.stringify(broken)]);
 

@@ -6,6 +6,7 @@ import {
 	CHECKPOINTS_KV_KEY,
 	CasConflictError,
 	type CompiledAttachmentRef,
+	type CompiledPromptMessage,
 	ESTIMATED_TOKENS_PER_IMAGE_ATTACHMENT,
 	LATEST_SCHEMA_VERSION,
 	type LlmMessage,
@@ -483,7 +484,7 @@ describe("W2-C 子树克隆、/hide 过滤与事件溯源撤销", () => {
 		).toHaveLength(1);
 	});
 
-	it("/hide 标记的楼层从 historyBlocks 中剔除、计 0 token，且使 packKey 变化", () => {
+	it("/hide 标记的楼层从 historyBlocks 中剔除、计 0 token，且使 packKey 变化", async () => {
 		const store = StoryStore.open(makeTempDb("dramaticer-hide-"));
 		onTestFinished(() => store.close());
 
@@ -512,13 +513,15 @@ describe("W2-C 子树克隆、/hide 过滤与事件溯源撤销", () => {
 
 		const provider = createHistorySlotProvider(store);
 		const keyBefore = provider.packKey;
-		const before = provider.provide({
+		const before = await provider.provide({
 			storyId: "s-hide",
 			nodeId: n3.id,
 			slot: "history",
+			switches: {},
+			state: undefined,
 			budgetTokens: 4000,
 		});
-		expect(before.historyBlocks?.length).toBe(3);
+		expect(before?.historyBlocks?.length).toBe(3);
 
 		const headRevBefore = store.getHeadState("s-hide").headRevision;
 		const flagRes = store.setNodeFlags("s-hide", n2.id, {
@@ -529,21 +532,25 @@ describe("W2-C 子树克隆、/hide 过滤与事件溯源撤销", () => {
 
 		const keyAfter = provider.packKey;
 		expect(keyAfter).not.toBe(keyBefore);
-		const after = provider.provide({
+		const after = await provider.provide({
 			storyId: "s-hide",
 			nodeId: n3.id,
 			slot: "history",
+			switches: {},
+			state: undefined,
 			budgetTokens: 4000,
 		});
 		const estimator = createTokenEstimator();
-		const totalTokens = (blocks: typeof before.historyBlocks): number =>
+		const totalTokens = (
+			blocks: NonNullable<typeof before>["historyBlocks"],
+		): number =>
 			(blocks ?? []).reduce((sum, b) => sum + estimator(b.content), 0);
-		expect(after.historyBlocks?.length).toBe(2);
+		expect(after?.historyBlocks?.length).toBe(2);
 		expect(
-			after.historyBlocks?.some((b) => b.content.includes("秘密楼层")),
+			after?.historyBlocks?.some((b) => b.content.includes("秘密楼层")),
 		).toBe(false);
-		expect(totalTokens(after.historyBlocks)).toBeLessThan(
-			totalTokens(before.historyBlocks),
+		expect(totalTokens(after?.historyBlocks)).toBeLessThan(
+			totalTokens(before?.historyBlocks),
 		);
 	});
 
@@ -673,11 +680,11 @@ describe("W2-C G4 多模态前缀哈希、GenerationParams 白名单与 PiLlmCha
 			filename: "map-b.png",
 		};
 		const longSystem = "系统设定".repeat(9000);
-		const baseMessages: LlmMessage[] = [
+		const baseMessages: CompiledPromptMessage[] = [
 			{ role: "system", content: longSystem },
 			{ role: "user", content: "观察这张图", attachments: [attA] },
 		];
-		const altMessages: LlmMessage[] = [
+		const altMessages: CompiledPromptMessage[] = [
 			{ role: "system", content: longSystem },
 			{ role: "user", content: "观察这张图", attachments: [attB] },
 		];
@@ -689,27 +696,26 @@ describe("W2-C G4 多模态前缀哈希、GenerationParams 白名单与 PiLlmCha
 					kind: "floor",
 					role: "user",
 					nodeId: "n1",
-					floorNumber: 1,
 					content: "观察这张图",
-					tokens: 10,
 					attachments: [attA],
 				},
 			],
 			hotSuffix: [],
 			assistantPrefill: null,
-			mode: "native",
-			zoneTokens: {
-				coldPrefix: 10,
-				historyWindow: 10,
-				hotSuffix: 0,
-				total: 20,
+			cache: {
+				zoneTokens: {
+					coldPrefix: 10,
+					chapterArchives: 0,
+					historyBlocks: 10,
+					hotSuffix: 0,
+					contract: 0,
+				},
 			},
-			budgetTokens: 8000,
 		});
 		const serializedA = serializeCompiledTurnIR(irA);
 		const userMsgA = serializedA.find((m) => m.role === "user");
 		expect(typeof userMsgA?.content).toBe("string");
-		expect(userMsgA?.attachments).toEqual([attA]);
+		expect(userMsgA).toMatchObject({ attachments: [attA] });
 
 		const zonesA = computePrefixZones(baseMessages, [], []);
 		const zonesB = computePrefixZones(altMessages, [], []);

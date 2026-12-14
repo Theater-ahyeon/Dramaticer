@@ -255,7 +255,10 @@ describe("卡片工坊工具", () => {
 			structuredOutput: "text-tags",
 		});
 		await run(tool, {
-			template: { templateId: "missing-template", template },
+			template: {
+				templateId: "missing-template",
+				template: JSON.parse(JSON.stringify(template)) as JsonObject,
+			},
 			summary: "更新模板",
 		});
 		const templateAction = store
@@ -273,7 +276,9 @@ describe("卡片工坊工具", () => {
 		await expect(
 			run(tool, {
 				card: { persona: "旅人" },
-				template: { template },
+				template: {
+					template: JSON.parse(JSON.stringify(template)) as JsonObject,
+				},
 				summary: "两个都给",
 			}),
 		).rejects.toThrow("只能给一个");

@@ -400,10 +400,16 @@ describe("零私有数据「一键体验示例故事」（createDemoStory，0-LL
 		);
 		expect(panels).toHaveLength(1);
 		expect(panels[0]?.sections.length).toBeGreaterThanOrEqual(3);
-		const allWidgetItems = panels[0]?.sections.flatMap((sec) =>
-			sec.widgets.flatMap((w) => w.items),
+		const allWidgetItemCount = panels[0]?.sections.reduce(
+			(total, section) =>
+				total +
+				section.widgets.reduce(
+					(sectionTotal, widget) => sectionTotal + widget.items.length,
+					0,
+				),
+			0,
 		);
-		expect(allWidgetItems?.length).toBeGreaterThanOrEqual(10);
+		expect(allWidgetItemCount).toBeGreaterThanOrEqual(10);
 
 		// 示范 Trace 让上下文检视器与故事缓存观测立即可看，但不污染全局真实用量统计
 		const breakdown = readContextBreakdown(store, created.headNodeId);

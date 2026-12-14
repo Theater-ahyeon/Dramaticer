@@ -77,6 +77,7 @@ function fakeChannelsConfig(): LlmChannelsConfig {
 					maxRetries: 0,
 					retryBaseDelayMs: 0,
 					timeoutMs: 2_000,
+					cacheRetention: "none",
 				},
 			],
 		]),
@@ -96,8 +97,11 @@ function fakeChannelsConfig(): LlmChannelsConfig {
 				},
 			],
 		]),
-		roles: new Map([["writer", "main"]]),
+		roles: new Map<"writer" | "settler" | "planner" | "judge", string>([
+			["writer", "main"],
+		]),
 		embeddings: new Map(),
+		reranker: null,
 	};
 }
 
@@ -131,19 +135,28 @@ class ControllableClient implements LlmStreamingClient {
 		if (this.gate !== null) await this.gate;
 		return {
 			text: "新落成的回响。",
-			reasoning: null,
-			usage: USAGE,
-			model: "fake-model",
+			reasoning: "",
+			toolCalls: [],
 			finishReason: "stop",
+			stopReason: "stop",
+			model: "fake-model",
+			channel: "fake",
+			usage: USAGE,
+			raw: null,
+			cached: false,
+			attempts: 1,
+			rounds: 1,
+			truncation: null,
+			continuation: null,
 		};
 	}
 
 	stream(request: LlmRequest): LlmStream {
 		let done = false;
 		const resultPromise = this.complete(request);
-		return {
+		const stream: LlmStream & AsyncIterator<LlmStreamEvent> = {
 			[Symbol.asyncIterator]() {
-				return this;
+				return stream;
 			},
 			async next(): Promise<IteratorResult<LlmStreamEvent>> {
 				if (done) return { done: true, value: undefined };
@@ -155,6 +168,7 @@ class ControllableClient implements LlmStreamingClient {
 				return resultPromise;
 			},
 		};
+		return stream;
 	}
 }
 
@@ -200,7 +214,7 @@ async function startBackupTestServer(opts?: {
 		channels: {
 			load: async () => fakeChannelsConfig(),
 			createClient: () => client,
-			createBackgroundRegistry: () => createBackgroundJobRegistry([]),
+			createBackgroundRegistry: () => createBackgroundJobRegistry({}),
 		},
 	});
 	onTestFinished(() => server.close());

@@ -364,7 +364,10 @@ describe("re2js + QuickJS-WASM 45ms 正则引擎：全量等价性与 10 组 ReD
 		expect(tryCompileRe2Js(/^line2$/m, "line1\r\nline2\r\n")).toBeNull();
 		expect(tryCompileRe2Js(/^line2$/m, "line1\nline2\n")).not.toBeNull();
 		expect(tryCompileRe2Js(/foo/y, "foo")).toBeNull();
-		expect(tryCompileRe2Js(/[a-z]/v, "abc")).toBeNull();
+		const unicodeSetsFlag: string = "v";
+		expect(
+			tryCompileRe2Js(new RegExp("[a-z]", unicodeSetsFlag), "abc"),
+		).toBeNull();
 	});
 
 	it("10 组指数回溯 ReDoS 攻击全部 <= 50ms 线性完结或中断熔断", () => {

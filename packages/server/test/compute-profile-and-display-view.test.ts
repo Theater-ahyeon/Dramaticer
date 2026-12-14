@@ -84,12 +84,9 @@ async function startNextRoutesServer(store: StoryStore): Promise<{
 		assistantRuntime: null,
 		assistantRuns: new AssistantRunCoordinator(),
 		assistantCompactions: new AssistantCompactionCoordinator(),
-		loadDocsIndex: async () => ({
-			version: 1,
-			root: "",
-			generatedAt: "",
-			documents: [],
-		}),
+		loadDocsIndex: async () => {
+			throw new Error("unused in test");
+		},
 		assistantSearch: null,
 		turns: new TurnCoordinator(),
 		runs: new TurnRunRegistry(),

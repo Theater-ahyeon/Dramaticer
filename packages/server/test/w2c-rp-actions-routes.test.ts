@@ -38,6 +38,7 @@ function fakeChannelsConfig(): LlmChannelsConfig {
 					maxRetries: 0,
 					retryBaseDelayMs: 0,
 					timeoutMs: 2_000,
+					cacheRetention: "none",
 				},
 			],
 		]),
@@ -57,13 +58,14 @@ function fakeChannelsConfig(): LlmChannelsConfig {
 				},
 			],
 		]),
-		roles: new Map([
+		roles: new Map<"writer" | "settler" | "planner" | "judge", string>([
 			["writer", "main"],
 			["settler", "main"],
 			["planner", "main"],
 			["judge", "main"],
 		]),
 		embeddings: new Map(),
+		reranker: null,
 	};
 }
 

@@ -9,6 +9,7 @@ import {
 	ruleResultLedgerPath,
 	validateLedgerDiff,
 } from "../src/index.js";
+import type { SettlementWindow } from "../src/ledger/settle-prompt.js";
 import { openTempStore } from "./temp-store.js";
 
 function rule(overrides: Record<string, unknown> = {}) {
@@ -27,9 +28,9 @@ function parseOne(overrides: Record<string, unknown> = {}) {
 	return declaration;
 }
 
-function requireWindow(value: unknown) {
-	if (value === null || value === undefined) throw new Error("没有结算窗口");
-	return value as NonNullable<typeof value>;
+function requireWindow(value: SettlementWindow | null): SettlementWindow {
+	if (value === null) throw new Error("没有结算窗口");
+	return value;
 }
 
 function seedStory(store: StoryStore): void {

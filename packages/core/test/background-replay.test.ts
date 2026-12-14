@@ -862,7 +862,7 @@ describe("P1a/06：后台确定性重算与从节点重放（ADD-only 代次隔�
 			startNodeId: n1,
 			client: okClient,
 		});
-		expect(mainReplay.staleBranchHeadIds.sort()).toEqual([aB1, b1].sort());
+		expect([...mainReplay.staleBranchHeadIds].sort()).toEqual([aB1, b1].sort());
 
 		const mainHealth = readBackgroundHealth(store, "s1");
 		const mainEntryB1 = mainHealth.staleBranches.find(

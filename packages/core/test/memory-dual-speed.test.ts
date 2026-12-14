@@ -96,7 +96,7 @@ describe("Track B-Fast（0-LLM 预筛、floor_facts 与禁写每楼情绪弧）"
 					fact: "密室钥匙藏在银怀表夹层里",
 					knownBy: [lin.id],
 					mistakenBeliefs: {},
-					unlockWhen: null,
+					unlockWhen: undefined,
 				},
 			],
 		});
@@ -938,7 +938,7 @@ describe("Track B-Deep（scene_review、强模型路由、WorldCodexUowPort 与 
 					fact: "书架后藏着暗门密道",
 					knownBy: [lin.id],
 					mistakenBeliefs: {},
-					unlockWhen: null,
+					unlockWhen: undefined,
 				},
 			],
 		});

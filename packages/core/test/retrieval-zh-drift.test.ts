@@ -142,7 +142,7 @@ describe("2 字中文 FTS5 召回（chunks_fts_bigram）、向量模型漂移守
 		const advanced = store.requeueStaleEmbeddingsJobs("s1", 1);
 		expect(advanced).toBe(1);
 		const allPending = store
-			.listBackgroundJobs({ storyId: "s1", kind: EMBEDDINGS_JOB_KIND })
+			.listBackgroundJobs({ storyId: "s1", kinds: [EMBEDDINGS_JOB_KIND] })
 			.filter((j) => j.status === "pending");
 		expect(allPending.map((j) => j.nodeId)).toEqual(["n2", "n3"]);
 	});
@@ -171,7 +171,6 @@ describe("2 字中文 FTS5 召回（chunks_fts_bigram）、向量模型漂移守
 				keywords: ["作者注", "系统说明"],
 				content: "这是一段噪声设定。",
 				constant: false,
-				order: 0,
 				source: "lore-ooc",
 			},
 			{
@@ -180,7 +179,6 @@ describe("2 字中文 FTS5 召回（chunks_fts_bigram）、向量模型漂移守
 				keywords: ["钥匙"],
 				content: "银质钥匙可打开地下室。",
 				constant: false,
-				order: 1,
 				source: "lore-key",
 			},
 		]);

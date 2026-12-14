@@ -108,9 +108,15 @@ describe("$meta 与变量结构", () => {
 		if (role?.type !== "object") throw new Error("角色 不是对象结构");
 		expect(role.extensible).toBe(true);
 		expect(role.properties.名字?.required).toBe(true);
-		expect(role.properties.属性?.extensible).toBe(false);
-		expect(state.schema.properties.清单?.extensible).toBe(true);
-		expect(state.schema.properties.记忆?.template).toEqual(["重要记忆"]);
+		const attributes = role.properties.属性;
+		if (attributes?.type !== "object") throw new Error("属性不是对象结构");
+		expect(attributes.extensible).toBe(false);
+		const inventory = state.schema.properties.清单;
+		if (inventory?.type !== "array") throw new Error("清单不是数组结构");
+		expect(inventory.extensible).toBe(true);
+		const memory = state.schema.properties.记忆;
+		if (memory?.type !== "array") throw new Error("记忆不是数组结构");
+		expect(memory.template).toEqual(["重要记忆"]);
 	});
 
 	it("recursiveExtensible 向子孙传递，显式关闭会截断", () => {
@@ -127,7 +133,9 @@ describe("$meta 与变量结构", () => {
 		if (second?.type !== "object") throw new Error("乙 不是对象结构");
 		expect(first.extensible).toBe(true);
 		expect(second.extensible).toBe(true);
-		expect(first.properties.丙?.extensible).toBe(false);
+		const third = first.properties.丙;
+		if (third?.type !== "object") throw new Error("丙不是对象结构");
+		expect(third.extensible).toBe(false);
 	});
 
 	it("可以从已保存的 schema 读回校验规则", () => {

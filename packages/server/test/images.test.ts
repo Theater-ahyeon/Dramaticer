@@ -23,6 +23,7 @@ import {
 	type StoryTagLibraryView,
 	type StoryVisualProfileGenerateResult,
 	type StoryVisualProfilesView,
+	emptyVisualSlotGrid,
 } from "@dramaticer/protocol";
 import { visualStageStore } from "@dramaticer/visual-stage";
 import { describe, expect, it, onTestFinished } from "vitest";
@@ -137,9 +138,15 @@ async function enableVisualStage(
 	expect(response.status).toBe(200);
 }
 
-async function errorOf(response: Response): Promise<ApiErrorResponse["error"]> {
+async function errorOf(response: Response): Promise<
+	ApiErrorResponse["error"] & {
+		readonly details?: { readonly path?: string };
+	}
+> {
 	const body = (await response.json()) as ApiErrorResponse;
-	return body.error;
+	return body.error as ApiErrorResponse["error"] & {
+		readonly details?: { readonly path?: string };
+	};
 }
 
 function insertImageRow(
@@ -492,6 +499,8 @@ describe("生图接口", () => {
 					negative: ["眼镜"],
 					seed: 42,
 					backends: {},
+					locked: false,
+					slots: emptyVisualSlotGrid(),
 				},
 			],
 		});
@@ -567,6 +576,8 @@ describe("生图接口", () => {
 					negative: [],
 					seed: null,
 					backends: {},
+					locked: false,
+					slots: emptyVisualSlotGrid(),
 				},
 			],
 		});
@@ -1143,8 +1154,10 @@ describe("生图接口", () => {
 
 		running.store.updateStorySettings("s1", {
 			imageConfig: {
-				...(running.store.getStorySettings("s1").imageConfig ??
-					DEFAULT_IMAGE_CONFIG),
+				...(running.store.getStorySettings("s1").imageConfig ?? {
+					...DEFAULT_IMAGE_CONFIG,
+					replacementRules: [],
+				}),
 				mode: "off",
 			},
 		});
@@ -1157,8 +1170,10 @@ describe("生图接口", () => {
 
 		running.store.updateStorySettings("s1", {
 			imageConfig: {
-				...(running.store.getStorySettings("s1").imageConfig ??
-					DEFAULT_IMAGE_CONFIG),
+				...(running.store.getStorySettings("s1").imageConfig ?? {
+					...DEFAULT_IMAGE_CONFIG,
+					replacementRules: [],
+				}),
 				mode: "manual",
 				workflowId: "",
 			},

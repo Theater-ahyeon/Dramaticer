@@ -73,7 +73,10 @@ describe("故事级插件状态", () => {
 		store.createStory({ id: "s1", title: "山门" });
 		store.createStory({ id: "s2", title: "海港" });
 		store.updateStorySettings("s1", {
-			pluginOverrides: { switches: { "slot.summary": false } },
+			pluginOverrides: {
+				config: {},
+				switches: { "slot.summary": false },
+			},
 		});
 		expect(store.getStorySettings("s1").pluginOverrides).toEqual({
 			config: {},

@@ -3,12 +3,16 @@ import {
 	DEEP_ONLY_READ_TOOLS,
 	READ_TOOLS,
 	type ReadToolContext,
+	type StoryStore,
 	executeReadTool,
 	validateReadToolArguments,
 } from "../src/index.js";
 import { openTempStore } from "./temp-store.js";
 
-function seedStory(): { contextOf: (nodeId: string) => ReadToolContext } {
+function seedStory(): {
+	store: StoryStore;
+	contextOf: (nodeId: string) => ReadToolContext;
+} {
 	const { store } = openTempStore();
 	store.createStory({ id: "s1", title: "读取工具" });
 	store.appendNode({

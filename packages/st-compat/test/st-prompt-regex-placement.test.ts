@@ -17,7 +17,7 @@ function makeRegexScript(
 ): StRegexScript {
 	return {
 		id: overrides.id ?? "rule-1",
-		name: overrides.name ?? "rule-1",
+		scriptName: overrides.scriptName ?? "rule-1",
 		findRegex: overrides.findRegex,
 		replaceString: overrides.replaceString ?? "CORRUPTED",
 		trimStrings: overrides.trimStrings ?? [],
@@ -29,6 +29,7 @@ function makeRegexScript(
 		substituteRegex: overrides.substituteRegex ?? 0,
 		minDepth: overrides.minDepth ?? null,
 		maxDepth: overrides.maxDepth ?? null,
+		raw: {},
 	};
 }
 

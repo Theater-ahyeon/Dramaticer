@@ -20,6 +20,7 @@ describe("Google Vertex AI 凭证上传与渠道视图脱敏", () => {
 		const envFile = path.join(dir, ".env");
 		const server = await startServer({
 			dbPath: ":memory:",
+			webRoot: dir,
 			host: "127.0.0.1",
 			port: 0,
 			password: null,

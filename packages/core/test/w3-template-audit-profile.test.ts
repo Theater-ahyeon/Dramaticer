@@ -40,6 +40,11 @@ function createFakeClient(replyText: string): {
 				model: "fake-audit-model",
 				channel: "fake",
 				attempts: 1,
+				raw: null,
+				cached: false,
+				rounds: 1,
+				truncation: null,
+				continuation: null,
 				usage: {
 					promptTokens: 50,
 					completionTokens: 40,

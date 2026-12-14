@@ -241,7 +241,7 @@ describe("p0a-kernel/07：双水位块状滚动预热与路径哈希守卫", () 
 					computeAncestorPathHash(path.slice(0, endIdx + 1)),
 				);
 				// 记录当前冷前缀（含 character + lore_constant）及预热前后的冷区字节
-				coldHashBeforePrewarm = turn.trace.cache.prefixZones?.coldHash ?? "";
+				coldHashBeforePrewarm = turn.trace.cache?.prefixZones?.coldHash ?? "";
 				// 再跑一轮仍在 72%..85% 之间（短输入），冷区与 archives 保持零变更
 				sit.current = i + 100;
 				const checkTurn = await runChatTurn({
@@ -256,11 +256,11 @@ describe("p0a-kernel/07：双水位块状滚动预热与路径哈希守卫", () 
 					model: "fake",
 				});
 				coldHashAfterPrewarm =
-					checkTurn.trace.cache.prefixZones?.coldHash ?? "";
+					checkTurn.trace.cache?.prefixZones?.coldHash ?? "";
 				expect(coldHashAfterPrewarm).toBe(coldHashBeforePrewarm);
-				expect(checkTurn.trace.cache.prefixZones?.archiveBlocks).toEqual([]);
-				expect(checkTurn.trace.cache.prefixRebuildReason).toBeNull();
-				expect(checkTurn.trace.cache.prefixStabilityRate).toBe(1);
+				expect(checkTurn.trace.cache?.prefixZones?.archiveBlocks).toEqual([]);
+				expect(checkTurn.trace.cache?.prefixRebuildReason).toBeNull();
+				expect(checkTurn.trace.cache?.prefixStabilityRate).toBe(1);
 				break;
 			}
 		}
@@ -304,20 +304,15 @@ describe("p0a-kernel/07：双水位块状滚动预热与路径哈希守卫", () 
 				model: "fake",
 			});
 
-			if (
-				result.trace.cache.prefixStabilityRate !== null &&
-				result.trace.cache.prefixStabilityRate !== undefined
-			) {
-				rates.push(result.trace.cache.prefixStabilityRate);
+			const stabilityRate = result.trace.cache?.prefixStabilityRate;
+			if (stabilityRate !== null && stabilityRate !== undefined) {
+				rates.push(stabilityRate);
 			}
-			if (
-				i > 1 &&
-				result.trace.cache.prefixRebuildReason !== null &&
-				result.trace.cache.prefixRebuildReason !== undefined
-			) {
-				rebuildReasons.push(result.trace.cache.prefixRebuildReason);
+			const rebuildReason = result.trace.cache?.prefixRebuildReason;
+			if (i > 1 && rebuildReason !== null && rebuildReason !== undefined) {
+				rebuildReasons.push(rebuildReason);
 			}
-			expect(result.trace.cache.cachedTokensRate).not.toBeUndefined();
+			expect(result.trace.cache?.cachedTokensRate).not.toBeUndefined();
 
 			await drainBackgroundJobs({
 				store,

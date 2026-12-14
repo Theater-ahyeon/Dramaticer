@@ -2,7 +2,6 @@ import Database from "better-sqlite3";
 import { describe, expect, it } from "vitest";
 import {
 	CasConflictError,
-	DEFAULT_CONTEXT_TEMPLATE,
 	LATEST_SCHEMA_VERSION,
 	type LlmRequest,
 	type LlmResult,
@@ -299,13 +298,9 @@ describe("Ticket 04 Part A: native.narrative-craft 叙事创作底座", () => {
 				kind: SCENE_ARCHIVE_JOB_KIND,
 				nodeId: r2.node.id,
 				attempts: 0,
-				maxAttempts: 3,
-				priority: 0,
 				status: "running",
-				runAfter: "",
 				createdAt: "",
-				updatedAt: "",
-				error: null,
+				lastError: null,
 				startedAt: null,
 				finishedAt: null,
 			},
@@ -562,7 +557,7 @@ describe("Ticket 04 Part A: native.narrative-craft 叙事创作底座", () => {
 				(s) => s.segmentId === "craft:session-zero",
 			)?.zone,
 		).toBe("coldPrefix");
-		expect(turnRes.trace.cache.zoneTokens?.hotSuffix ?? 0).toBeLessThanOrEqual(
+		expect(turnRes.trace.cache?.zoneTokens?.hotSuffix ?? 0).toBeLessThanOrEqual(
 			800,
 		);
 

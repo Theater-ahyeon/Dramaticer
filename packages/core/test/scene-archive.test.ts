@@ -18,10 +18,25 @@ import { openTempStore } from "./temp-store.js";
 function llmResult(text: string): LlmResult {
 	return {
 		text,
-		usage: { promptTokens: 10, completionTokens: 5, totalTokens: 15 },
+		reasoning: "",
+		toolCalls: [],
+		usage: {
+			promptTokens: 10,
+			completionTokens: 5,
+			totalTokens: 15,
+			reasoningTokens: 0,
+			cachedTokens: 0,
+		},
 		stopReason: "stop",
 		finishReason: "stop",
+		model: "fake-model",
+		channel: "fake-channel",
+		raw: null,
+		cached: false,
 		attempts: 1,
+		rounds: 1,
+		truncation: null,
+		continuation: { text, reasoning: "" },
 	};
 }
 

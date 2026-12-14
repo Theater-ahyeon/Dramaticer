@@ -136,10 +136,7 @@ class ScriptedClient implements LlmStreamingClient {
 			continuation: null,
 		};
 		let index = 0;
-		return {
-			[Symbol.asyncIterator]() {
-				return this;
-			},
+		const iterator: AsyncIterableIterator<LlmStreamEvent> = {
 			async next(): Promise<IteratorResult<LlmStreamEvent>> {
 				if (request.signal?.aborted) throw request.signal.reason;
 				if (index < events.length) {
@@ -148,6 +145,14 @@ class ScriptedClient implements LlmStreamingClient {
 					return { done: false, value: event };
 				}
 				return { done: true, value: undefined };
+			},
+			[Symbol.asyncIterator]() {
+				return this;
+			},
+		};
+		return {
+			[Symbol.asyncIterator]() {
+				return iterator;
 			},
 			async result(): Promise<LlmResult> {
 				return result;

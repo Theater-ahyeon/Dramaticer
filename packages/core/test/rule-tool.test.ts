@@ -168,7 +168,7 @@ function toolResultMessage(
 	const message = messages.find(
 		(item) => item.role === "tool" && item.toolCallId === toolCallId,
 	);
-	if (message === undefined) {
+	if (message === undefined || message.role !== "tool") {
 		throw new Error(`第 ${index + 1} 次请求里没有工具结果 ${toolCallId}`);
 	}
 	return message;

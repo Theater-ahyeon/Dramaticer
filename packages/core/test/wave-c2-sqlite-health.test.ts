@@ -770,7 +770,7 @@ describe("Wave C2: 基准 DDL、INCREMENTAL auto_vacuum、保洁裁剪、分支�
 			const headSpy = vi.spyOn(store, "getPathToHead");
 			const registry = createDefaultBackgroundJobRegistry();
 			const dummyClient: LlmClient = {
-				async call() {
+				async complete() {
 					throw new Error("should not call LLM");
 				},
 			};

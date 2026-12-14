@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+	type JsonObject,
 	type LlmModelProbe,
 	type LlmToolCall,
 	PLOT_NOTE_SCHEMA,
@@ -13,7 +14,7 @@ import {
 
 function toolCall(
 	name: string,
-	args: Record<string, unknown>,
+	args: JsonObject,
 	id = `call-${name}`,
 ): LlmToolCall {
 	return { id, name, arguments: args };
@@ -268,7 +269,7 @@ describe("结构化输出收集", () => {
 			{
 				id: "a",
 				name: "plot_note",
-				arguments: null as unknown as Record<string, unknown>,
+				arguments: null as unknown as JsonObject,
 			},
 		]);
 		expect(result.issues).toEqual([

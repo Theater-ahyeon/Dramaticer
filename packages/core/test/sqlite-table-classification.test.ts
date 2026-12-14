@@ -205,7 +205,9 @@ describe("SQLite 表分类与故事包覆盖", () => {
 			replaceString: " ",
 		});
 
-		const exported = exportStoryPack(source, story.id, {});
+		const exported = exportStoryPack(source, story.id, {
+			imagesMediaDir: mediaDir,
+		});
 		const importedId = importStoryPack(target, exported.zipBytes, {
 			imagesMediaDir: mediaDir,
 		}).storyId;

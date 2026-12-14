@@ -81,7 +81,6 @@ describe("Server ReplayProtocol 并发互斥回归测试", () => {
 					[
 						"settle",
 						{
-							kind: "settle",
 							tier: "gap",
 							enqueue: "confirmed",
 							priority: 100,

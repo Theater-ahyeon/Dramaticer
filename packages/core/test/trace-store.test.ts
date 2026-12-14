@@ -31,6 +31,7 @@ function traceFor(
 			],
 		},
 		llm: {
+			role: "writer",
 			model: "fake-model",
 			channel: "fake-channel",
 			stopReason: "stop",

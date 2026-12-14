@@ -3,6 +3,7 @@ import {
 	type LlmCallOptions,
 	type LlmRequest,
 	type LlmResult,
+	type LlmStreamEvent,
 	type LlmStreamingClient,
 	type LlmToolCall,
 	type StoryStore,
@@ -204,7 +205,7 @@ describe("深回合草稿与提交", () => {
 				const index = requestIndex;
 				requestIndex += 1;
 				if (index === 0) {
-					return createEventStream(async () =>
+					return createEventStream<LlmStreamEvent, LlmResult>(async () =>
 						resultOf({
 							text: "",
 							toolCalls: [draftWrite("w1", "保留的火光草稿。")],
@@ -212,7 +213,7 @@ describe("深回合草稿与提交", () => {
 					);
 				}
 				if (index === 1) {
-					return createEventStream(async () => {
+					return createEventStream<LlmStreamEvent, never>(async () => {
 						secondRequestStarted.resolve();
 						const aborted = Promise.withResolvers<never>();
 						controller.signal.addEventListener(
@@ -220,7 +221,7 @@ describe("深回合草稿与提交", () => {
 							() => aborted.reject(controller.signal.reason),
 							{ once: true },
 						);
-						await aborted.promise;
+						return aborted.promise;
 					});
 				}
 				throw new Error("中止测试只发送两次请求");

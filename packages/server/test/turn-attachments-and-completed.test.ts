@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type {
 	LlmChannelsConfig,
+	LlmMessage,
 	LlmRequest,
 	LlmResult,
 	LlmStream,
@@ -36,6 +37,7 @@ function fakeChannelsConfig(): LlmChannelsConfig {
 					maxRetries: 0,
 					retryBaseDelayMs: 0,
 					timeoutMs: 2_000,
+					cacheRetention: "none",
 				},
 			],
 		]),
@@ -55,13 +57,14 @@ function fakeChannelsConfig(): LlmChannelsConfig {
 				},
 			],
 		]),
-		roles: new Map([
+		roles: new Map<"writer" | "settler" | "planner" | "judge", string>([
 			["writer", "main"],
 			["settler", "main"],
 			["planner", "main"],
 			["judge", "main"],
 		]),
 		embeddings: new Map(),
+		reranker: null,
 	};
 }
 
@@ -235,7 +238,7 @@ describe("W0-M4: turn attachmentMediaIds, toPathNodes, and turn.completed metada
 		// Verify LLM request received the compiled attachment reference
 		expect(capturedRequests.length).toBeGreaterThan(0);
 		const userMsg = capturedRequests[0]?.messages.find(
-			(m) =>
+			(m): m is Exclude<LlmMessage, { role: "tool" }> =>
 				m.role === "user" &&
 				Array.isArray(m.attachments) &&
 				m.attachments.length > 0,
@@ -349,7 +352,7 @@ describe("W0-M4: turn attachmentMediaIds, toPathNodes, and turn.completed metada
 
 		expect(capturedRequests.length).toBeGreaterThan(0);
 		const userMsg = capturedRequests[0]?.messages.find(
-			(m) =>
+			(m): m is Exclude<LlmMessage, { role: "tool" }> =>
 				m.role === "user" &&
 				Array.isArray(m.attachments) &&
 				m.attachments.length > 0,

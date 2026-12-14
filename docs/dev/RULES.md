@@ -16,6 +16,16 @@
   为什么机器判不了：「已提交」可机器查（`git status`），但「什么时候该停」是判断。
 - 2026-12-13 · 子 agent 自报「0 错 / 全绿」不可直接采信 · 自报与实测可能不一致 · 主 agent 必须独立复跑关键门禁（至少 `tsc -p tsconfig.test.json` 的责任范围 + 相关测试）后再采信并合入。
   为什么机器判不了：复跑哪些门禁、抽验到什么程度，取决于改动风险。
+- 2026-12-13 · 两次把「命令没跑起来」误读成「0 错」：一次是 `cmd | tail` 吞掉退出码，一次是没装依赖的 worktree 里 `pnpm exec tsc` 失败后用 `grep -c` 数错误行 · 门禁命令的退出码与运行环境没有先确认 · 跑门禁必须记录**真实退出码**（重定向到文件后读 `$?`，或 `set -o pipefail`），并先确认该 worktree 已 `pnpm install`；不要用管道或行数统计代替退出码。
+  为什么机器判不了：这是执行者的命令习惯，仓库无法约束。
+- 2026-12-13 · 本地 `pnpm run lint`（`biome check .`）在主仓与各 worktree 都失败 · 工作区里的未跟踪杂物（`images/`、`.yq/`、截图等）会被 Biome 检查 · 本地验证用限定范围 `pnpm exec biome check packages/ .agents/ apps/`；`pnpm check` 的全量 lint 只在干净检出（CI）上成立。
+  为什么机器判不了：杂物因人而异，无法在仓库里枚举。
+
+## 待机器化（已定位根因，尚未落地）
+
+- `.agents/skills/verify-dramaticer/scripts/control-dramaticer.mjs` 的 `api --out` 对二进制响应写的是 JSON 信封而非原始字节：取备份 ZIP 必须改用 curl 直接下载，否则会把「上传垃圾数据被正确拒绝」误判成产品缺陷。
+- 有测试把 `images/sandbox-assets` 写进仓库根目录，污染工作区（直接导致 `biome check .` 失败）：应改用临时目录，或把该产物加入 `.gitignore`。
+- `packages/server/test/backup-restore.test.ts` 的 128 MiB 流式恢复用例在高负载下约 2/3 概率返回 400（机器空闲后连跑 6 次全过）：需判定是服务端恢复路径的健壮性问题还是测试时序问题，并给出红相。
 
 ## 已机器化（不在本文件维护）
 

@@ -28,7 +28,7 @@ function entry(
 ): JsonObject {
 	return {
 		uid,
-		key: keys,
+		key: [...keys],
 		keysecondary: [],
 		content,
 		constant: false,

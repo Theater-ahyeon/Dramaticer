@@ -392,6 +392,8 @@ describe("数值台账 0-LLM 护栏：全通道唯一结算网关集成", () => 
 			worldGuards: [
 				{
 					pluginId: "mock-mvu-guard",
+					allowedPrefixes: ["mvu"],
+					priority: "rule_extension",
 					onAfterAssistantTurn({ storyId, nodeId, ports }) {
 						commitGuardedLedgerWrites(
 							{

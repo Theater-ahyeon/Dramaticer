@@ -217,7 +217,7 @@ async function startChannelsServer(
 							builds.push(alias);
 							return client;
 						},
-						createBackgroundRegistry: () => createBackgroundJobRegistry([]),
+						createBackgroundRegistry: () => createBackgroundJobRegistry({}),
 					}),
 		},
 	});
@@ -666,7 +666,9 @@ describe("POST /api/channels/probe", () => {
 			Promise.withResolvers<void>();
 		provider.listen(0, "127.0.0.1", ready);
 		await listening;
-		onTestFinished(() => provider.close());
+		onTestFinished(() => {
+			provider.close();
+		});
 		const address = provider.address();
 		if (address === null || typeof address === "string") {
 			throw new Error("测试服务没有监听端口");

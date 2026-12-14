@@ -5,13 +5,13 @@ import {
 	BLUEPRINT_SUGGESTION_OPERATIONS,
 	type BlueprintDiff,
 	type BlueprintMilestone,
-	type BlueprintSuggestionAcceptResult,
 	type DirectorLine,
 	MILESTONE_DEVIATION_OPTIONS,
 	milestonePromiseLine,
 } from "@dramaticer/core";
 import type {
 	ApiErrorResponse,
+	BlueprintSuggestionAcceptResult,
 	BlueprintSuggestionRejectResult,
 	StoryBlueprintDeviationView,
 	StoryBlueprintEditResult,

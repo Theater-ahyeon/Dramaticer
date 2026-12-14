@@ -1,6 +1,6 @@
 import Database from "better-sqlite3";
 import { describe, expect, it } from "vitest";
-import type { StoryStore, TurnTrace } from "../src/index.js";
+import type { LlmStopReason, StoryStore, TurnTrace } from "../src/index.js";
 import { prepareSettlementForNodes, validateLedgerDiff } from "../src/index.js";
 import { openTempStore } from "./temp-store.js";
 
@@ -10,7 +10,7 @@ function traceFor(
 	nodeId: string,
 	storyId: string,
 	parentNodeId: string | null,
-	stopReason = "stop",
+	stopReason: LlmStopReason = "stop",
 ): TurnTrace {
 	return {
 		storyId,
@@ -19,6 +19,8 @@ function traceFor(
 		templateId: "dramaticer-default",
 		turnMode: "fast",
 		profile: "native",
+		run: null,
+		deep: null,
 		createdAt: FIXED_ISO,
 		context: { budgetTokens: 1_000, totalTokens: 0, entries: [] },
 		llm: {

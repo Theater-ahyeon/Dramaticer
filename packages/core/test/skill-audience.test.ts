@@ -30,11 +30,15 @@ import {
 	splitFrontmatter,
 	updateStoryPluginScope,
 } from "../src/index.js";
-import {
-	WRITING_REVISION_KV_KEY,
-	readStoryRevisionByDb,
-} from "../src/store/revisions.js";
+import { WRITING_REVISION_KV_KEY } from "../src/store/revisions.js";
 import { openTempStore } from "./temp-store.js";
+
+function readWritingRevision(store: StoryStore, storyId: string): number {
+	const row = store.extensionDb
+		.prepare("SELECT value FROM story_kv WHERE story_id = ? AND key = ?")
+		.get(storyId, WRITING_REVISION_KV_KEY) as { value: string } | undefined;
+	return row === undefined ? 0 : Number(JSON.parse(row.value));
+}
 
 function seedBasicStory(store: StoryStore, storyId = "s-skill"): string {
 	store.createStory({ id: storyId, title: "受众隔离测试故事" });
@@ -58,7 +62,10 @@ function makeCaptureStreamingClient(replyText: string): {
 		async complete(): Promise<LlmResult> {
 			throw new Error("unexpected complete call");
 		},
-		stream(request: LlmRequest, _options?: LlmCallOptions): LlmStream {
+		stream(
+			request: LlmRequest,
+			_options?: LlmCallOptions,
+		): LlmStream & AsyncIterator<LlmStreamEvent> {
 			captured.push(request);
 			const events: LlmStreamEvent[] = [
 				{ type: "text_delta", delta: replyText },
@@ -94,6 +101,14 @@ function makeCaptureStreamingClient(replyText: string): {
 					if (idx < events.length) {
 						return { done: false, value: events[idx++] as LlmStreamEvent };
 					}
+					return { done: true, value: undefined };
+				},
+				async return(): Promise<IteratorResult<LlmStreamEvent>> {
+					idx = events.length;
+					return { done: true, value: undefined };
+				},
+				async throw(): Promise<IteratorResult<LlmStreamEvent>> {
+					idx = events.length;
 					return { done: true, value: undefined };
 				},
 				async result(): Promise<LlmResult> {
@@ -211,11 +226,7 @@ describe("SKILL.md 受众隔离与故事级持久化", () => {
 		const { store } = openTempStore();
 		const storyId = "s-crud";
 		seedBasicStory(store, storyId);
-		const rev0 = readStoryRevisionByDb(
-			store.extensionDb,
-			storyId,
-			WRITING_REVISION_KV_KEY,
-		);
+		const rev0 = readWritingRevision(store, storyId);
 
 		const writerMd = [
 			"---",
@@ -245,11 +256,7 @@ describe("SKILL.md 受众隔离与故事级持久化", () => {
 		].join("\n");
 
 		installStorySkillMarkdown(store, storyId, writerMd, "manual");
-		const rev1 = readStoryRevisionByDb(
-			store.extensionDb,
-			storyId,
-			WRITING_REVISION_KV_KEY,
-		);
+		const rev1 = readWritingRevision(store, storyId);
 		expect(rev1).toBeGreaterThan(rev0);
 
 		installStorySkillMarkdown(store, storyId, auditorMd, "card");
@@ -368,7 +375,7 @@ describe("SKILL.md 受众隔离与故事级持久化", () => {
 				userText: "继续往前走。",
 				template,
 				budgetTokens: 8192,
-				structuredOutput: "tags",
+				structuredOutput: "text-tags",
 				turnMode,
 			});
 
@@ -455,7 +462,7 @@ describe("SKILL.md 受众隔离与故事级持久化", () => {
 			async complete(): Promise<LlmResult> {
 				throw new Error("unexpected complete in plan turn");
 			},
-			stream(request: LlmRequest): LlmStream {
+			stream(request: LlmRequest): LlmStream & AsyncIterator<LlmStreamEvent> {
 				const sys = request.messages
 					.filter((m) => m.role === "system")
 					.map((m) => String(m.content))
@@ -497,6 +504,14 @@ describe("SKILL.md 受众隔离与故事级持久化", () => {
 						}
 						return { done: true, value: undefined };
 					},
+					async return(): Promise<IteratorResult<LlmStreamEvent>> {
+						pos = events.length;
+						return { done: true, value: undefined };
+					},
+					async throw(): Promise<IteratorResult<LlmStreamEvent>> {
+						pos = events.length;
+						return { done: true, value: undefined };
+					},
 					async result(): Promise<LlmResult> {
 						return res;
 					},
@@ -510,7 +525,7 @@ describe("SKILL.md 受众隔离与故事级持久化", () => {
 			userText: "推开铁门。",
 			template: createNaiveContextTemplate(),
 			budgetTokens: 8192,
-			structuredOutput: "tags",
+			structuredOutput: "text-tags",
 		});
 
 		const capturedPrompts: string[] = [];

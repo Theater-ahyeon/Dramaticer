@@ -10,7 +10,7 @@ import type {
 	ApiErrorResponse,
 	SandboxFloorsView,
 	SandboxLoreView,
-	SandboxStorageView,
+	SandboxStorageSnapshotView,
 	StoryPath,
 	StoryRenderView,
 	StorySandboxHostBootstrapView,
@@ -201,10 +201,14 @@ describe("Card-UI v2 静态资产、存储配额、头节点 CAS 与世界书副
 		const hostView = (await hostRes.json()) as StorySandboxHostBootstrapView;
 		expect(hostView.enabled).toBe(true);
 		expect(hostView.bootNonce).toMatch(/^[a-f0-9]{32}$/);
+		const vendorAssetUrls = hostView.vendorAssetUrls;
+		if (vendorAssetUrls === null) {
+			throw new Error("sandbox host 未返回静态资产地址");
+		}
 
 		// 无 Cookie 访问 vendor js/css，不发生 30x 跳转，带 immutable 与严格 CORS
 		const vendorGet = await fetch(
-			`${running.origin}${hostView.vendorAssetUrls.jqueryJs}`,
+			`${running.origin}${vendorAssetUrls.jqueryJs}`,
 			{ redirect: "manual" },
 		);
 		expect(vendorGet.status).toBe(200);
@@ -217,7 +221,7 @@ describe("Card-UI v2 静态资产、存储配额、头节点 CAS 与世界书副
 		expect(await vendorGet.text()).toContain("jQuery");
 
 		const vendorHead = await fetch(
-			`${running.origin}${hostView.vendorAssetUrls.toastrCss}`,
+			`${running.origin}${vendorAssetUrls.toastrCss}`,
 			{ method: "HEAD", redirect: "manual" },
 		);
 		expect(vendorHead.status).toBe(200);
@@ -232,7 +236,7 @@ describe("Card-UI v2 静态资产、存储配额、头节点 CAS 与世界书副
 			"tailwindJs",
 			"faCss",
 		] as const) {
-			const assetUrl = hostView.vendorAssetUrls?.[key];
+			const assetUrl = vendorAssetUrls[key];
 			expect(assetUrl).toBeTruthy();
 			const res = await fetch(`${running.origin}${assetUrl}`, {
 				method: "HEAD",
@@ -248,7 +252,7 @@ describe("Card-UI v2 静态资产、存储配额、头节点 CAS 与世界书副
 		}
 
 		// 错误 bootNonce 一律 404
-		const badNonceUrl = hostView.vendorAssetUrls.jqueryJs.replace(
+		const badNonceUrl = vendorAssetUrls.jqueryJs.replace(
 			hostView.bootNonce,
 			"f".repeat(hostView.bootNonce.length),
 		);
@@ -337,7 +341,7 @@ describe("Card-UI v2 静态资产、存储配额、头节点 CAS 与世界书副
 				cookie,
 				"/api/stories/s-store/sandbox/storage",
 			)
-		).json()) as SandboxStorageView;
+		).json()) as SandboxStorageSnapshotView;
 		expect(view.local.theme).toBe("ink");
 		expect(view.usedBytes).toBeGreaterThan(0);
 
@@ -352,7 +356,7 @@ describe("Card-UI v2 静态资产、存储配额、头节点 CAS 与世界书副
 				cookie,
 				"/api/stories/s-store/sandbox/storage",
 			)
-		).json()) as SandboxStorageView;
+		).json()) as SandboxStorageSnapshotView;
 		expect(afterDisable.local.theme).toBe("ink");
 
 		// 超过 2 MB 故事配额直接返回 400
@@ -390,7 +394,7 @@ describe("Card-UI v2 静态资产、存储配额、头节点 CAS 与世界书副
 				cookie,
 				"/api/stories/s-store/sandbox/storage",
 			)
-		).json()) as SandboxStorageView;
+		).json()) as SandboxStorageSnapshotView;
 		expect(purged.local).toEqual({});
 		expect(purged.usedBytes).toBe(0);
 	});

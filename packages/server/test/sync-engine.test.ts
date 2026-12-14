@@ -642,8 +642,12 @@ describe("Stage 1 · Stream D：SyncEngine 自动加密同步（WebDAV / S3 / LA
 		const snapB = storeB.getStateSnapshot(rootFloor.id).state;
 		expect(snapA).toEqual(snapB);
 		expect(JSON.stringify(snapA)).toContain("钟楼码头");
-		expect(storeA.readMediaBlobContent(blobB.id).equals(blobBytesB)).toBe(true);
-		expect(storeB.readMediaBlobContent(blobA.id).equals(blobBytesA)).toBe(true);
+		expect(
+			Buffer.compare(storeA.readMediaBlobContent(blobB.id), blobBytesB),
+		).toBe(0);
+		expect(
+			Buffer.compare(storeB.readMediaBlobContent(blobA.id), blobBytesA),
+		).toBe(0);
 
 		// 验证远端双协议真实鉴权与零知识密文（绝无明文泄露）
 		expect(remote.stats.s3VerifiedRequests).toBeGreaterThanOrEqual(4);
@@ -748,7 +752,9 @@ describe("Stage 1 · Stream D：SyncEngine 自动加密同步（WebDAV / S3 / LA
 		// 触发单块按需懒拉取后立即可读且字节一致
 		expect(await engineB.ensureMediaBlob(blob.sha256)).toBe(true);
 		expect(await engineB.ensureMediaBlob(blob.sha256)).toBe(false);
-		expect(storeB.readMediaBlobContent(blob.id).equals(payload)).toBe(true);
+		expect(Buffer.compare(storeB.readMediaBlobContent(blob.id), payload)).toBe(
+			0,
+		);
 	});
 
 	it("LAN Peer 零外部云依赖端到端：/api/sync/config 脱敏 + /api/sync/run 双服务端自动收敛 + 独占锁 409 退避", async () => {

@@ -238,17 +238,17 @@ describe("偏好信号", () => {
 				payload: { beforeNodeId: assistant.id, afterNodeId: "n-other" },
 			}),
 		).toThrow(/必须等于记录的所在楼层/);
+		const swipePayload = {
+			abandonedNodeId: assistant.id,
+			acceptedNodeId: assistant.id,
+		};
+		Reflect.set(swipePayload, "reason", "shorter");
 		expect(() =>
 			store.recordPreference({
 				storyId: "story-1",
 				nodeId: assistant.id,
 				kind: "swipe",
-				// @ts-expect-error 未知原因必须在运行时拒绝
-				payload: {
-					abandonedNodeId: assistant.id,
-					acceptedNodeId: assistant.id,
-					reason: "shorter",
-				},
+				payload: swipePayload,
 			}),
 		).toThrow(/reason 只能是/);
 	});
@@ -264,7 +264,9 @@ describe("偏好信号", () => {
 		});
 
 		const raw = new Database(path);
-		onTestFinished(() => raw.close());
+		onTestFinished(() => {
+			raw.close();
+		});
 		expect(() =>
 			raw.prepare("UPDATE preference_events SET kind = 'swipe'").run(),
 		).toThrow(/只追加/);

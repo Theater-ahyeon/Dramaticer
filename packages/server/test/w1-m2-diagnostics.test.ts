@@ -142,7 +142,6 @@ describe("W1-M2 故事三层诊断与 Cordis 档位热切换路由", () => {
 			kind: "bridge",
 			target: "writeState",
 			reason: "未授予 writeState 写权限",
-			createdAt: "2026-12-13T00:00:00.000Z",
 		});
 		const resSandboxBlocked = await fetchJson<StoryCompatDiagnosticView>(
 			`${running.origin}/api/stories/${story.id}/diagnostics`,

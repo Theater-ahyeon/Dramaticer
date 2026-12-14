@@ -345,7 +345,7 @@ describe("重度角色卡实机兼容修复（window.parent 代理、getTavernRe
 		expect(form?.style.display).toBe("none");
 	});
 
-	it("createStCardFloorRenderer 改写楼层 HTML 可执行内联脚本中的 window.parent，且跳过非 JS template/json 脚本", () => {
+	it("createStCardFloorRenderer 改写楼层 HTML 可执行内联脚本中的 window.parent，且跳过非 JS template/json 脚本", async () => {
 		const renderer = createStCardFloorRenderer({
 			version: 1,
 			characterName: "星澜",
@@ -356,7 +356,7 @@ describe("重度角色卡实机兼容修复（window.parent 代理、getTavernRe
 			scripts: [],
 		});
 		expect(renderer).not.toBeNull();
-		const out = renderer?.render({
+		const out = await renderer?.render({
 			nodeId: "n1",
 			raw: [
 				'<div id="card">内容</div>',
@@ -364,6 +364,7 @@ describe("重度角色卡实机兼容修复（window.parent 代理、getTavernRe
 				'<script type="text/x-template" id="tpl"><div>window.parent</div></script>',
 				"<script>const d = window.parent.document; const s = parent.SillyTavern;</script>",
 			].join("\n"),
+			blocks: [],
 			state: {},
 		});
 		expect(out?.html).toContain(
@@ -504,7 +505,7 @@ describe("重度角色卡实机兼容修复（window.parent 代理、getTavernRe
 		expect(nul.unwrap() instanceof z.ZodBoolean).toBe(true);
 	});
 
-	it("renderer.ts 完整保护大体积围栏 HTML 内联 <script>（含 MVU 标签/文档壳/反引号/</script> 字面量）", () => {
+	it("renderer.ts 完整保护大体积围栏 HTML 内联 <script>（含 MVU 标签/文档壳/反引号/</script> 字面量）", async () => {
 		const renderer = createStCardFloorRenderer({
 			version: 1,
 			characterName: "星澜",
@@ -538,9 +539,10 @@ describe("重度角色卡实机兼容修复（window.parent 代理、getTavernRe
 			"```",
 		].join("\n");
 
-		const out = renderer?.render({
+		const out = await renderer?.render({
 			nodeId: "n-big",
 			raw: bigRaw,
+			blocks: [],
 			state: {},
 		});
 		const html = out?.html ?? "";
@@ -1020,11 +1022,14 @@ describe("重度角色卡实机兼容修复（window.parent 代理、getTavernRe
 			scripts: [],
 		});
 		const floorHtml =
-			renderer?.render({
-				nodeId: "n1",
-				raw: '<div id="card"><script>const fn = new parent.Function("return 1"); const y = parent.YAML;</script></div>',
-				state: {},
-			}).html ?? "";
+			(
+				await renderer?.render({
+					nodeId: "n1",
+					raw: '<div id="card"><script>const fn = new parent.Function("return 1"); const y = parent.YAML;</script></div>',
+					blocks: [],
+					state: {},
+				})
+			)?.html ?? "";
 		expect(floorHtml).toContain("(window.__stParentShim||window).Function");
 		expect(floorHtml).toContain("(window.__stParentShim||window).YAML");
 

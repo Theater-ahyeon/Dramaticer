@@ -210,7 +210,7 @@ describe("正向认知建模：零粉红大象与知情解锁", () => {
 		const wsFile = executeWorkspaceReadTool(
 			"file_read",
 			{ path: "故事/秘密.md" },
-			{ store, storyId: "s1", beforeNodeId: a1.id },
+			{ store, storyId: "s1", anchorNodeId: a1.id, draft: null, notes: null },
 		);
 		assertZeroNegativeEpistemic(wsFile.content);
 		expect(wsFile.content).toContain("仅知情者：凛");
@@ -272,9 +272,6 @@ describe("正向认知建模：零粉红大象与知情解锁", () => {
 						truncation: null,
 						continuation: null,
 					};
-				},
-				stream() {
-					throw new Error("no stream");
 				},
 			},
 		});

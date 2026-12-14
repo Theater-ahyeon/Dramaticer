@@ -40,7 +40,9 @@ describe("助手会话存储", () => {
 		const { store, path } = openTempStore();
 		expect(store.getSchemaVersion()).toBe(LATEST_SCHEMA_VERSION);
 		const raw = new Database(path);
-		onTestFinished(() => raw.close());
+		onTestFinished(() => {
+			raw.close();
+		});
 		const tables = raw
 			.prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
 			.all() as { readonly name: string }[];
@@ -128,7 +130,9 @@ describe("助手会话存储", () => {
 		);
 
 		const raw = new Database(path);
-		onTestFinished(() => raw.close());
+		onTestFinished(() => {
+			raw.close();
+		});
 		expect(() =>
 			raw
 				.prepare(
@@ -362,7 +366,9 @@ describe("助手会话存储", () => {
 		seedStory(store);
 		const headBefore = store.getHead("story-1")?.id ?? null;
 		const raw = new Database(path);
-		onTestFinished(() => raw.close());
+		onTestFinished(() => {
+			raw.close();
+		});
 		const countsBefore = {
 			nodes: raw.prepare("SELECT COUNT(*) AS c FROM nodes").get() as {
 				c: number;
@@ -491,7 +497,9 @@ describe("助手会话存储", () => {
 		});
 
 		const raw = new Database(path);
-		onTestFinished(() => raw.close());
+		onTestFinished(() => {
+			raw.close();
+		});
 		expect(() =>
 			raw.prepare("UPDATE player_edits SET target = '改'").run(),
 		).toThrow("玩家的修改不可修改");

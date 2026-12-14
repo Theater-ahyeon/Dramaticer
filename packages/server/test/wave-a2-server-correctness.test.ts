@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
-	type LlmChannelConfig,
+	type LlmChannelsConfig,
 	type LlmStreamingClient,
 	type LlmUsage,
 	StoryStore,
@@ -125,13 +125,8 @@ roles:
 				path: channelsPath,
 				envFile,
 				env: { HOT_API_KEY: "initial-key-v1" },
-				createClient: (
-					config:
-						| LlmChannelConfig
-						| { readonly channels: Map<string, LlmChannelConfig> },
-				) => {
-					const ch =
-						"channels" in config ? config.channels.get("gateway") : config;
+				createClient: (config: LlmChannelsConfig) => {
+					const ch = config.channels.get("gateway");
 					if (ch) seenKeys.push(ch.apiKey);
 					return fakeStreamingClient(`key=${ch?.apiKey ?? ""}`);
 				},

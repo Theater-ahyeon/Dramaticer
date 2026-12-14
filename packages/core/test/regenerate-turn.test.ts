@@ -3,6 +3,7 @@ import {
 	type LlmCallOptions,
 	type LlmRequest,
 	type LlmResult,
+	type LlmStreamEvent,
 	type LlmStreamingClient,
 	type LlmToolCall,
 	type StoryStore,
@@ -284,7 +285,7 @@ describe("regenerateAssistantTurn", () => {
 				throw new Error("中止测试不使用 complete");
 			},
 			stream() {
-				return createEventStream(async (emit) => {
+				return createEventStream<LlmStreamEvent, LlmResult>(async (emit) => {
 					emit({ type: "text_delta", delta: "山门刚开" });
 					emitted.resolve();
 					const aborted = Promise.withResolvers<never>();
@@ -294,6 +295,7 @@ describe("regenerateAssistantTurn", () => {
 						{ once: true },
 					);
 					await aborted.promise;
+					throw new Error("中止流没有产生结果");
 				});
 			},
 		};

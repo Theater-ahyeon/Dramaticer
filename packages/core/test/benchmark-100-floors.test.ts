@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-	type ChatSlotProviders,
 	type LlmCacheBreakpoints,
 	type LlmClient,
 	type LlmMessage,
@@ -33,6 +32,11 @@ import {
 import { openTempStore } from "./temp-store.js";
 
 const STORY_ID = "bench-100-floors";
+
+function requireValue<T>(value: T | null | undefined, label: string): T {
+	if (value === null || value === undefined) throw new Error(label);
+	return value;
+}
 
 const FIVE_MIN_TTL_MS = 300_000;
 const ONE_HOUR_TTL_MS = 3_600_000;
@@ -398,9 +402,9 @@ describe("p1a-decouple/07：离线确定性 100 楼合成基线与缓存断点/T
 		const telemetry: CapturedTurnTelemetry[] = [];
 		let currentFloor = 0;
 		let currentIsReroll = false;
-		let pendingLastSim5m: CacheSimStep | null = null;
-		let pendingLastSim1h: CacheSimStep | null = null;
-		let pendingLastBreakpoints: LlmCacheBreakpoints | null = null;
+		let pendingLastSim5m!: CacheSimStep | null;
+		let pendingLastSim1h!: CacheSimStep | null;
+		let pendingLastBreakpoints!: LlmCacheBreakpoints | null;
 
 		const writerClient: LlmStreamingClient = {
 			async complete() {
@@ -587,7 +591,7 @@ describe("p1a-decouple/07：离线确定性 100 楼合成基线与缓存断点/T
 			structuredOutput: "text-tags",
 		});
 		const registry = createDefaultBackgroundJobRegistry();
-		const providers: ChatSlotProviders = slots.providers;
+		const providers = slots.providers;
 
 		const rerollMap = new Map(REROLL_SCHEDULE.map((r) => [r.floor, r.reason]));
 		const acceptedTurns: CapturedTurnTelemetry[] = [];
@@ -615,18 +619,25 @@ describe("p1a-decouple/07：离线确定性 100 楼合成基线与缓存断点/T
 				expect(pendingLastSim5m).not.toBeNull();
 				expect(pendingLastSim1h).not.toBeNull();
 				expect(pendingLastBreakpoints).not.toBeNull();
+				const cache = requireValue(turn.trace.cache, "回合 Trace 缺少缓存统计");
+				const breakpoints = requireValue(
+					pendingLastBreakpoints,
+					"缺少缓存断点",
+				);
+				const sim5m = requireValue(pendingLastSim5m, "缺少五分钟缓存模拟");
+				const sim1h = requireValue(pendingLastSim1h, "缺少一小时缓存模拟");
 
 				const initialStep: CapturedTurnTelemetry = {
 					floor,
 					isReroll: false,
 					nodeId: turn.node.id,
-					breakpoints: pendingLastBreakpoints as LlmCacheBreakpoints,
-					prefixStabilityRate: turn.trace.cache.prefixStabilityRate ?? null,
-					prefixRebuildReason: turn.trace.cache.prefixRebuildReason ?? null,
-					degraded: turn.trace.cache.degraded,
-					breakFloor: turn.trace.cache.breakFloor ?? null,
-					sim5m: pendingLastSim5m as CacheSimStep,
-					sim1h: pendingLastSim1h as CacheSimStep,
+					breakpoints,
+					prefixStabilityRate: cache.prefixStabilityRate ?? null,
+					prefixRebuildReason: cache.prefixRebuildReason ?? null,
+					degraded: cache.degraded ?? false,
+					breakFloor: cache.breakFloor ?? null,
+					sim5m,
+					sim1h,
 				};
 				telemetry.push(initialStep);
 
@@ -634,7 +645,6 @@ describe("p1a-decouple/07：离线确定性 100 楼合成基线与缓存断点/T
 				if (floor === 50 || floor === 100) {
 					const userParentId = turn.node.parentId as string;
 					const assembled = await assembleContext({
-						store,
 						storyId: STORY_ID,
 						nodeId: userParentId,
 						template,
@@ -677,23 +687,37 @@ describe("p1a-decouple/07：离线确定性 100 楼合成基线与缓存断点/T
 						model: "synthetic-writer",
 						now,
 					});
-					expect(rerolled.trace.cache.prefixStabilityRate).toBe(1);
-					expect(rerolled.trace.cache.prefixRebuildReason).toBeNull();
-					expect(rerolled.trace.cache.degraded).toBe(false);
+					const rerolledCache = requireValue(
+						rerolled.trace.cache,
+						"重生成 Trace 缺少缓存统计",
+					);
+					const rerolledBreakpoints = requireValue(
+						pendingLastBreakpoints,
+						"重生成缺少缓存断点",
+					);
+					const rerolledSim5m = requireValue(
+						pendingLastSim5m,
+						"重生成缺少五分钟缓存模拟",
+					);
+					const rerolledSim1h = requireValue(
+						pendingLastSim1h,
+						"重生成缺少一小时缓存模拟",
+					);
+					expect(rerolledCache.prefixStabilityRate).toBe(1);
+					expect(rerolledCache.prefixRebuildReason).toBeNull();
+					expect(rerolledCache.degraded).toBe(false);
 
 					const rerollStep: CapturedTurnTelemetry = {
 						floor,
 						isReroll: true,
 						nodeId: rerolled.node.id,
-						breakpoints: pendingLastBreakpoints as LlmCacheBreakpoints,
-						prefixStabilityRate:
-							rerolled.trace.cache.prefixStabilityRate ?? null,
-						prefixRebuildReason:
-							rerolled.trace.cache.prefixRebuildReason ?? null,
-						degraded: rerolled.trace.cache.degraded,
-						breakFloor: rerolled.trace.cache.breakFloor ?? null,
-						sim5m: pendingLastSim5m as CacheSimStep,
-						sim1h: pendingLastSim1h as CacheSimStep,
+						breakpoints: rerolledBreakpoints,
+						prefixStabilityRate: rerolledCache.prefixStabilityRate ?? null,
+						prefixRebuildReason: rerolledCache.prefixRebuildReason ?? null,
+						degraded: rerolledCache.degraded ?? false,
+						breakFloor: rerolledCache.breakFloor ?? null,
+						sim5m: rerolledSim5m,
+						sim1h: rerolledSim1h,
 					};
 					telemetry.push(rerollStep);
 					rerollTurns.push(rerollStep);
@@ -757,13 +781,17 @@ describe("p1a-decouple/07：离线确定性 100 楼合成基线与缓存断点/T
 			for (const step of acceptedTurns) {
 				const persisted = store.getTurnTrace(step.nodeId);
 				expect(persisted).not.toBeNull();
-				expect(persisted?.cache.prefixStabilityRate).toBe(
+				const persistedCache = requireValue(
+					requireValue(persisted, "缺少持久化 Trace").cache,
+					"持久化 Trace 缺少缓存统计",
+				);
+				expect(persistedCache.prefixStabilityRate).toBe(
 					step.prefixStabilityRate,
 				);
-				expect(persisted?.cache.prefixRebuildReason).toBe(
+				expect(persistedCache.prefixRebuildReason).toBe(
 					step.prefixRebuildReason,
 				);
-				expect(persisted?.cache.cachedTokensRate).toBeCloseTo(
+				expect(persistedCache.cachedTokensRate).toBeCloseTo(
 					step.sim5m.cacheReadInputTokens / step.sim5m.totalPromptTokens,
 					6,
 				);
@@ -891,12 +919,12 @@ describe("p1a-decouple/07：离线确定性 100 楼合成基线与缓存断点/T
 
 			// 输出脱敏统计摘要供验证与基线报告核对
 			const sortedRates = [...rates].sort((a, b) => a - b);
-			const minRate = sortedRates[0];
+			const minRate = requireValue(sortedRates[0], "缺少缓存稳定率");
 			const p50Rate = sortedRates[Math.floor(sortedRates.length * 0.5)];
 			const coldZoneHashes = new Set(
 				acceptedTurns.map(
 					(t) =>
-						store.getTurnTrace(t.nodeId)?.cache.prefixZones?.coldHash ?? "",
+						store.getTurnTrace(t.nodeId)?.cache?.prefixZones?.coldHash ?? "",
 				),
 			);
 			expect(coldZoneHashes.size).toBe(1);

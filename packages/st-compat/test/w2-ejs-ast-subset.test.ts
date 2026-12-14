@@ -1,4 +1,4 @@
-import { StoryStore } from "@dramaticer/core";
+import { StoryStore, type WorldSchemaAndGuard } from "@dramaticer/core";
 import { afterEach, describe, expect, it } from "vitest";
 import {
 	type StEjsSandbox,
@@ -213,29 +213,31 @@ describe("旧版 MVU v1 兼容与受守台账写入（I12/I16）", () => {
 		});
 
 		const factory = createStMvuPluginFactory();
-		let hook:
-			| ((args: {
-					storyId: string;
-					nodeId: string;
-					parentNodeId: string | null;
-					raw: string;
-					ports: typeof store.ports;
-			  }) => {
-					appliedCount?: number;
-					rejections?: readonly { path: string; reason: string }[];
-			  })
-			| null = null;
+		const hooks: Array<
+			(args: {
+				storyId: string;
+				nodeId: string;
+				parentNodeId: string | null;
+				raw: string;
+				ports: typeof store.ports;
+			}) => {
+				appliedCount?: number;
+				rejections?: readonly { path: string; reason: string }[];
+			}
+		> = [];
 		factory.apply({
 			store,
 			storyId: story.id,
-			registerWorldGuard: (guard) => {
-				hook = guard.onAfterAssistantTurn as typeof hook;
+			registerWorldGuard: (guard: WorldSchemaAndGuard) => {
+				if (guard.onAfterAssistantTurn !== undefined) {
+					hooks.push(guard.onAfterAssistantTurn);
+				}
 			},
 			registerContextSlot: () => {},
 		} as never);
 
-		if (hook === null) throw new Error("expected world guard hook");
-		const activeHook = hook;
+		const activeHook = hooks[0];
+		if (activeHook === undefined) throw new Error("expected world guard hook");
 		const turnOutcome = store.uow.run((ports) =>
 			activeHook({
 				storyId: story.id,

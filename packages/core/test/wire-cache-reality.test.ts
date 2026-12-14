@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import {
 	type AssembledContext,
+	type LlmChannel,
 	type LlmClient,
 	type LlmRequest,
 	type LlmResult,
@@ -375,8 +376,10 @@ describe("Wave A1：真实缓存断点、端能力持久化、尾部聚焦与零
 			promptCacheKey: string | null | undefined;
 		}
 		let cacheProbeCount = 0;
-		const fakeChannel = {
+		const fakeChannel: LlmChannel = {
 			id: "ch-probe",
+			baseUrl: "http://localhost",
+			apiKey: "",
 			requestsPerMinute: 60,
 			maxRetries: 0,
 			retryBaseDelayMs: 10,
@@ -481,14 +484,16 @@ describe("Wave A1：真实缓存断点、端能力持久化、尾部聚焦与零
 					segmentId: "character",
 					kind: "slot",
 					slot: "character",
-					zone: "coldPrefix",
+					source: "character",
+					tokens: 10,
 					messages: [{ role: "system", content: "CARD" }],
 				},
 				{
 					segmentId: "history",
 					kind: "slot",
 					slot: "history",
-					zone: "history",
+					source: "history",
+					tokens: 5,
 					messages: [{ role: "user", content: "推开铁门" }],
 					historyBlocks: [{ nodeId: "u1", role: "user", content: "推开铁门" }],
 				},
@@ -496,11 +501,17 @@ describe("Wave A1：真实缓存断点、端能力持久化、尾部聚焦与零
 					segmentId: "protocol",
 					kind: "static",
 					slot: null,
-					zone: "hotSuffix",
+					source: "protocol",
+					tokens: 5,
 					messages: [{ role: "system", content: "【写作契约】" }],
 				},
 			],
 			trace: { totalTokens: 20, budgetTokens: 8_000, entries: [] },
+			references: {
+				loreEntryIds: [],
+				sceneAnalysisNodeId: null,
+				retrievalNodeIds: [],
+			},
 		};
 		const compiled1 = compileTurnContext({
 			assembled: turn1Assembled,
@@ -563,7 +574,8 @@ describe("Wave A1：真实缓存断点、端能力持久化、尾部聚焦与零
 			segmentId: id,
 			kind: "slot" as const,
 			slot,
-			zone: "hotSuffix" as const,
+			source: id,
+			tokens: priority,
 			messages: [
 				{
 					role: "system" as const,
@@ -579,7 +591,8 @@ describe("Wave A1：真实缓存断点、端能力持久化、尾部聚焦与零
 				segmentId: "character",
 				kind: "slot" as const,
 				slot: "character" as const,
-				zone: "coldPrefix" as const,
+				source: "character",
+				tokens: 100,
 				messages: [{ role: "system" as const, content: "COLD" }],
 			},
 			makeSeg("lore_dynamic", "lore_dynamic", 90, 35),
@@ -601,11 +614,12 @@ describe("Wave A1：真实缓存断点、端能力持久化、尾部聚焦与零
 					priority: 90 - idx * 5,
 					tokens: 350,
 					status: "included" as const,
-					zone:
-						s.slot === "character"
-							? ("coldPrefix" as const)
-							: ("hotSuffix" as const),
 				})),
+			},
+			references: {
+				loreEntryIds: [],
+				sceneAnalysisNodeId: null,
+				retrievalNodeIds: [],
 			},
 		};
 		const compiled = compileTurnContext({
@@ -631,11 +645,17 @@ describe("Wave A1：真实缓存断点、端能力持久化、尾部聚焦与零
 						segmentId: "character",
 						kind: "slot",
 						slot: "character",
-						zone: "coldPrefix",
+						source: "character",
+						tokens: 10,
 						messages: [{ role: "system", content: "COLD" }],
 					},
 				],
 				trace: { totalTokens: 10, budgetTokens: 16_000, entries: [] },
+				references: {
+					loreEntryIds: [],
+					sceneAnalysisNodeId: null,
+					retrievalNodeIds: [],
+				},
 			},
 			budgetTokens: 16_000,
 			hotSuffixBudgetTokens: 1_600,
@@ -664,7 +684,7 @@ describe("Wave A1：真实缓存断点、端能力持久化、尾部聚焦与零
 		expect(planEntry?.tokens ?? 9999).toBeLessThanOrEqual(450);
 	});
 
-	it("resolveModelFamilyTokenOptions、createPersonaSlotProvider 前缀与 renderSituationCard 空持有者修复", () => {
+	it("resolveModelFamilyTokenOptions、createPersonaSlotProvider 前缀与 renderSituationCard 空持有者修复", async () => {
 		expect(
 			resolveModelFamilyTokenOptions("anthropic/claude-sonnet-4")
 				.cjkCharsPerToken,
@@ -677,7 +697,9 @@ describe("Wave A1：真实缓存断点、端能力持久化、尾部聚焦与零
 			resolveModelFamilyTokenOptions("deepseek-chat").cjkCharsPerToken,
 		).toBe(1.5);
 
-		const persona = createPersonaSlotProvider("你是一名落魄剑客。").provide({
+		const persona = await createPersonaSlotProvider(
+			"你是一名落魄剑客。",
+		).provide({
 			slot: "persona",
 			storyId: "s",
 			nodeId: null,
@@ -721,7 +743,6 @@ describe("Wave A1：真实缓存断点、端能力持久化、尾部聚焦与零
 				keywords: ["山海"],
 				content: "常驻背景设定。",
 				constant: true,
-				priority: 100,
 				source: "manual",
 			},
 		]);
@@ -739,24 +760,28 @@ describe("Wave A1：真实缓存断点、端能力持久化、尾部聚焦与零
 				description: "m",
 				parameters: {},
 				permission: "read" as const,
+				progressLabel: "读取中",
 			},
 			{
 				name: "codex_lookup",
 				description: "c",
 				parameters: {},
 				permission: "read" as const,
+				progressLabel: "读取中",
 			},
 			{
 				name: "ledger_read",
 				description: "l",
 				parameters: {},
 				permission: "read" as const,
+				progressLabel: "读取中",
 			},
 			{
 				name: "state_get",
 				description: "s",
 				parameters: {},
 				permission: "read" as const,
+				progressLabel: "读取中",
 			},
 		];
 		const emptyFiltered = filterFastTurnToolsForAvailableData(
@@ -910,7 +935,6 @@ describe("Wave A1：真实缓存断点、端能力持久化、尾部聚焦与零
 			sceneStarts: false,
 			lastPlayerRaw: u1.raw,
 			parts: {
-				sceneCard: false,
 				options: false,
 				events: false,
 				will: false,
@@ -988,7 +1012,6 @@ describe("Wave A1：真实缓存断点、端能力持久化、尾部聚焦与零
 				keywords: [],
 				content: "灵气在子夜潮汐时最强。",
 				constant: true,
-				priority: 90,
 				source: "manual",
 			},
 			{
@@ -998,7 +1021,6 @@ describe("Wave A1：真实缓存断点、端能力持久化、尾部聚焦与零
 				keywords: ["剑宗"],
 				content: "不得在山门内拔剑。",
 				constant: false,
-				priority: 80,
 				source: "manual",
 			},
 		]);

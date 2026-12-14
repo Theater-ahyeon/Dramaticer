@@ -103,7 +103,6 @@ function seedSecretStory(running: RunningServer): string {
 			text: "周明灯与沈晚照都在后台灯箱旁。",
 			participants: ["周明灯", "沈晚照"],
 			importance: 0.5,
-			epistemic: "public",
 			knowers: ["周明灯", "沈晚照"],
 		},
 	]);

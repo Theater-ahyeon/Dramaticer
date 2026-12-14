@@ -249,7 +249,6 @@ describe("Phase 1b 传输压缩、静态缓存、SSE 失效总线与首屏 boots
 		running.store.setAssistantConversationStatus(conv.id, "running");
 		running.store.createAssistantAction({
 			conversationId: conv.id,
-			storyId: cardStory.id,
 			kind: "settings",
 			summary: "待审阅助手动作",
 			payload: { budgetTokens: 18_000 },

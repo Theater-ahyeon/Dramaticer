@@ -43,11 +43,31 @@ function createCaptureClient(replyText: string): {
 				model: "fake-model",
 				channel: "fake",
 				finishReason: "stop",
-				usage: { inputTokens: 10, outputTokens: 10 },
+				stopReason: "stop",
+				reasoning: "",
+				toolCalls: [],
+				usage: {
+					promptTokens: 10,
+					completionTokens: 10,
+					totalTokens: 20,
+					reasoningTokens: 0,
+					cachedTokens: 0,
+				},
+				raw: null,
+				cached: false,
+				attempts: 1,
+				rounds: 1,
+				truncation: null,
+				continuation: null,
 			};
 		},
-		async *stream() {
-			yield { kind: "done" as const, reason: "stop" as const };
+		stream() {
+			return {
+				async *[Symbol.asyncIterator]() {
+					yield { type: "text_delta" as const, delta: replyText };
+				},
+				result: async () => client.complete({ messages: [] }),
+			};
 		},
 	};
 	return { client, requests };
@@ -253,17 +273,16 @@ describe("D9 统一块注册表与唯一正文视图（deriveCanonicalProseView�
 			store,
 			client: sceneLogCapture.client,
 			job: {
-				id: "job-1",
+				id: 1,
 				storyId: "s-d9",
 				kind: "scene_log",
 				nodeId: a1.id,
 				status: "running",
 				attempts: 1,
-				priority: 0,
-				payload: null,
-				error: null,
+				lastError: null,
 				createdAt: new Date().toISOString(),
-				updatedAt: new Date().toISOString(),
+				startedAt: null,
+				finishedAt: null,
 			},
 		});
 		const sceneLogHistoryMsg =

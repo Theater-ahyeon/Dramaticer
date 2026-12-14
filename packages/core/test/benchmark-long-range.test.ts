@@ -36,6 +36,11 @@ import {
 	writeRollingArchiveConfig,
 } from "../src/index.js";
 
+function requireValue<T>(value: T | null | undefined, label: string): T {
+	if (value === null || value === undefined) throw new Error(label);
+	return value;
+}
+
 const FIVE_MIN_TTL_MS = 300_000;
 const ONE_HOUR_TTL_MS = 3_600_000;
 
@@ -430,9 +435,9 @@ describe("P1-b/08 离线长程 500/1000 楼合成基准与开放伏笔/正向认
 		const sim1h = new PrefixCacheSimulator(ONE_HOUR_TTL_MS, estimator);
 
 		let currentFloor = 0;
-		let pendingSim5m: CacheSimStep | null = null;
-		let pendingSim1h: CacheSimStep | null = null;
-		let pendingBreakpoints: LlmCacheBreakpoints | null = null;
+		let pendingSim5m!: CacheSimStep | null;
+		let pendingSim1h!: CacheSimStep | null;
+		let pendingBreakpoints!: LlmCacheBreakpoints | null;
 		let pendingMessages: readonly LlmMessage[] = [];
 
 		const writerClient: LlmStreamingClient = {
@@ -708,23 +713,24 @@ describe("P1-b/08 离线长程 500/1000 楼合成基准与开放伏笔/正向认
 					now,
 				});
 
-				expect(turn.trace.cache.degraded).toBe(false);
-				expect(turn.trace.cache.breakFloor ?? null).toBeNull();
-				const hotTokens = turn.trace.cache.zoneTokens?.hotSuffix ?? 0;
+				const cache = requireValue(turn.trace.cache, "回合 Trace 缺少缓存统计");
+				expect(cache.degraded).toBe(false);
+				expect(cache.breakFloor ?? null).toBeNull();
+				const hotTokens = cache.zoneTokens?.hotSuffix ?? 0;
 				hotSuffixTokens.push(hotTokens);
 				expect(hotTokens).toBeLessThanOrEqual(800);
 
 				if (floor > 1) {
-					const rate = turn.trace.cache.prefixStabilityRate ?? 0;
+					const rate = cache.prefixStabilityRate ?? 0;
 					stabilityRates.push(rate);
-					const reason = turn.trace.cache.prefixRebuildReason ?? "none";
+					const reason = cache.prefixRebuildReason ?? "none";
 					rebuildCounts[reason] = (rebuildCounts[reason] ?? 0) + 1;
 				}
 
 				if (
 					prevSceneEnded &&
 					prevBp3 !== null &&
-					turn.trace.cache.prefixRebuildReason === null
+					cache.prefixRebuildReason === null
 				) {
 					sceneAnchorTransitionsChecked += 1;
 					const hasAnchor = pendingMessages.some(
@@ -846,7 +852,7 @@ describe("P1-b/08 离线长程 500/1000 楼合成基准与开放伏笔/正向认
 					beforeNodeId: (head as { id: string }).id,
 					limit: 20,
 				});
-				if (matches.some((m) => m.parentText.includes(token))) {
+				if (matches.some((m) => m.parentText?.includes(token) === true)) {
 					needleHits += 1;
 				}
 			}
@@ -1236,7 +1242,8 @@ describe("P1-b/08 离线长程 500/1000 楼合成基准与开放伏笔/正向认
 					model: "synthetic-writer",
 					now,
 				});
-				const hotTokens = turn.trace.cache.zoneTokens?.hotSuffix ?? 0;
+				const cache = requireValue(turn.trace.cache, "回合 Trace 缺少缓存统计");
+				const hotTokens = cache.zoneTokens?.hotSuffix ?? 0;
 				if (hotTokens > maxHotSuffix) maxHotSuffix = hotTokens;
 				expect(hotTokens).toBeLessThanOrEqual(800);
 
@@ -1244,7 +1251,7 @@ describe("P1-b/08 离线长程 500/1000 楼合成基准与开放伏笔/正向认
 					floor > 951 &&
 					prevSceneEnded &&
 					prevBp3 !== null &&
-					turn.trace.cache.prefixRebuildReason === null
+					cache.prefixRebuildReason === null
 				) {
 					anchorChecked += 1;
 					if (
@@ -1306,7 +1313,7 @@ describe("P1-b/08 离线长程 500/1000 楼合成基准与开放伏笔/正向认
 					beforeNodeId: headId,
 					limit: 20,
 				});
-				if (matches.some((m) => m.parentText.includes(token))) {
+				if (matches.some((m) => m.parentText?.includes(token) === true)) {
 					hits += 1;
 				}
 			}
@@ -1427,14 +1434,11 @@ describe("P1-b/08 离线长程 500/1000 楼合成基准与开放伏笔/正向认
 			nodeId: ca1.id,
 			raw: ca1.raw,
 			sceneStarts: true,
-			hasCanon: false,
 			lastPlayerRaw: cu1.raw,
 			parts: {
-				clues: false,
-				relations: false,
-				knows: true,
-				will: false,
 				options: false,
+				events: false,
+				will: false,
 			},
 		});
 		expect(
@@ -1556,7 +1560,7 @@ describe("P1-b/08 离线长程 500/1000 楼合成基准与开放伏笔/正向认
 		expect(opened.status).toBe("open");
 
 		const l0Before =
-			renderCodexConstantL0(treatStore, "ab-treatment")?.text ?? "";
+			renderCodexConstantL0(treatStore, "ab-treatment", ta1.id)?.text ?? "";
 		const l1Before =
 			renderCodexSceneL1(treatStore, "ab-treatment", ta1.id)?.text ?? "";
 		const l2Before =
@@ -1572,7 +1576,13 @@ describe("P1-b/08 离线长程 500/1000 楼合成基准与开放伏笔/正向认
 		const wsSecretBefore = executeWorkspaceReadTool(
 			"file_read",
 			{ path: "故事/秘密.md" },
-			{ store: treatStore, storyId: "ab-treatment", beforeNodeId: ta1.id },
+			{
+				store: treatStore,
+				storyId: "ab-treatment",
+				anchorNodeId: ta1.id,
+				draft: null,
+				notes: null,
+			},
 		).content;
 		const codexAsShen = await executeReadTool(
 			CODEX_LOOKUP_TOOL_NAME,
@@ -1611,7 +1621,8 @@ describe("P1-b/08 离线长程 500/1000 楼合成基准与开放伏笔/正向认
 		// 视角隔离：沈青视角下零秘密泄露（既看不到私密事实也看不到仅林雪可见事件）
 		const groupBCrossViewpointLeaks =
 			(codexAsShen.includes("银怀表夹层") ? 1 : 0) +
-			memAsShen.hits.filter((hit) => hit.text.includes("银怀表夹层")).length +
+			memAsShen.hits.filter((hit) => hit.parentText?.includes("银怀表夹层"))
+				.length +
 			memAsShen.routes
 				.filter((route) => route.route === "bm25")
 				.reduce((sum, route) => sum + route.items.length, 0);
@@ -1658,7 +1669,7 @@ describe("P1-b/08 离线长程 500/1000 楼合成基准与开放伏笔/正向认
 		expect(threadsAll[0]?.resolvedNodeId).toBe(ta2.id);
 
 		const l0AfterResolve =
-			renderCodexConstantL0(treatStore, "ab-treatment")?.text ?? "";
+			renderCodexConstantL0(treatStore, "ab-treatment", ta2.id)?.text ?? "";
 		expect(l0AfterResolve).not.toContain("银怀表密室钥匙归属");
 
 		console.info(

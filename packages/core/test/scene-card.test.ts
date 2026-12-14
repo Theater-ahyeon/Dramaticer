@@ -213,15 +213,17 @@ describe("场面卡", () => {
 		});
 		const provider = createSceneCardSlotProvider(store);
 
-		const content = provider.provide(request("s1", "a1"));
-		expect(content?.source).toBe("scene_card:楼层 a1，1 人");
-		expect(content?.messages[0]?.content).toBe(
+		const content = await provider.provide(request("s1", "a1"));
+		expect(content).not.toBeNull();
+		if (content === null) throw new Error("场面卡槽位没有提供内容");
+		expect(content.source).toBe("scene_card:楼层 a1，1 人");
+		expect(content.messages[0]?.content).toBe(
 			"场面卡：\n凛想要拿回那封信\n这一场结束时应该改变：凛离开教室，把信交出去",
 		);
 
 		store.updateStorySettings("s1", {
 			directorConfig: { ...DEFAULT_DIRECTOR_CONFIG, mode: "off" },
 		});
-		expect(provider.provide(request("s1", "a1"))).toBeNull();
+		expect(await provider.provide(request("s1", "a1"))).toBeNull();
 	});
 });

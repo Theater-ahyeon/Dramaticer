@@ -4,6 +4,7 @@ import {
 	type LlmCallOptions,
 	type LlmRequest,
 	type LlmResult,
+	type LlmStreamEvent,
 	type LlmStreamingClient,
 	type LlmToolCall,
 	type StoryStore,
@@ -503,7 +504,7 @@ describe("runChatTurn", () => {
 				throw new Error("中止测试不使用 complete");
 			},
 			stream() {
-				return createEventStream(async (emit) => {
+				return createEventStream<LlmStreamEvent, LlmResult>(async (emit) => {
 					emit({ type: "text_delta", delta: "山门刚开" });
 					emitted.resolve();
 					const aborted = Promise.withResolvers<never>();
@@ -512,7 +513,7 @@ describe("runChatTurn", () => {
 						() => aborted.reject(controller.signal.reason),
 						{ once: true },
 					);
-					await aborted.promise;
+					return aborted.promise;
 				});
 			},
 		};

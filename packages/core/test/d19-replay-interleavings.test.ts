@@ -6,6 +6,7 @@ import {
 	type LlmResult,
 	StoryStore,
 	appendReversePlayerEdit,
+	createBackgroundJobRegistry,
 	drainBackgroundJobs,
 	editNodeKeepDownstream,
 	editState,
@@ -392,6 +393,9 @@ describe("D19 ReplayProtocol 并发动作实码交错回归", () => {
 				async complete(): Promise<LlmResult> {
 					return okResult("沈砚推开茶馆木门，掌柜正低头擦拭茶盏。");
 				},
+				stream(): never {
+					throw new Error("改写测试不使用流式回复");
+				},
 			},
 			storyId,
 			nodeId: n2.id,
@@ -517,21 +521,17 @@ describe("D19 ReplayProtocol 并发动作实码交错回归", () => {
 		expect(store.getActiveStagingReplay(storyId)).not.toBeNull();
 
 		let burstDrainExecutions = 0;
-		const registry: BackgroundJobRegistry = new Map([
-			[
-				"settle",
-				{
-					kind: "settle",
-					tier: "gap",
-					enqueue: "confirmed",
-					priority: 100,
-					usesLlm: false,
-					async handler() {
-						burstDrainExecutions += 1;
-					},
+		const registry: BackgroundJobRegistry = createBackgroundJobRegistry({
+			settle: {
+				tier: "gap",
+				enqueue: "confirmed",
+				priority: 100,
+				usesLlm: false,
+				async handler() {
+					burstDrainExecutions += 1;
 				},
-			],
-		]);
+			},
+		});
 
 		// BurstFinal 尝试在 staging 重放期间 drain -> 必须避让，零执行！
 		const blocked = await drainBackgroundJobs({

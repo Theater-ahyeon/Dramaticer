@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import type { RerollReason } from "../src/index.js";
 import {
 	StoryStore,
 	formatRerollRates,
@@ -38,7 +39,11 @@ function seedLine(store: StoryStore, floors: number): string[] {
 	return assistants;
 }
 
-function reroll(store: StoryStore, abandoned: string, reason?: string): void {
+function reroll(
+	store: StoryStore,
+	abandoned: string,
+	reason?: RerollReason,
+): void {
 	store.recordPreference({
 		storyId: "s1",
 		nodeId: abandoned,

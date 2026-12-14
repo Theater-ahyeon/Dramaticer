@@ -157,13 +157,9 @@ describe("重型模板卡开局预算与原生世界书迁移防护", () => {
 				sceneStarts: true,
 				lastPlayerRaw: null,
 				parts: {
-					scene: true,
-					present: true,
-					facts: true,
-					relations: true,
+					options: false,
+					events: false,
 					will: true,
-					clues: true,
-					promises: true,
 				},
 			});
 			expect(skipRes.shouldSkipLlm).toBe(true);
@@ -182,13 +178,9 @@ describe("重型模板卡开局预算与原生世界书迁移防护", () => {
 				sceneStarts: true,
 				lastPlayerRaw: null,
 				parts: {
-					scene: true,
-					present: true,
-					facts: true,
-					relations: true,
+					options: false,
+					events: false,
 					will: true,
-					clues: true,
-					promises: true,
 				},
 			});
 			expect(keepRes.shouldSkipLlm).toBe(false);

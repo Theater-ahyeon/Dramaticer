@@ -83,7 +83,7 @@ async function startTestServer(withChannels = false): Promise<RunningServer> {
 					channels: {
 						path: channelsPath,
 						env: ENV,
-						createBackgroundRegistry: () => createBackgroundJobRegistry([]),
+						createBackgroundRegistry: () => createBackgroundJobRegistry({}),
 					},
 				}),
 	});
@@ -274,7 +274,10 @@ describe("Ticket 03 server routes", () => {
 		expect(jobsView.driftedEmbeddingModel).toBe("text-embed-v1");
 
 		const initialPending = store
-			.listBackgroundJobs({ storyId: "s-drift", kind: EMBEDDINGS_JOB_KIND })
+			.listBackgroundJobs({
+				storyId: "s-drift",
+				kinds: [EMBEDDINGS_JOB_KIND],
+			})
 			.filter((j) => j.status === "pending");
 		expect(initialPending).toHaveLength(1);
 		const firstJob = initialPending[0];
@@ -304,7 +307,10 @@ describe("Ticket 03 server routes", () => {
 		expect(rebuildJson.staleVectorCount).toBe(1);
 		expect(
 			store
-				.listBackgroundJobs({ storyId: "s-drift", kind: EMBEDDINGS_JOB_KIND })
+				.listBackgroundJobs({
+					storyId: "s-drift",
+					kinds: [EMBEDDINGS_JOB_KIND],
+				})
 				.filter((j) => j.status === "pending"),
 		).toHaveLength(1);
 
@@ -341,7 +347,10 @@ describe("Ticket 03 server routes", () => {
 		expect(rebuild2Json.requeued).toBe(1);
 		expect(
 			store
-				.listBackgroundJobs({ storyId: "s-drift", kind: EMBEDDINGS_JOB_KIND })
+				.listBackgroundJobs({
+					storyId: "s-drift",
+					kinds: [EMBEDDINGS_JOB_KIND],
+				})
 				.filter((j) => j.status === "pending"),
 		).toHaveLength(3);
 	});

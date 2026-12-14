@@ -48,6 +48,7 @@ function fakeChannelsConfig(): LlmChannelsConfig {
 					maxRetries: 0,
 					retryBaseDelayMs: 0,
 					timeoutMs: 1_000,
+					cacheRetention: "none",
 				},
 			],
 		]),
@@ -83,6 +84,7 @@ function fakeChannelsConfig(): LlmChannelsConfig {
 		]),
 		roles: new Map(),
 		embeddings: new Map(),
+		reranker: null,
 	};
 }
 
@@ -108,6 +110,7 @@ class FakeBackgroundClient implements LlmStreamingClient {
 			attempts: 1,
 			rounds: 1,
 			truncation: null,
+			continuation: null,
 		};
 	}
 
@@ -139,7 +142,7 @@ async function startA2Server(): Promise<{
 		channels: {
 			load: async () => config,
 			createClient: () => client,
-			createBackgroundRegistry: () => createBackgroundJobRegistry(),
+			createBackgroundRegistry: () => createBackgroundJobRegistry({}),
 		},
 	});
 	onTestFinished(() => server.close());

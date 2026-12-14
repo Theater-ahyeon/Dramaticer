@@ -36,7 +36,7 @@ function gzipBase64(text: string): string {
 }
 
 describe("A1：直出 HTML 渲染、离线 Vue 3 Vendor 与 Gzip 域名扫描", () => {
-	it("直出 HTML 与围栏 HTML 在未命中美化正则时也不被转义，并剥离外层文档壳", () => {
+	it("直出 HTML 与围栏 HTML 在未命中美化正则时也不被转义，并剥离外层文档壳", async () => {
 		const store = openStore();
 		store.createStory({ id: "s1", title: "直出 HTML 测试" });
 		const card = parseCharacterCardJson(
@@ -73,7 +73,7 @@ describe("A1：直出 HTML 渲染、离线 Vue 3 Vendor 与 Gzip 域名扫描", 
 		const directHtml =
 			'<!DOCTYPE html><html><head><style>.hud{color:red}</style></head><body><div class="hud">生命 100</div></body></html>';
 		expect(renderer.patterns?.some((re) => re.test(directHtml))).toBe(true);
-		const renderedDirect = renderer.render({
+		const renderedDirect = await renderer.render({
 			nodeId: "n1",
 			raw: directHtml,
 			blocks: [],
@@ -87,7 +87,7 @@ describe("A1：直出 HTML 渲染、离线 Vue 3 Vendor 与 Gzip 域名扫描", 
 
 		const fencedHtml =
 			'序言\n```html\n<section class="panel">面板</section>\n```';
-		const renderedFenced = renderer.render({
+		const renderedFenced = await renderer.render({
 			nodeId: "n2",
 			raw: fencedHtml,
 			blocks: [],
@@ -99,7 +99,7 @@ describe("A1：直出 HTML 渲染、离线 Vue 3 Vendor 与 Gzip 域名扫描", 
 		expect(renderedFenced?.html).not.toContain("&lt;section");
 
 		const plainWithCustomTag = "<custom_status>力量：5</custom_status>";
-		const renderedPlain = renderer.render({
+		const renderedPlain = await renderer.render({
 			nodeId: "n3",
 			raw: plainWithCustomTag,
 			blocks: [],
@@ -215,7 +215,7 @@ describe("A1：直出 HTML 渲染、离线 Vue 3 Vendor 与 Gzip 域名扫描", 
 		]);
 	});
 
-	it("仅开场白含直出 HTML（零正则零脚本）也保留配置并可渲染，且 gzip 内的 fetch 域名被归类为 api", () => {
+	it("仅开场白含直出 HTML（零正则零脚本）也保留配置并可渲染，且 gzip 内的 fetch 域名被归类为 api", async () => {
 		expect(classifySandboxDomainHint("fonts.googleapis.com")).toBe("cdn");
 		expect(classifySandboxDomainHint("ajax.googleapis.com")).toBe("cdn");
 		expect(classifySandboxDomainHint("code.jquery.com")).toBe("cdn");
@@ -251,7 +251,7 @@ describe("A1：直出 HTML 渲染、离线 Vue 3 Vendor 与 Gzip 域名扫描", 
 		expect(stRendererSummaries(config)).toHaveLength(1);
 		const renderer = createStCardFloorRenderer(config);
 		expect(renderer).not.toBeNull();
-		const rendered = renderer?.render({
+		const rendered = await renderer?.render({
 			nodeId: "n1",
 			raw: '<div class="banner">欢迎</div>',
 			blocks: [],

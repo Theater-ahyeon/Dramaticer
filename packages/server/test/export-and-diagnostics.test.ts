@@ -63,9 +63,9 @@ function makeTrace(input: {
 		profile: "native",
 		createdAt: input.createdAt,
 		context: {
-			budget: 8000,
-			used: input.promptTokens,
-			segments: [],
+			budgetTokens: 8000,
+			totalTokens: input.promptTokens,
+			entries: [],
 		},
 		llm: {
 			role: "writer",
@@ -78,6 +78,7 @@ function makeTrace(input: {
 				promptTokens: input.promptTokens,
 				completionTokens: input.completionTokens,
 				totalTokens: input.promptTokens + input.completionTokens,
+				reasoningTokens: null,
 				cachedTokens: input.cachedTokens,
 			},
 			attempts: 1,
@@ -102,7 +103,7 @@ function makeTrace(input: {
 			rejected: [],
 		},
 		structured: {
-			mode: "none",
+			mode: "text-tags",
 			acceptedStateUpdates: 0,
 			acceptedNotes: 0,
 			issues: [],

@@ -311,10 +311,10 @@ describe("渠道原生元数据", () => {
 		const replayed = requests[1]?.messages.find(
 			(message) => message.role === "assistant",
 		);
-		expect(replayed?.native).toEqual(native);
 		if (replayed === undefined || replayed.role !== "assistant") {
 			throw new Error("第二次请求里没有助手消息");
 		}
+		expect(replayed.native).toEqual(native);
 		expect(replayed.toolCalls).toHaveLength(1);
 		expect(replayed.toolCalls?.[0]?.native).toEqual({
 			thoughtSignature: THOUGHT_SIGNATURE,

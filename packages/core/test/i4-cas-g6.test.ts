@@ -8,6 +8,7 @@ import {
 	CasConflictError,
 	LATEST_SCHEMA_VERSION,
 	LiteKernel,
+	type LlmAssistantNative,
 	type LlmClient,
 	type LlmResult,
 	type LlmStreamingClient,
@@ -307,7 +308,7 @@ describe("node_metadata 推理签名独立持久化与透传", () => {
 			role: "assistant",
 			raw: "带思考签名的正文",
 		});
-		const native = {
+		const native: LlmAssistantNative = {
 			content: [
 				{
 					type: "thinking",
@@ -371,7 +372,7 @@ describe("node_metadata 推理签名独立持久化与透传", () => {
 describe("G6 / I17: 插件热路径超时熔断并写入 Trace", () => {
 	it("runTurnHook 超时跳过并产出 timeout Trace 记录，renderFloor 超时降级兜底", async () => {
 		const hookResult = await runTurnHook({
-			extension: "context.contributor",
+			extension: "context.slot",
 			hook: "slot:lore",
 			plugin: "slow-plugin",
 			budgetMs: 25,

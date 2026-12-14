@@ -3,6 +3,7 @@ import {
 	type ContextSlotProviders,
 	type LlmRequest,
 	type LlmResult,
+	type LlmStreamEvent,
 	type LlmStreamingClient,
 	type StoryStore,
 	type TurnTrace,
@@ -1161,7 +1162,7 @@ describe("统一上下文全文、dropped 视图与一次性再注入", () => {
 				throw new Error("不使用 complete");
 			},
 			stream() {
-				return createEventStream(async (emit) => {
+				return createEventStream<LlmStreamEvent, LlmResult>(async (emit) => {
 					emit({ type: "text_delta", delta: "刚摸到铁匣" });
 					emitted.resolve();
 					const aborted = Promise.withResolvers<never>();
@@ -1170,7 +1171,7 @@ describe("统一上下文全文、dropped 视图与一次性再注入", () => {
 						() => aborted.reject(controller.signal.reason),
 						{ once: true },
 					);
-					await aborted.promise;
+					return aborted.promise;
 				});
 			},
 		};

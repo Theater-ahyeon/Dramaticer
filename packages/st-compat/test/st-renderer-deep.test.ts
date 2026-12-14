@@ -164,7 +164,7 @@ describe("单条显示正则故障隔离与结构化诊断", () => {
 		expect(r3.diagnostics[0]?.code).toBe("input_too_long");
 	});
 
-	it("createStCardFloorRenderer 隔离高回溯正则且将诊断注入 window.__stRegexDiagnostics", () => {
+	it("createStCardFloorRenderer 隔离高回溯正则且将诊断注入 window.__stRegexDiagnostics", async () => {
 		const store = openStore();
 		store.createStory({ id: "s-redos", title: "正则隔离测试" });
 		const card = parseCharacterCardJson(
@@ -210,7 +210,7 @@ describe("单条显示正则故障隔离与结构化诊断", () => {
 			readStCardUiConfig(store, "s-redos"),
 		);
 		expect(renderer).not.toBeNull();
-		const rendered = renderer?.render({
+		const rendered = await renderer?.render({
 			nodeId: "n1",
 			raw: "<card>状态良好</card>",
 			blocks: [],

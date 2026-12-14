@@ -39,7 +39,7 @@ describe("重型酒馆卡兼容层加固（注释宏、楼层脚本去重、MVU 
 		expect(prompt).not.toContain("场景：");
 	});
 
-	it("重型故事级脚本套件不在纯文本楼层重复加载，仅在命中正则时轻量渲染且剥离裸 MVU JSON Patch 围栏", () => {
+	it("重型故事级脚本套件不在纯文本楼层重复加载，仅在命中正则时轻量渲染且剥离裸 MVU JSON Patch 围栏", async () => {
 		const heavyConfig: StCardUiConfig = {
 			version: 1,
 			characterName: "重型测试卡",
@@ -66,7 +66,7 @@ describe("重型酒馆卡兼容层加固（注释宏、楼层脚本去重、MVU 
 		if (renderer === null) return;
 
 		// 未命中任何显示正则的纯正文楼层退回原生 React 排版
-		const plainFloor = renderer.render({
+		const plainFloor = await renderer.render({
 			nodeId: "n-plain",
 			raw: "窗外阳光很好，两人交换了一个眼神。",
 			blocks: [],
@@ -90,7 +90,7 @@ describe("重型酒馆卡兼容层加固（注释宏、楼层脚本去重、MVU 
 			],
 		});
 		expect(
-			hiddenSlotRenderer?.render({
+			await hiddenSlotRenderer?.render({
 				nodeId: "n-hidden-slot",
 				raw: "柴油机的声音渐近。<IMG>cg_truck</IMG>\n两人躲在油桶后。",
 				blocks: [],
@@ -99,7 +99,7 @@ describe("重型酒馆卡兼容层加固（注释宏、楼层脚本去重、MVU 
 		).toBeNull();
 
 		// 命中显示正则的楼层轻量渲染：不重复塞入 3 个故事级脚本，且清掉裸 MVU Patch 围栏、保留普通代码块
-		const matchedFloor = renderer.render({
+		const matchedFloor = await renderer.render({
 			nodeId: "n-evt",
 			raw: [
 				"<WorldEvent>校园广播响起</WorldEvent>",
@@ -282,12 +282,21 @@ describe("重型酒馆卡兼容层加固（注释宏、楼层脚本去重、MVU 
 			ejsActive: true,
 			mvuActive: true,
 			worldbookName: "实时世界书",
-			cardScriptsMeta: [{ id: "s1", name: "面板", enabled: true }],
+			cardScriptsMeta: [
+				{ id: "s1", name: "面板", enabled: true, type: "script" },
+			],
 		});
 		const posted: Array<Record<string, unknown>> = [];
 		const listeners = new Map<string, Array<(e: unknown) => void>>();
 		const makeEl = (tag: string, id = "") => {
 			const elListeners = new Map<string, Array<(e: unknown) => void>>();
+			const dispatchEvent = (evt: {
+				type: string;
+				preventDefault?: () => void;
+			}) => {
+				for (const fn of elListeners.get(evt.type) ?? []) fn(evt);
+				return true;
+			};
 			const el: Record<string, unknown> = {
 				tagName: tag.toUpperCase(),
 				id,
@@ -318,12 +327,9 @@ describe("重型酒馆卡兼容层加固（注释宏、楼层脚本去重、MVU 
 					list.push(fn);
 					elListeners.set(type, list);
 				},
-				dispatchEvent(evt: { type: string; preventDefault?: () => void }) {
-					for (const fn of elListeners.get(evt.type) ?? []) fn(evt);
-					return true;
-				},
+				dispatchEvent,
 				click() {
-					this.dispatchEvent({ type: "click", preventDefault() {} });
+					dispatchEvent({ type: "click", preventDefault() {} });
 				},
 			};
 			return el;
@@ -668,7 +674,7 @@ describe("重型酒馆卡兼容层加固（注释宏、楼层脚本去重、MVU 
 		expect(res.getBtnHit()).toBe(1);
 	});
 
-	it("楼层渲染器展开 {{userAvatarPath}} 宏为内联 data URI 并将 <style> 内 vh 重写为 --TH-viewport-height", () => {
+	it("楼层渲染器展开 {{userAvatarPath}} 宏为内联 data URI 并将 <style> 内 vh 重写为 --TH-viewport-height", async () => {
 		const renderer = createStCardFloorRenderer({
 			version: 1,
 			characterName: "修仙卡",
@@ -678,7 +684,7 @@ describe("重型酒馆卡兼容层加固（注释宏、楼层脚本去重、MVU 
 			regexes: [],
 			scripts: [],
 		});
-		const rendered = renderer?.render({
+		const rendered = await renderer?.render({
 			nodeId: "n-av",
 			raw: '<style>.hero{min-height:100vh;padding:2.5dvh}</style><img src="{{userAvatarPath}}" class="user_avatar" />',
 			blocks: [],

@@ -132,7 +132,10 @@ async function runDeep(input: {
 		toolTransport: input.transport ?? "native",
 		turnMode: "deep",
 		onToolProgress: input.onToolProgress,
-		disabledPluginTools: input.disabledPluginTools,
+		disabledPluginTools: {
+			fast: input.disabledPluginTools?.fast ?? [],
+			deep: input.disabledPluginTools?.deep ?? [],
+		},
 	});
 }
 
@@ -395,14 +398,14 @@ describe("深回合内的台账写入", () => {
 				transport,
 				structuredOutput: transport === "text" ? "text-tags" : "function-call",
 			});
-			paths.push(turn.stateDiffs.map((diff) => [...diff.path]));
+			paths.push(turn.stateDiffs.map((diff) => diff.path.join("/")));
 			expect(turn.trace.tools.calls.map((call) => call.name)).toEqual([
 				"ledger_write",
 				"state_get",
 			]);
 		}
 		expect(paths[0]).toEqual(paths[1]);
-		expect(paths[0]).toEqual([["character", "卫宫", "status"]]);
+		expect(paths[0]).toEqual(["character/卫宫/status"]);
 	});
 
 	it("未启用的侧效应工具返回错误，未注册的工具被拒绝", async () => {

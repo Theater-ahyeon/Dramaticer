@@ -204,14 +204,14 @@ describe("楼层渲染器扩展点", () => {
 });
 
 describe("声明式楼层渲染器", () => {
-	it("模板里的占位符换成转义后的原文，权限按白名单校验", () => {
+	it("模板里的占位符换成转义后的原文，权限按白名单校验", async () => {
 		const plugin = parseRenderer({
 			patterns: ["状态栏|气力"],
 			script: "fetch('https://example.com/lib.js')",
 		});
 		const definition = createDeclarativeFloorRenderer(plugin);
 		expect(definition.permissions).toEqual(["sendMessage"]);
-		const rendered = definition.render({
+		const rendered = await definition.render({
 			nodeId: "n",
 			raw: "<状态栏>气力：3</状态栏>",
 			blocks: [],
@@ -240,7 +240,9 @@ describe("声明式楼层渲染器", () => {
 			blockTypes: [],
 			patterns: ["/<stat>[\\s\\S]*?<\\/stat>/s"],
 		});
-		expect(createDeclarativeFloorRenderer(plugin).patterns[0]?.flags).toBe("s");
+		expect(createDeclarativeFloorRenderer(plugin).patterns?.[0]?.flags).toBe(
+			"s",
+		);
 		const kernel = new LiteKernel();
 		await kernel.load(createDeclarativeFloorRendererPlugin(plugin));
 		const outcome = await kernel.renderFloor({

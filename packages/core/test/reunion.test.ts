@@ -235,15 +235,17 @@ describe("重逢注入", () => {
 		expect(provider.provide(request("u5"))).toBeNull();
 	});
 
-	it("槽位返回一条 system 消息，来源带种类计数", () => {
+	it("槽位返回一条 system 消息，来源带种类计数", async () => {
 		const store = seed();
 		append(store, "u5", "a4", "user", "我走回老教室。");
 		const provider = createReunionSlotProvider(store, { recentFloors: 2 });
-		const content = provider.provide(request("u5"));
-		expect(content?.messages).toHaveLength(1);
-		expect(content?.messages[0]?.role).toBe("system");
-		expect(content?.messages[0]?.content).toContain("重逢档案：");
-		expect(content?.source).toBe("reunion:地点 1");
+		const content = await provider.provide(request("u5"));
+		expect(content).not.toBeNull();
+		if (content === null) throw new Error("重逢槽位没有提供内容");
+		expect(content.messages).toHaveLength(1);
+		expect(content.messages[0]?.role).toBe("system");
+		expect(content.messages[0]?.content).toContain("重逢档案：");
+		expect(content.source).toBe("reunion:地点 1");
 	});
 
 	it("场记显示人物还在场时不注入", () => {

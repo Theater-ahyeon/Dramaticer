@@ -211,7 +211,6 @@ describe("模板深回合配置校验", () => {
 				template,
 				budgetTokens: 4_000,
 				profile: "native",
-				directorIntensity: null,
 				providers: undefined,
 			});
 		expect(fingerprint({ ...base, deepTurn: { maxToolCalls: 12 } })).not.toBe(

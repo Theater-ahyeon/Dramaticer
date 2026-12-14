@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
 	type BackgroundDrainResult,
+	type LlmChannelConfig,
 	type LlmChannelsConfig,
 	type LlmClient,
 	type LlmRequest,
@@ -129,7 +130,8 @@ function createConfig(): LlmChannelsConfig {
 		maxRetries: 0,
 		retryBaseDelayMs: 0,
 		timeoutMs: 1_000,
-	};
+		cacheRetention: "none",
+	} satisfies LlmChannelConfig;
 	const model = {
 		alias: "background",
 		id: "fake-model",
@@ -146,6 +148,7 @@ function createConfig(): LlmChannelsConfig {
 		models: new Map([["background", model]]),
 		roles: new Map(),
 		embeddings: new Map(),
+		reranker: null,
 	};
 }
 

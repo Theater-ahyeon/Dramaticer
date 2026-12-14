@@ -147,7 +147,9 @@ describe("Ticket 06: 4 个正交 ST 兼容子插件", () => {
 		store.createStory({ id: "s1", title: "拆包测试" });
 		const ext = createStCompatHostExtensions();
 		const cardCodec = ext.content.card;
-		if (cardCodec === undefined) throw new Error("card codec missing");
+		if (cardCodec === undefined || cardCodec === null) {
+			throw new Error("card codec missing");
+		}
 
 		const cardJson = JSON.stringify({
 			spec: "chara_card_v2",
@@ -276,7 +278,9 @@ describe("Ticket 06: 4 个正交 ST 兼容子插件", () => {
 		store.createStory({ id: "s1", title: "预设测试" });
 		const ext = createStCompatHostExtensions();
 		const presetCodec = ext.content.preset;
-		if (presetCodec === undefined) throw new Error("preset codec missing");
+		if (presetCodec === undefined || presetCodec === null) {
+			throw new Error("preset codec missing");
+		}
 
 		const presetJson = JSON.stringify({
 			name: "古风叙事预设",
@@ -463,7 +467,9 @@ describe("Ticket 06: 4 个正交 ST 兼容子插件", () => {
 		const { client, requests } = createFakeClient([
 			'她推开木门。\n<UpdateVariable>\n<JSONPatch>[{"op":"replace","path":"/mood","value":"警觉"}]</JSONPatch>\n</UpdateVariable>',
 		]);
-		const template = createDefaultContextTemplate({ structuredOutput: "tags" });
+		const template = createDefaultContextTemplate({
+			structuredOutput: "text-tags",
+		});
 		const res = await runChatTurn({
 			store,
 			client,
@@ -476,11 +482,11 @@ describe("Ticket 06: 4 个正交 ST 兼容子插件", () => {
 			afterTurnHooks: scope.afterTurnHooks,
 			activePluginIds: scope.activePluginIds,
 			budgetTokens: 4000,
-			structuredOutput: "tags",
+			structuredOutput: "text-tags",
 		});
 
-		expect(res.trace.cache.degraded).toBe(true);
-		expect(res.trace.cache.breakFloor).not.toBeNull();
+		expect(res.trace.cache?.degraded).toBe(true);
+		expect(res.trace.cache?.breakFloor).not.toBeNull();
 		const compiledTexts =
 			requests[0]?.messages.map((m) => m.content).join("\n") ?? "";
 		expect(compiledTexts).toContain("EJS结果=3");
@@ -521,7 +527,7 @@ describe("Ticket 06: 4 个正交 ST 兼容子插件", () => {
 			afterTurnHooks: scopeAfterOff.afterTurnHooks,
 			activePluginIds: scopeAfterOff.activePluginIds,
 			budgetTokens: 4000,
-			structuredOutput: "tags",
+			structuredOutput: "text-tags",
 		});
 		expect(
 			resOff.trace.context.entries.some(
@@ -543,7 +549,7 @@ describe("Ticket 06: 4 个正交 ST 兼容子插件", () => {
 			transportRewriterPlugin: "compat.st-worldbook",
 			activePluginIds: scopeAfterOff.activePluginIds,
 			budgetTokens: 4000,
-			structuredOutput: "tags",
+			structuredOutput: "text-tags",
 		});
 		expect(failingRes.node.raw).toContain("默认回复");
 		expect(
@@ -706,12 +712,12 @@ describe("Ticket 06: 4 个正交 ST 兼容子插件", () => {
 			client,
 			storyId: "s1",
 			userText: "继续",
-			template: createDefaultContextTemplate({ structuredOutput: "tags" }),
+			template: createDefaultContextTemplate({ structuredOutput: "text-tags" }),
 			providers: scope.providers,
 			worldGuards: scope.worldGuards,
 			activePluginIds: scope.activePluginIds,
 			budgetTokens: 4000,
-			structuredOutput: "tags",
+			structuredOutput: "text-tags",
 		});
 
 		// I4: 原文逐字节未改
@@ -1137,7 +1143,9 @@ describe("Ticket 06: 4 个正交 ST 兼容子插件", () => {
 		});
 		try {
 			const assembled = await assembleContext({
-				template: createDefaultContextTemplate({ structuredOutput: "tags" }),
+				template: createDefaultContextTemplate({
+					structuredOutput: "text-tags",
+				}),
 				budgetTokens: 4000,
 				storyId: "s-wb",
 				nodeId: u1.id,
@@ -1158,7 +1166,9 @@ describe("Ticket 06: 4 个正交 ST 兼容子插件", () => {
 			"第一回合回复。",
 			"第二回合回复。",
 		]);
-		const template = createDefaultContextTemplate({ structuredOutput: "tags" });
+		const template = createDefaultContextTemplate({
+			structuredOutput: "text-tags",
+		});
 		const t1 = await runChatTurn({
 			store,
 			client,
@@ -1170,7 +1180,7 @@ describe("Ticket 06: 4 个正交 ST 兼容子插件", () => {
 			afterTurnHooks: scope.afterTurnHooks,
 			activePluginIds: scope.activePluginIds,
 			budgetTokens: 4000,
-			structuredOutput: "tags",
+			structuredOutput: "text-tags",
 		});
 		expect(requests[0]?.messages.map((m) => m.content).join("\n")).toContain(
 			"密道就在石阶下。",
@@ -1227,7 +1237,7 @@ describe("Ticket 06: 4 个正交 ST 兼容子插件", () => {
 			afterTurnHooks: scopeFresh.afterTurnHooks,
 			activePluginIds: scopeFresh.activePluginIds,
 			budgetTokens: 4000,
-			structuredOutput: "tags",
+			structuredOutput: "text-tags",
 		});
 		// Turn 3 输入不含 "密道"，即使刚换新 scope 也不应注入 Turn 1 的 atDepth
 		expect(
@@ -1287,7 +1297,7 @@ describe("Ticket 06: 4 个正交 ST 兼容子插件", () => {
 			activePluginIds: scopeEjs.activePluginIds,
 			budgetTokens: 4000,
 			hookBudgetMs: 120,
-			structuredOutput: "tags",
+			structuredOutput: "text-tags",
 		});
 		expect(ejsTurn.node.raw).toBe("超时后依然安全回复。");
 		expect(
@@ -1356,7 +1366,9 @@ describe("Ticket 06: 4 个正交 ST 兼容子插件", () => {
 			characterPrompt: "掌柜。",
 			extensions: ext,
 		});
-		const template = createDefaultContextTemplate({ structuredOutput: "tags" });
+		const template = createDefaultContextTemplate({
+			structuredOutput: "text-tags",
+		});
 		const { client, requests } = createFakeClient([
 			"分支A第1回复。",
 			"分支A第2回复。",
@@ -1376,7 +1388,7 @@ describe("Ticket 06: 4 个正交 ST 兼容子插件", () => {
 			afterTurnHooks: scope.afterTurnHooks,
 			activePluginIds: scope.activePluginIds,
 			budgetTokens: 4000,
-			structuredOutput: "tags",
+			structuredOutput: "text-tags",
 		});
 		// Branch A 续写一轮推进 sticky 计时
 		await runChatTurn({
@@ -1390,7 +1402,7 @@ describe("Ticket 06: 4 个正交 ST 兼容子插件", () => {
 			afterTurnHooks: scope.afterTurnHooks,
 			activePluginIds: scope.activePluginIds,
 			budgetTokens: 4000,
-			structuredOutput: "tags",
+			structuredOutput: "text-tags",
 		});
 
 		const effectsAfterA2 = store.getStoryValue(
@@ -1412,7 +1424,7 @@ describe("Ticket 06: 4 个正交 ST 兼容子插件", () => {
 			afterTurnHooks: scope.afterTurnHooks,
 			activePluginIds: scope.activePluginIds,
 			budgetTokens: 4000,
-			structuredOutput: "tags",
+			structuredOutput: "text-tags",
 		});
 		expect(swipe1b.userNode.id).toBe(turn1.userNode.id);
 		expect(swipe1b.node.id).not.toBe(turn1.node.id);
@@ -1437,7 +1449,7 @@ describe("Ticket 06: 4 个正交 ST 兼容子插件", () => {
 			afterTurnHooks: scope.afterTurnHooks,
 			activePluginIds: scope.activePluginIds,
 			budgetTokens: 4000,
-			structuredOutput: "tags",
+			structuredOutput: "text-tags",
 		});
 		expect(requests[3]?.messages.map((m) => m.content).join("\n")).toContain(
 			"密令已生效：暗门敞开。",
@@ -1530,7 +1542,9 @@ describe("Ticket 06: 4 个正交 ST 兼容子插件", () => {
 			'回合2\n<UpdateVariable>\n<JSONPatch>[{"op":"remove","path":"/mp"}]</JSONPatch>\n</UpdateVariable>',
 			"回合3无变量块",
 		]);
-		const template = createDefaultContextTemplate({ structuredOutput: "tags" });
+		const template = createDefaultContextTemplate({
+			structuredOutput: "text-tags",
+		});
 
 		const r1 = await runChatTurn({
 			store,
@@ -1542,7 +1556,7 @@ describe("Ticket 06: 4 个正交 ST 兼容子插件", () => {
 			worldGuards: scope.worldGuards,
 			activePluginIds: scope.activePluginIds,
 			budgetTokens: 4000,
-			structuredOutput: "tags",
+			structuredOutput: "text-tags",
 		});
 		expect(readLedger(store, r1.node.id, ["mvu", "hp"])).toBe(80);
 		expect(readLedger(store, r1.node.id, ["mvu", "bag", "gold"])).toBe(99);
@@ -1560,7 +1574,7 @@ describe("Ticket 06: 4 个正交 ST 兼容子插件", () => {
 			worldGuards: scope.worldGuards,
 			activePluginIds: scope.activePluginIds,
 			budgetTokens: 4000,
-			structuredOutput: "tags",
+			structuredOutput: "text-tags",
 		});
 		const r3 = await runChatTurn({
 			store,
@@ -1572,7 +1586,7 @@ describe("Ticket 06: 4 个正交 ST 兼容子插件", () => {
 			worldGuards: scope.worldGuards,
 			activePluginIds: scope.activePluginIds,
 			budgetTokens: 4000,
-			structuredOutput: "tags",
+			structuredOutput: "text-tags",
 		});
 		expect(readLedger(store, r3.node.id, ["mvu", "mp"])).toBeUndefined();
 
@@ -1585,7 +1599,7 @@ describe("Ticket 06: 4 个正交 ST 兼容子插件", () => {
 		});
 		try {
 			const baseTemplate = createDefaultContextTemplate({
-				structuredOutput: "tags",
+				structuredOutput: "text-tags",
 			});
 			const tplWithEjs = {
 				...baseTemplate,
@@ -1732,12 +1746,12 @@ describe("Ticket 06: 4 个正交 ST 兼容子插件", () => {
 			client,
 			storyId: "s-spreset-out",
 			userText: "下一步",
-			template: createDefaultContextTemplate({ structuredOutput: "tags" }),
+			template: createDefaultContextTemplate({ structuredOutput: "text-tags" }),
 			providers: scope.providers,
 			transportRewriter: scope.transportRewriter,
 			activePluginIds: scope.activePluginIds,
 			budgetTokens: 4000,
-			structuredOutput: "tags",
+			structuredOutput: "text-tags",
 		});
 		const sent = requests[0]?.messages.map((m) => m.content).join("\n") ?? "";
 		expect(sent).not.toContain("BADWORD");
@@ -1766,7 +1780,6 @@ describe("Ticket 06: 4 个正交 ST 兼容子插件", () => {
 				keywords: [],
 				content: "常驻静态世界设定。",
 				constant: true,
-				priority: 100,
 				source: "manual",
 			},
 			{
@@ -1776,7 +1789,6 @@ describe("Ticket 06: 4 个正交 ST 兼容子插件", () => {
 				keywords: ["绝不出现的触发词"],
 				content: "未命中的内容。",
 				constant: false,
-				priority: 50,
 				source: "manual",
 			},
 		]);
@@ -1796,15 +1808,15 @@ describe("Ticket 06: 4 个正交 ST 兼容子插件", () => {
 			client,
 			storyId: "s-wb-clean",
 			userText: "我喝了口茶。",
-			template: createDefaultContextTemplate({ structuredOutput: "tags" }),
+			template: createDefaultContextTemplate({ structuredOutput: "text-tags" }),
 			providers: scope.providers,
 			transportRewriter: scope.transportRewriter,
 			activePluginIds: scope.activePluginIds,
 			budgetTokens: 4_000,
-			structuredOutput: "tags",
+			structuredOutput: "text-tags",
 		});
-		expect(res.trace.cache.degraded).toBe(false);
-		expect(res.trace.cache.breakFloor).toBeNull();
+		expect(res.trace.cache?.degraded).toBe(false);
+		expect(res.trace.cache?.breakFloor).toBeNull();
 		await scope.dispose();
 	});
 });

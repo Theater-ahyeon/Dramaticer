@@ -161,7 +161,7 @@ describe("写作上下文的蓝图摘要", () => {
 	it("只有总纲这类没有可写内容的蓝图不产生空段", () => {
 		const summary = readWritingBlueprintSummary([PREMISE], [], []);
 		expect(summary).not.toBeNull();
-		expect(formatWritingBlueprintSummary(summary ?? null)).toBeNull();
+		expect(formatWritingBlueprintSummary(requireSummary(summary))).toBeNull();
 	});
 
 	it("来源描述不包含其他蓝图条目", () => {

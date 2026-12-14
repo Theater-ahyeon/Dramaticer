@@ -31,6 +31,7 @@ function createConfig(
 		maxRetries: 0,
 		retryBaseDelayMs: 0,
 		timeoutMs: 1_000,
+		cacheRetention: "none" as const,
 	});
 	const model = (alias: string) => ({
 		alias,
@@ -72,6 +73,7 @@ function createConfig(
 		models,
 		roles: new Map(),
 		embeddings: withEmbeddings ? embeddings : new Map(),
+		reranker: null,
 	};
 }
 
@@ -123,7 +125,7 @@ describe("dramaticer work", () => {
 				},
 				registry: createBackgroundJobRegistry({
 					events: (context) => {
-						executed.push(context.job.nodeId);
+						executed.push(context.job.nodeId ?? "");
 					},
 				}),
 				now: () => FIXED_NOW,

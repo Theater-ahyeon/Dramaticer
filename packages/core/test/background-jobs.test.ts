@@ -659,7 +659,9 @@ describe("过期任务丢弃", () => {
 		const executed: string[] = [];
 		const registry = createBackgroundJobRegistry({
 			events: (context) => {
-				executed.push(context.job.nodeId);
+				if (context.job.nodeId !== null) {
+					executed.push(context.job.nodeId);
+				}
 			},
 		});
 		const drain = () =>
@@ -822,7 +824,6 @@ describe("入队只看当前路径", () => {
 			expect(result.discarded).toBe(4);
 			expect(scenario.executed).toEqual(["n-a", "n-b", "n-c", "n-new"]);
 		},
-		{ timeout: 30_000 },
 	);
 
 	it(
@@ -854,61 +855,45 @@ describe("入队只看当前路径", () => {
 				discarded: 4,
 			});
 		},
-		{ timeout: 30_000 },
 	);
 
-	it(
-		"切回旧分支后任务重新入队并执行",
-		{ timeout: 30_000 },
-		async () => {
-			const scenario = await openBranchScenario(5);
-			await scenario.drain();
-			scenario.store.setHead("s1", "n-old-5");
-			const result = await scenario.drain();
-			expect(result.enqueued).toBe(4);
-			expect(
-				result.runs.map((run) => `${String(run.nodeId)}:${run.status}`),
-			).toEqual([
-				"n-old-1:done",
-				"n-old-2:done",
-				"n-old-3:done",
-				"n-old-4:done",
-			]);
-			expect(scenario.executed.slice(-4)).toEqual([
-				"n-old-1",
-				"n-old-2",
-				"n-old-3",
-				"n-old-4",
-			]);
-		},
-		{ timeout: 30_000 },
-	);
+	it("切回旧分支后任务重新入队并执行", { timeout: 30_000 }, async () => {
+		const scenario = await openBranchScenario(5);
+		await scenario.drain();
+		scenario.store.setHead("s1", "n-old-5");
+		const result = await scenario.drain();
+		expect(result.enqueued).toBe(4);
+		expect(
+			result.runs.map((run) => `${String(run.nodeId)}:${run.status}`),
+		).toEqual(["n-old-1:done", "n-old-2:done", "n-old-3:done", "n-old-4:done"]);
+		expect(scenario.executed.slice(-4)).toEqual([
+			"n-old-1",
+			"n-old-2",
+			"n-old-3",
+			"n-old-4",
+		]);
+	});
 
-	it(
-		"旧分支任务不再占据队列头部",
-		{ timeout: 30_000 },
-		async () => {
-			const scenario = await openBranchScenario(25);
-			const first = await scenario.drain();
-			expect(first.discarded).toBe(17);
-			expect(scenario.executed).not.toContain("n-new");
+	it("旧分支任务不再占据队列头部", { timeout: 30_000 }, async () => {
+		const scenario = await openBranchScenario(25);
+		const first = await scenario.drain();
+		expect(first.discarded).toBe(17);
+		expect(scenario.executed).not.toContain("n-new");
 
-			const second = await scenario.drain();
-			expect(second.discarded).toBe(7);
-			expect(second.enqueued).toBe(0);
-			expect(scenario.executed).toContain("n-new");
+		const second = await scenario.drain();
+		expect(second.discarded).toBe(7);
+		expect(second.enqueued).toBe(0);
+		expect(scenario.executed).toContain("n-new");
 
-			const third = await scenario.drain();
-			expect(third).toEqual({ enqueued: 0, discarded: 0, runs: [] });
-			expect(
-				scenario.store.listBackgroundJobs({
-					storyId: "s1",
-					status: "pending",
-				}),
-			).toEqual([]);
-		},
-		{ timeout: 30_000 },
-	);
+		const third = await scenario.drain();
+		expect(third).toEqual({ enqueued: 0, discarded: 0, runs: [] });
+		expect(
+			scenario.store.listBackgroundJobs({
+				storyId: "s1",
+				status: "pending",
+			}),
+		).toEqual([]);
+	});
 });
 
 describe("进程中断后的恢复", () => {

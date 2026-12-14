@@ -175,7 +175,11 @@ describe("运行日志存储", () => {
 			payload: { name: "history_read", permission: "read" },
 		});
 		const raw = new Database(path);
-		onTestFinished(() => raw.close());
+		onTestFinished(() => {
+			expect(raw.open).toBe(true);
+			raw.close();
+		});
+
 		expect(() =>
 			raw
 				.prepare(

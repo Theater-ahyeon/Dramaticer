@@ -2,7 +2,6 @@ import Database from "better-sqlite3";
 import { describe, expect, it } from "vitest";
 import {
 	BACKGROUND_BUDGET_PER_FLOOR,
-	DEFAULT_CONTEXT_TEMPLATE,
 	LATEST_SCHEMA_VERSION,
 	type LlmRequest,
 	type LlmResult,
@@ -361,9 +360,12 @@ describe("Ticket 04 Part B: native.living-world 活体世界三层与节奏锁",
 		expect(OFFSCREEN_TICK_JOB_PLUGIN).toBe("background.offscreen-tick");
 		expect(BACKGROUND_BUDGET_PER_FLOOR).toBe(2);
 		const registry = createDefaultBackgroundJobRegistry();
-		expect(registry.get(OFFSCREEN_TICK_JOB_KIND)).toBeDefined();
+		const offscreenTick = registry.get(OFFSCREEN_TICK_JOB_KIND);
+		if (offscreenTick === undefined) {
+			throw new Error("缺少 offscreen_tick 后台任务类型");
+		}
 		expect(
-			resolveBackgroundJobPriority(OFFSCREEN_TICK_JOB_KIND, registry),
+			resolveBackgroundJobPriority(OFFSCREEN_TICK_JOB_KIND, offscreenTick),
 		).toBe(50);
 		expect(drainBackgroundJobs).toBeTypeOf("function");
 	});
@@ -465,9 +467,9 @@ describe("Ticket 04 Part B: native.living-world 活体世界三层与节奏锁",
 		);
 		expect(worldSeg?.status).toBe("included");
 		expect(worldSeg?.zone).toBe("hotSuffix");
-		expect(turnRes.trace.cache.zoneTokens?.hotSuffix ?? 0).toBeLessThanOrEqual(
-			800,
-		);
+		const cache = turnRes.trace.cache;
+		if (cache === undefined) throw new Error("回合 Trace 缺少缓存统计");
+		expect(cache.zoneTokens?.hotSuffix ?? 0).toBeLessThanOrEqual(800);
 
 		const reqMessages = requests[0]?.messages ?? [];
 		expect(reqMessages.map((m) => m.content).join("\n")).toContain(

@@ -66,7 +66,9 @@ describe("开放故事包（.dramaticer.zip）与统一玩家人设库", () => {
 			updatedAt: "now",
 		});
 		const file = makeTempDir(".tmp-pack-assets-");
-		const exported = exportStoryPack(source, story.id, {});
+		const exported = exportStoryPack(source, story.id, {
+			imagesMediaDir: file,
+		});
 
 		const target = openTempStore().store;
 		target.createLoreLibrary({ id: "source-book", name: "目标已有设定" });
@@ -289,7 +291,7 @@ describe("开放故事包（.dramaticer.zip）与统一玩家人设库", () => {
 			name: "目标角色",
 			payloadJson: '{"owner":"target"}',
 		});
-		const exported = exportStoryPack(source, story.id, {});
+		const exported = exportStoryPack(source, story.id, { imagesMediaDir: "" });
 		const imported = importStoryPack(target, exported.zipBytes, {
 			imagesMediaDir: makeTempDir(".tmp-pack-card-conflict-"),
 		});
@@ -333,7 +335,7 @@ describe("开放故事包（.dramaticer.zip）与统一玩家人设库", () => {
 			?.sync_uid;
 		expect(sourceSyncUid).toBeTypeOf("string");
 
-		const exported = exportStoryPack(source, story.id, {});
+		const exported = exportStoryPack(source, story.id, { imagesMediaDir: "" });
 		const options = { imagesMediaDir: makeTempDir(".tmp-pack-sandbox-dst-") };
 		const first = importStoryPack(target, exported.zipBytes, options);
 		const second = importStoryPack(target, exported.zipBytes, options);
@@ -396,7 +398,7 @@ describe("开放故事包（.dramaticer.zip）与统一玩家人设库", () => {
 				"UPDATE stories SET card_id = (SELECT id FROM character_profiles LIMIT 1) WHERE id = ?",
 			)
 			.run(story.id);
-		const exported = exportStoryPack(source, story.id, {});
+		const exported = exportStoryPack(source, story.id, { imagesMediaDir: "" });
 		const entries = readBackupArchive(exported.zipBytes);
 		const world = parseYaml(
 			new TextDecoder().decode(entries["world.yaml"]),
@@ -663,15 +665,15 @@ describe("开放故事包（.dramaticer.zip）与统一玩家人设库", () => {
 		expect(headId).not.toBeNull();
 		if (headId) {
 			expect(targetStore.getNode(headId)?.raw).toBe("掌柜正把铜灯往窗边推去。");
-			expect(readLedger(targetStore, headId).scene).toMatchObject({
-				location: "二楼临街雅间",
+			expect(readLedger(targetStore, headId)).toMatchObject({
+				scene: { location: "二楼临街雅间" },
 			});
 		}
 		const altSister = importedNodes.find((n) => n.raw === "店里只有炉火微明。");
 		expect(altSister).toBeDefined();
 		if (altSister) {
-			expect(readLedger(targetStore, altSister.id).scene).toMatchObject({
-				location: "大堂火塘旁",
+			expect(readLedger(targetStore, altSister.id)).toMatchObject({
+				scene: { location: "大堂火塘旁" },
 			});
 		}
 
@@ -1131,7 +1133,7 @@ describe("开放故事包（.dramaticer.zip）与统一玩家人设库", () => {
 							injected: [
 								{
 									nodeId: nUser.id,
-									kind: "floor",
+									kind: "event",
 									scope: "floor",
 									parentOrdinal: null,
 								},
@@ -1152,6 +1154,7 @@ describe("开放故事包（.dramaticer.zip）与统一玩家人设库", () => {
 					completionTokens: 50,
 					totalTokens: 250,
 					cachedTokens: 0,
+					reasoningTokens: 0,
 				},
 				attempts: 1,
 				rounds: 1,

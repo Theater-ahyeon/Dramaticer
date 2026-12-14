@@ -1198,7 +1198,7 @@ describe("书架楼层编号", () => {
 			profile: "native",
 			createdAt: new Date().toISOString(),
 			context: { budgetTokens: 1000, totalTokens: 100, entries: [] },
-			layout: "cold-hot",
+			layout: "volatility",
 			llm: {
 				role: "writer",
 				model: "claude-sonnet-4-5",

@@ -49,8 +49,9 @@ async function bootTestServer() {
 				models: new Map(),
 				roles: new Map(),
 				embeddings: new Map(),
+				reranker: null,
 			}),
-			createBackgroundRegistry: () => createBackgroundJobRegistry([]),
+			createBackgroundRegistry: () => createBackgroundJobRegistry({}),
 		},
 	});
 	onTestFinished(() => server.close());
@@ -117,20 +118,21 @@ describe("Wave 10A Server：优化读路径与高风险操作自动安全点端�
 			storyId: "s-perf",
 			parentNodeId: "f-099",
 			createdAt: "2026-06-01T00:02:00.000Z",
+			templateId: "default",
 			turnMode: "fast",
-			run: null,
+			profile: "native",
 			context: {
-				templateId: null,
 				budgetTokens: 4096,
-				usedTokens: 200,
-				slots: [],
+				totalTokens: 200,
+				entries: [],
 			},
 			llm: {
+				role: "writer",
 				model: "mock-m",
 				channel: "ch",
-				attempts: 1,
-				rounds: 1,
 				stopReason: "stop",
+				finishReason: "stop",
+				truncations: [],
 				usage: {
 					promptTokens: 200,
 					completionTokens: 80,
@@ -138,9 +140,27 @@ describe("Wave 10A Server：优化读路径与高风险操作自动安全点端�
 					reasoningTokens: null,
 					cachedTokens: 100,
 				},
+				attempts: 1,
+				rounds: 1,
+				cached: false,
+			},
+			tools: {
+				transport: "native",
+				rounds: 0,
+				maxRounds: 3,
+				capped: false,
+				calls: [],
+				rejected: [],
+			},
+			structured: {
+				mode: "text-tags",
+				acceptedStateUpdates: 0,
+				acceptedNotes: 0,
+				issues: [],
 			},
 			timing: { firstTokenMs: 120, durationMs: 420 },
-			structured: { mode: "none", applied: 0, rejected: 0 },
+			deep: null,
+			run: null,
 		});
 
 		// 入队并记录后台任务用量与报错
@@ -193,7 +213,7 @@ describe("Wave 10A Server：优化读路径与高风险操作自动安全点端�
 		expect(jobsView.calls.perFloorTokens).toBe(600);
 		expect(jobsView.recentErrors).toHaveLength(1);
 		expect(jobsView.recentErrors[0]?.error).toBe("模型超时");
-		expect(jobsView.budget.regularUsed).toBe(2);
+		expect(jobsView.budget?.regularUsed).toBe(2);
 
 		// 4. GET /api/stories/:id/floors（4 次批量查询拼出完整楼层批注与开销）
 		const floorsRes = await fetch(`${url}/api/stories/s-perf/floors`);

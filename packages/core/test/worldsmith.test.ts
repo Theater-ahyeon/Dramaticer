@@ -75,10 +75,7 @@ function makeFakeStreamingClient(
 				continuation: null,
 			};
 			let idx = 0;
-			return {
-				[Symbol.asyncIterator]() {
-					return this;
-				},
+			const iterator: AsyncIterator<LlmStreamEvent> = {
 				async next(): Promise<IteratorResult<LlmStreamEvent>> {
 					if (request.signal?.aborted) throw request.signal.reason;
 					if (idx < events.length) {
@@ -88,10 +85,15 @@ function makeFakeStreamingClient(
 					}
 					return { done: true, value: undefined };
 				},
+			};
+			return Object.assign(iterator, {
+				[Symbol.asyncIterator](): AsyncIterator<LlmStreamEvent> {
+					return iterator;
+				},
 				async result(): Promise<LlmResult> {
 					return result;
 				},
-			};
+			});
 		},
 	};
 }
@@ -351,7 +353,7 @@ describe("worldsmith 会话、工具执行、定稿与故事包导出", () => {
 			userText: "检查气压表。",
 			template: createNaiveContextTemplate(),
 			budgetTokens: 8192,
-			structuredOutput: "tags",
+			structuredOutput: "text-tags",
 			turnMode: "deep",
 		});
 		const reqJson = JSON.stringify(captured[0]);

@@ -100,7 +100,9 @@ describe("server 后台任务调度", () => {
 
 	it("可延后任务按真实间隙到期执行，服务重启后按创建时间恢复唤醒", async () => {
 		vi.useFakeTimers();
-		onTestFinished(() => vi.useRealTimers());
+		onTestFinished(() => {
+			vi.useRealTimers();
+		});
 		vi.setSystemTime(new Date("2026-12-11T00:00:00.000Z"));
 		const store = tempStore();
 		seedStory(store, "s1");
@@ -158,7 +160,9 @@ describe("server 后台任务调度", () => {
 
 	it("旧 deferred 任务遇到新楼层推迟间隙时不触发 setTimeout(0) 空转，且按新楼层到期执行", async () => {
 		vi.useFakeTimers();
-		onTestFinished(() => vi.useRealTimers());
+		onTestFinished(() => {
+			vi.useRealTimers();
+		});
 		vi.setSystemTime(new Date("2026-12-11T00:00:00.000Z"));
 		const store = tempStore();
 		store.createStory({ id: "s1", title: "s1" });
@@ -528,7 +532,7 @@ roles:
 							TEST_URL: "http://127.0.0.1:9/v1",
 						},
 						createClient: () => client,
-						createBackgroundRegistry: () => createBackgroundJobRegistry([]),
+						createBackgroundRegistry: () => createBackgroundJobRegistry({}),
 					},
 				}),
 	});

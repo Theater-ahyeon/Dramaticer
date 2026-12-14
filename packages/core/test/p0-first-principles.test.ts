@@ -401,6 +401,7 @@ describe("Phase 0 第一性原理 P0 回归套件（B1–B9 + SQLite WAL/v101）
 			past: [],
 			locked: [],
 			source: "compile",
+			note: null,
 		});
 		store.upsertOpenThread({
 			id: "th-1",

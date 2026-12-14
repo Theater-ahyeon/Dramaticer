@@ -1,7 +1,6 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
-	DIRECTOR_SUFFIX_NOTE,
 	type LlmChannelsConfig,
 	type LlmRequest,
 	type LlmResult,
@@ -52,6 +51,7 @@ function createConfig(): LlmChannelsConfig {
 		maxRetries: 0,
 		retryBaseDelayMs: 0,
 		timeoutMs: 1_000,
+		cacheRetention: "none" as const,
 	});
 	const model = (alias: string) => ({
 		alias,
@@ -75,6 +75,7 @@ function createConfig(): LlmChannelsConfig {
 		]),
 		roles: new Map(),
 		embeddings: new Map(),
+		reranker: null,
 	};
 }
 

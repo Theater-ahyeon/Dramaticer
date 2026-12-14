@@ -34,6 +34,8 @@ function makeResult(overrides: Partial<LlmResult> = {}): LlmResult {
 		cached: false,
 		attempts: 1,
 		rounds: 1,
+		truncation: null,
+		continuation: null,
 		...overrides,
 	};
 }
@@ -133,7 +135,10 @@ describe("createBackgroundUsageClient", () => {
 						[
 							{
 								channel: "ch1",
-								error: new LlmProviderError("ch1", "rate_limit", "429"),
+								error: new LlmProviderError("429", {
+									status: 429,
+									retryable: true,
+								}),
 							},
 						],
 						3,
@@ -144,7 +149,7 @@ describe("createBackgroundUsageClient", () => {
 			stream() {
 				return createEventStream<LlmStreamEvent, LlmResult>(async (emit) => {
 					tick += 40;
-					emit({ type: "text_delta", text: "流式正文" });
+					emit({ type: "text_delta", delta: "流式正文" });
 					await new Promise((resolve) => setTimeout(resolve, 0));
 					tick += 60;
 					return makeResult({
@@ -178,7 +183,7 @@ describe("createBackgroundUsageClient", () => {
 		const stream = wrapped.stream(sampleRequest);
 		const deltas: string[] = [];
 		for await (const event of stream) {
-			if (event.type === "text_delta") deltas.push(event.text);
+			if (event.type === "text_delta") deltas.push(event.delta);
 		}
 		await stream.result();
 		expect(deltas).toEqual(["流式正文"]);

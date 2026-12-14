@@ -71,7 +71,7 @@ async function startBackfillServer(
 							TEST_URL: "http://127.0.0.1:9/v1",
 						},
 						createClient: () => client,
-						createBackgroundRegistry: () => createBackgroundJobRegistry([]),
+						createBackgroundRegistry: () => createBackgroundJobRegistry({}),
 					},
 				}),
 	});

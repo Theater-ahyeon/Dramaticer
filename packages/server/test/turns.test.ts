@@ -57,6 +57,7 @@ function fakeConfig(modelId = "fake-model"): LlmChannelsConfig {
 					maxRetries: 0,
 					retryBaseDelayMs: 0,
 					timeoutMs: 1_000,
+					cacheRetention: "none",
 				},
 			],
 		]),
@@ -78,6 +79,7 @@ function fakeConfig(modelId = "fake-model"): LlmChannelsConfig {
 		]),
 		roles: new Map(),
 		embeddings: new Map(),
+		reranker: null,
 	};
 }
 
@@ -197,9 +199,9 @@ class ScriptedClient implements LlmStreamingClient {
 			);
 			await race.promise;
 		};
-		return {
+		const stream: LlmStream & AsyncIterator<LlmStreamEvent> = {
 			[Symbol.asyncIterator]() {
-				return this;
+				return stream;
 			},
 			async next(): Promise<IteratorResult<LlmStreamEvent>> {
 				const signal = request.signal;
@@ -251,6 +253,7 @@ class ScriptedClient implements LlmStreamingClient {
 				return result;
 			},
 		};
+		return stream;
 	}
 }
 
@@ -1630,7 +1633,6 @@ describe("ActiveTurnHub", () => {
 		const chunks: string[] = [];
 		let ended = false;
 		const res = Object.assign(emitter, {
-			writableEnded: false,
 			destroyed: false,
 			setTimeout: () => res,
 			writeHead: () => res,
@@ -1641,11 +1643,14 @@ describe("ActiveTurnHub", () => {
 			},
 			end() {
 				ended = true;
-				res.writableEnded = true;
 				emitter.emit("close");
 				return res;
 			},
 		}) as unknown as ServerResponse;
+		Object.defineProperty(res, "writableEnded", {
+			configurable: true,
+			get: () => ended,
+		});
 		return { res, chunks, isEnded: () => ended };
 	}
 

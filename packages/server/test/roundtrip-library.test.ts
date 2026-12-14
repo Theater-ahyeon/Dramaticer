@@ -85,6 +85,7 @@ describe("Wave 6C/7B 跨格式往返与书架聚合接口", () => {
 					promptTokens: 120,
 					completionTokens: 40,
 					totalTokens: 160,
+					reasoningTokens: null,
 					cachedTokens: 0,
 				},
 				attempts: 1,

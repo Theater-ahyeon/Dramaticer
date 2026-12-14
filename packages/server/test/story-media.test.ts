@@ -7,7 +7,10 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { crc32, deflateSync } from "node:zlib";
-import { applySettlementProposals, prepareSettlement } from "@dramaticer/core";
+import {
+	applySettlementProposals,
+	prepareSettlementForNodes,
+} from "@dramaticer/core";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { type RunningServer, startServer } from "../src/index.js";
 import {
@@ -311,7 +314,8 @@ describe("故事封面与人物立绘", () => {
 			id: "n-user",
 			storyId: body.story.id,
 			parentId:
-				running.store.ports.nodes.getHeadState(body.story.id).headId ?? null,
+				running.store.ports.nodes.getHeadState(body.story.id).headNodeId ??
+				null,
 			role: "user",
 			raw: "推开山门。",
 		});
@@ -322,10 +326,12 @@ describe("故事封面与人物立绘", () => {
 			role: "assistant",
 			raw: "门后冷风扑面而来。",
 		});
-		const window = prepareSettlement(running.store, body.story.id, {
-			maxFloors: 4,
-			nodeIds: ["n-ai"],
-		});
+		const window = prepareSettlementForNodes(
+			running.store,
+			body.story.id,
+			["n-ai"],
+			{ windowSize: 4 },
+		);
 		expect(window).not.toBeNull();
 		if (window !== null) {
 			// 在活跃外层事务内同步执行（走 uow SAVEPOINT，不会因未 await 的事务而冲突）

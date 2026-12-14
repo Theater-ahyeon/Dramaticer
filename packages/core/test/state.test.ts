@@ -19,6 +19,7 @@ function diff(
 		reason: null,
 		source: "test",
 		storyTime: null,
+		confidence: null,
 		createdAt: "2026-11-07T00:00:00.000Z",
 	};
 	ordinal += 1;

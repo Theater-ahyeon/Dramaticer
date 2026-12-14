@@ -210,12 +210,12 @@ describe("槽位提供者的时间预算", () => {
 	it("钩子超时后保留已记录的模板，之后的记录不再写入", async () => {
 		const { store } = openTempStore();
 		seedStory(store);
-		let captured: TurnHookBudget | null = null;
+		const capture: { budget: TurnHookBudget | null } = { budget: null };
 		const providers: ContextSlotProviders = {
 			character: {
 				plugin: "test/ejs-slow",
 				async provide(request) {
-					captured = request.budget ?? null;
+					capture.budget = request.budget ?? null;
 					request.budget?.recordTemplate({
 						source: "世界书 卡:循环",
 						durationMs: 20,
@@ -242,9 +242,9 @@ describe("槽位提供者的时间预算", () => {
 		expect(hook?.templates).toHaveLength(1);
 		expect(hook?.templates?.[0].source).toBe("世界书 卡:循环");
 
-		if (captured === null) throw new Error("提供者没有拿到时间预算");
-		expect(captured.remainingMs()).toBe(0);
-		captured.recordTemplate({
+		if (capture.budget === null) throw new Error("提供者没有拿到时间预算");
+		expect(capture.budget.remainingMs()).toBe(0);
+		capture.budget.recordTemplate({
 			source: "迟到的模板",
 			durationMs: 1,
 			outcome: "ok",
@@ -331,9 +331,9 @@ describe("废除 request.rewrite 旁路，改为显式 TransportRewriter", () =>
 		expect(
 			requests[0]?.messages.some((m) => m.content === "原样布局注入"),
 		).toBe(true);
-		expect(result.trace.cache.degraded).toBe(true);
-		expect(result.trace.cache.degradationReason).toContain("原样布局");
-		expect(result.trace.cache.breakFloor).toBe(1);
+		expect(result.trace.cache?.degraded).toBe(true);
+		expect(result.trace.cache?.degradationReason).toContain("原样布局");
+		expect(result.trace.cache?.breakFloor).toBe(1);
 	});
 });
 

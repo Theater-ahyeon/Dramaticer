@@ -246,7 +246,7 @@ describe("回合模式与读取工具软上限", () => {
 			{ text: "不该被调用。" },
 		]);
 		const withClock: LlmStreamingClient = {
-			complete: () => client.complete(),
+			complete: (request) => client.complete(request),
 			stream: (request, options) => {
 				const stream = client.stream(request, options);
 				return {

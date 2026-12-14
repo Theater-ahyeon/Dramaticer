@@ -64,12 +64,14 @@ function configWith(
 					maxRetries: 0,
 					retryBaseDelayMs: 0,
 					timeoutMs: 1_000,
+					cacheRetention: "none",
 				},
 			],
 		]),
 		models: new Map(models.map((item) => [item.alias, item])),
 		roles,
 		embeddings: new Map(),
+		reranker: null,
 	};
 }
 

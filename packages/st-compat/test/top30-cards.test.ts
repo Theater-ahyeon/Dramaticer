@@ -54,7 +54,9 @@ describe("W1-M2 Top-30 合成 ST 角色卡兼容回归套件（I2 / I10 纯合�
 		const extensions = createStCompatHostExtensions();
 		const codec = extensions.content.card;
 		expect(codec).toBeDefined();
-		if (codec === undefined) return;
+		if (codec === undefined || codec === null) {
+			throw new Error("card codec missing");
+		}
 
 		let fullPassCount = 0;
 		let blankScreenCount = 0;
@@ -69,7 +71,7 @@ describe("W1-M2 Top-30 合成 ST 角色卡兼容回归套件（I2 / I10 纯合�
 					title: fixture.file,
 				});
 				const card = parseCharacterCardJson(fixture.json);
-				const handle = codec.parseCard({ kind: "json", data: fixture.json });
+				const handle = codec.parseCard({ format: "json", data: fixture.json });
 				const imported = codec.importContent(store, story.id, { card: handle });
 				expect(imported.cardName).toBe(card.name);
 
@@ -114,7 +116,7 @@ describe("W1-M2 Top-30 合成 ST 角色卡兼容回归套件（I2 / I10 纯合�
 					: null;
 				const renderResult =
 					floorRenderer !== null
-						? floorRenderer.render({
+						? await floorRenderer.render({
 								nodeId: openingNode.id,
 								raw: openingNode.raw,
 								blocks: [],
@@ -137,11 +139,16 @@ describe("W1-M2 Top-30 合成 ST 角色卡兼容回归套件（I2 / I10 纯合�
 				}
 
 				// 若含 ST Helper 脚本，校验统一生产底座 st-renderer 宿主载荷构建
-				if (hasScripts) {
+				if (
+					hasScripts &&
+					"createHostPayload" in extensions.floorRenderers &&
+					typeof extensions.floorRenderers.createHostPayload === "function"
+				) {
 					const hostPayload = extensions.floorRenderers.createHostPayload(
 						store,
 						story.id,
 						{
+							storyId: story.id,
 							headNodeId: openingNode.id,
 							state: store.getStateSnapshot(openingNode.id).state,
 							nativeProjection: {},

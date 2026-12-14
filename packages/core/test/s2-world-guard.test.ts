@@ -153,7 +153,7 @@ describe("S2-1：封死 I12 玩家锁两条现网绕过漏洞（turn.ts 与 scen
 			userText: "我朝灯塔走去。",
 			template,
 			providers: {
-				system: createStaticSlotProvider(
+				protocol: createStaticSlotProvider(
 					[{ role: "system", content: "测试系统提示" }],
 					"system",
 				),
@@ -218,7 +218,7 @@ describe("S2-1：封死 I12 玩家锁两条现网绕过漏洞（turn.ts 与 scen
 			userText: "我望向钟楼。",
 			template: createDefaultContextTemplate({ structuredOutput: "text-tags" }),
 			providers: {
-				system: createStaticSlotProvider(
+				protocol: createStaticSlotProvider(
 					[{ role: "system", content: "测试系统提示" }],
 					"system",
 				),
@@ -907,10 +907,10 @@ describe("S2-5：L2 真实 FTS5（trigram + CJK bigram，禁 Intl.Segmenter）+ 
 			async embed(texts) {
 				return texts.map((t) => {
 					if (t.includes("救死扶伤") || t.includes("船医")) {
-						return new Float32Array([0, 1, 0]);
+						return [0, 1, 0];
 					}
-					if (t.includes("印信")) return new Float32Array([1, 0, 0]);
-					return new Float32Array([0, 0, 1]);
+					if (t.includes("印信")) return [1, 0, 0];
+					return [0, 0, 1];
 				});
 			},
 		};

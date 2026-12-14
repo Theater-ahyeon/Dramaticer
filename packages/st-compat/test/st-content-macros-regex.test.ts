@@ -576,7 +576,7 @@ describe("世界书 prompt 正则", () => {
 	): JsonObject {
 		return {
 			uid,
-			key: keys,
+			key: [...keys],
 			keysecondary: [],
 			content,
 			constant: false,

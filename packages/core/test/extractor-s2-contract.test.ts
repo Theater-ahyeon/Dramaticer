@@ -640,7 +640,9 @@ describe("W1-T2 Track 2 Case 1–5 离线合成契约测试", () => {
 				action: "conflict",
 			}),
 		]);
-		expect(store.listLedgerChangeCards("s1", "pending")).toHaveLength(1);
+		expect(
+			store.listLedgerChangeCards("s1", { status: "pending" }),
+		).toHaveLength(1);
 	});
 
 	it("Case 5：D9 剥离变量块与状态栏污染，D10 丢弃 LLM 写卡片变量域并记录 Trace，同时放行确定性插件写入", async () => {

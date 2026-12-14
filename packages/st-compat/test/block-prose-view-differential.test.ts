@@ -1,8 +1,10 @@
 import {
 	type LlmRequest,
+	type LlmResult,
 	type LlmStreamingClient,
 	StoryStore,
 	buildSettlementMessages,
+	createEventStream,
 	createSceneLogHandler,
 	deriveCanonicalProseView,
 	deriveDisplayProseView,
@@ -30,19 +32,38 @@ function createCaptureClient(replyText: string): {
 	readonly requests: LlmRequest[];
 } {
 	const requests: LlmRequest[] = [];
+	const result: LlmResult = {
+		text: replyText,
+		reasoning: "",
+		toolCalls: [],
+		model: "fake-model",
+		channel: "fake",
+		finishReason: "stop",
+		stopReason: "stop",
+		usage: {
+			promptTokens: 12,
+			completionTokens: 12,
+			totalTokens: 24,
+			reasoningTokens: 0,
+			cachedTokens: 0,
+		},
+		raw: null,
+		cached: false,
+		attempts: 1,
+		rounds: 1,
+		truncation: null,
+		continuation: null,
+	};
 	const client: LlmStreamingClient = {
 		async complete(request) {
 			requests.push(request);
-			return {
-				text: replyText,
-				model: "fake-model",
-				channel: "fake",
-				finishReason: "stop",
-				usage: { inputTokens: 12, outputTokens: 12 },
-			};
+			return result;
 		},
-		async *stream() {
-			yield { kind: "done" as const, reason: "stop" as const };
+		stream() {
+			return createEventStream(async (emit) => {
+				emit({ type: "text_delta", delta: replyText });
+				return result;
+			});
 		},
 	};
 	return { client, requests };
@@ -187,17 +208,16 @@ describe("W1-B 差分契约测试：ST 协议块别名注册与五消费方唯�
 				store,
 				client: sceneCapture.client,
 				job: {
-					id: "job-diff-1",
+					id: 1,
 					storyId: "s-diff",
 					kind: "scene_log",
 					nodeId: a1.id,
 					status: "running",
 					attempts: 1,
-					priority: 0,
-					payload: null,
-					error: null,
+					lastError: null,
 					createdAt: new Date().toISOString(),
-					updatedAt: new Date().toISOString(),
+					startedAt: null,
+					finishedAt: null,
 				},
 			});
 			const sceneHistory = sceneCapture.requests[0]?.messages[1]?.content ?? "";

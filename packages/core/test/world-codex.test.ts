@@ -40,7 +40,7 @@ function createFakeClient(reply = "新的楼层。"): {
 } {
 	const requests: LlmRequest[] = [];
 	const client: LlmStreamingClient = {
-		async call(request): Promise<LlmResult> {
+		async complete(request): Promise<LlmResult> {
 			requests.push(request);
 			return {
 				text: reply,
@@ -55,11 +55,13 @@ function createFakeClient(reply = "新的楼层。"): {
 				cached: false,
 				attempts: 1,
 				rounds: 1,
+				truncation: null,
+				continuation: null,
 			};
 		},
 		stream(request: LlmRequest) {
 			return createEventStream(async (emit) => {
-				const result = await this.call(request);
+				const result = await this.complete(request);
 				emit({ type: "text_delta", delta: result.text });
 				return result;
 			});
@@ -320,8 +322,8 @@ describe("L0-L3 四级分层喂给与防双注入", () => {
 			storyId: "s1",
 			characterPrompt: "LEGACY_RAW_CHARACTER_PROMPT_SHOULD_NOT_REPEAT",
 		});
-		const worldIndexOut = await scope.providers["world-index"]?.provide({
-			slot: "world-index",
+		const worldIndexOut = await scope.providers.world_index?.provide({
+			slot: "world_index",
 			storyId: "s1",
 			nodeId: root.id,
 			switches: {},
@@ -633,14 +635,14 @@ describe("L0-L3 四级分层喂给与防双注入", () => {
 					mistakenBeliefs: {
 						[shen.id]: "以为旧信只是普通欠条",
 					},
-					unlockWhen: null,
+					unlockWhen: undefined,
 				},
 				{
 					id: "sec-disabled",
 					fact: "这条秘密将被玩家禁用",
 					knownBy: [lin.id],
 					mistakenBeliefs: {},
-					unlockWhen: null,
+					unlockWhen: undefined,
 				},
 			],
 		});
@@ -734,6 +736,7 @@ describe("L0-L3 四级分层喂给与防双注入", () => {
 			past: [],
 			locked: [],
 			source: "compile",
+			note: null,
 		});
 		store.appendNode({
 			id: "n2",

@@ -129,7 +129,9 @@ describe("活线接线：text_transforms 与 lore_libraries 编译载荷断言�
 			sortOrder: 3,
 		});
 
-		const template = createDefaultContextTemplate({ structuredOutput: "text" });
+		const template = createDefaultContextTemplate({
+			structuredOutput: "text-tags",
+		});
 		const systemLedgerContent =
 			"台账事实：旧暗号与<scratch>系统保留</scratch>必须原样保留。";
 		const systemMemoryContent =
@@ -335,7 +337,9 @@ describe("活线接线：text_transforms 与 lore_libraries 编译载荷断言�
 			updatedAt: new Date().toISOString(),
 		});
 
-		const template = createDefaultContextTemplate({ structuredOutput: "text" });
+		const template = createDefaultContextTemplate({
+			structuredOutput: "text-tags",
+		});
 		const assembled = await assembleContext({
 			template,
 			storyId: story.id,

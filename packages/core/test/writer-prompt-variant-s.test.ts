@@ -309,8 +309,20 @@ describe("D20：Writer Prompt Variant S 黄金契约与不变量门禁", () => {
 			compiled2.ir.coldPrefix.some((m) => m.content.includes("局面")),
 		).toBe(false);
 
-		const bp1Index1 = compiled1.ir.cache.breakpoints.bp1MessageIndex;
-		const bp1Index2 = compiled2.ir.cache.breakpoints.bp1MessageIndex;
+		const breakpoints1 = compiled1.ir.cache.breakpoints;
+		const breakpoints2 = compiled2.ir.cache.breakpoints;
+		expect(breakpoints1).toBeDefined();
+		expect(breakpoints2).toBeDefined();
+		const bp1Index1 = breakpoints1?.bp1MessageIndex;
+		const bp1Index2 = breakpoints2?.bp1MessageIndex;
+		expect(bp1Index1).not.toBeNull();
+		expect(bp1Index2).not.toBeNull();
+		if (bp1Index1 === null || bp1Index1 === undefined) {
+			throw new Error("第一次编译缺少 BP1 断点");
+		}
+		if (bp1Index2 === null || bp1Index2 === undefined) {
+			throw new Error("第二次编译缺少 BP1 断点");
+		}
 		expect(bp1Index1).toBeGreaterThanOrEqual(0);
 		expect(bp1Index2).toBe(bp1Index1);
 		expect(compiled1.cache.degraded).toBe(false);
@@ -329,25 +341,25 @@ describe("D20：Writer Prompt Variant S 黄金契约与不变量门禁", () => {
 		// Anthropic 断点预处理下 BP1 系统块同样逐字节一致
 		const prep1 = prepareBreakpointMessages(
 			compiled1.messages,
-			"anthropic",
-			compiled1.ir.cache.breakpoints,
+			breakpoints1,
+			"anthropic-messages",
 		);
 		const prep2 = prepareBreakpointMessages(
 			compiled2.messages,
-			"anthropic",
-			compiled2.ir.cache.breakpoints,
+			breakpoints2,
+			"anthropic-messages",
 		);
-		expect(prep1.plan?.bp1MessageIndex).toBe(prep2.plan?.bp1MessageIndex);
+		expect(prep1.plan?.bp1Index).toBe(prep2.plan?.bp1Index);
 		expect(
 			Buffer.from(
 				JSON.stringify(
-					prep1.messages.slice(0, (prep1.plan?.bp1MessageIndex ?? 0) + 1),
+					prep1.messages.slice(0, (prep1.plan?.bp1Index ?? 0) + 1),
 				),
 				"utf8",
 			).equals(
 				Buffer.from(
 					JSON.stringify(
-						prep2.messages.slice(0, (prep2.plan?.bp1MessageIndex ?? 0) + 1),
+						prep2.messages.slice(0, (prep2.plan?.bp1Index ?? 0) + 1),
 					),
 					"utf8",
 				),

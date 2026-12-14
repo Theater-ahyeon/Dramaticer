@@ -60,17 +60,6 @@ function seedStory(store: StoryStore): void {
 	});
 }
 
-function selectionLineId(store: StoryStore): string | null {
-	const input = readDirectorActionInput(
-		store,
-		"s1",
-		"n2",
-		DEFAULT_DIRECTOR_CONFIG,
-		"advance",
-	);
-	return selectDirectorAction(input)?.lineId ?? null;
-}
-
 describe("撤回导演安排", () => {
 	it("撤回静音那条线并记进偏好，恢复时只删掉静音", async () => {
 		const { store } = openTempStore();

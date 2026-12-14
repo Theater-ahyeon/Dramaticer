@@ -423,6 +423,13 @@ describe("st-ejs 内容来源范围", () => {
 				},
 			};
 			const wrapped = pipeline.wrapProviders({ history, lore, state });
+			if (
+				wrapped.state === undefined ||
+				wrapped.history === undefined ||
+				wrapped.lore === undefined
+			) {
+				throw new Error("provider 包装结果缺失");
+			}
 			expect(wrapped.state).toBe(state);
 			expect(
 				(await wrapped.state.provide(slotRequest("state", nodeId)))?.messages[0]

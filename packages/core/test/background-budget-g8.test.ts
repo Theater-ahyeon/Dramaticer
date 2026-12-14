@@ -1508,7 +1508,10 @@ describe("I11 回归测试：plannerClient 计量、可重复 story 任务、0-c
 			true,
 		);
 		expect(
-			resolveBackgroundBudgetCategory(IMAGE_ORGANIZER_JOB_KIND, registry),
+			resolveBackgroundBudgetCategory(
+				IMAGE_ORGANIZER_JOB_KIND,
+				registry.get(IMAGE_ORGANIZER_JOB_KIND),
+			),
 		).toBe("exempt_illustration");
 
 		const fakeClient: LlmClient = {

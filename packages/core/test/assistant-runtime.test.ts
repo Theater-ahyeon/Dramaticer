@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import type {
+	JsonObject,
 	LlmCallOptions,
 	LlmRequest,
 	LlmResult,
@@ -113,10 +114,7 @@ class ScriptedClient implements LlmStreamingClient {
 		};
 		let index = 0;
 		let waited = false;
-		return {
-			[Symbol.asyncIterator]() {
-				return this;
-			},
+		const iterator: AsyncIterableIterator<LlmStreamEvent> = {
 			async next(): Promise<IteratorResult<LlmStreamEvent>> {
 				const signal = request.signal;
 				if (signal?.aborted) throw signal.reason;
@@ -143,6 +141,14 @@ class ScriptedClient implements LlmStreamingClient {
 				}
 				return { done: true, value: undefined };
 			},
+			[Symbol.asyncIterator]() {
+				return this;
+			},
+		};
+		return {
+			[Symbol.asyncIterator]() {
+				return iterator;
+			},
 			async result(): Promise<LlmResult> {
 				return result;
 			},
@@ -150,11 +156,7 @@ class ScriptedClient implements LlmStreamingClient {
 	}
 }
 
-function toolCall(
-	id: string,
-	name: string,
-	args: Record<string, unknown>,
-): LlmToolCall {
+function toolCall(id: string, name: string, args: JsonObject): LlmToolCall {
 	return { id, name, arguments: args };
 }
 

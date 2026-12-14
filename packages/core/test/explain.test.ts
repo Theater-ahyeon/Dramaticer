@@ -37,6 +37,8 @@ function traceFor(nodeId: string, parentNodeId: string): TurnTrace {
 		templateId: "dramaticer-default",
 		turnMode: "fast",
 		profile: "native",
+		run: null,
+		deep: null,
 		createdAt: "2026-11-08T00:00:00.000Z",
 		context: {
 			budgetTokens: 1_000,
@@ -72,6 +74,8 @@ function traceFor(nodeId: string, parentNodeId: string): TurnTrace {
 								kind: "chunk",
 								nodeId: "u1",
 								score: 0.5,
+								parentOrdinal: null,
+								parentText: null,
 								sources: [{ route: "bm25", rank: 1 }],
 							},
 						],
@@ -131,7 +135,9 @@ function traceFor(nodeId: string, parentNodeId: string): TurnTrace {
 			rounds: 1,
 			maxRounds: 3,
 			capped: false,
-			calls: [{ name: "memory_search", ok: true, error: null }],
+			calls: [
+				{ name: "memory_search", ok: true, error: null, permission: null },
+			],
 			rejected: [],
 		},
 		structured: {

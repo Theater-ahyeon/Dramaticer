@@ -43,6 +43,7 @@ interface WikiPage {
 
 interface MemoryView {
 	readonly headNodeId: string | null;
+	readonly editRevision?: number;
 	readonly pages: readonly WikiPage[];
 	readonly state: readonly StateItem[];
 	readonly secrets: readonly {
@@ -642,8 +643,9 @@ describe("记忆的玩家修改接口", () => {
 		seedStory(running);
 
 		const initial = await memory(running.origin);
-		expect(typeof initial.editRevision).toBe("number");
-		const rev0 = initial.editRevision ?? 0;
+		const rev0 = initial.editRevision;
+		expect(rev0).toBeTypeOf("number");
+		if (rev0 === undefined) throw new Error("memory 响应缺少 editRevision");
 
 		const okWrite = await post(running.origin, "/api/stories/s1/memory/state", {
 			path: ["character", "凛", "location"],
@@ -671,6 +673,10 @@ describe("记忆的玩家修改接口", () => {
 		).toBe("CAS_CONFLICT");
 
 		const refreshed = await memory(running.origin);
-		expect(refreshed.editRevision).toBeGreaterThan(rev0);
+		const nextRevision = refreshed.editRevision;
+		if (nextRevision === undefined) {
+			throw new Error("memory 响应缺少 editRevision");
+		}
+		expect(nextRevision).toBeGreaterThan(rev0);
 	});
 });

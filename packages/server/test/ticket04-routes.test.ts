@@ -52,6 +52,7 @@ function fakeConfig(): LlmChannelsConfig {
 					maxRetries: 0,
 					retryBaseDelayMs: 0,
 					timeoutMs: 1_000,
+					cacheRetention: "none",
 				},
 			],
 		]),
@@ -73,6 +74,7 @@ function fakeConfig(): LlmChannelsConfig {
 		]),
 		roles: new Map(),
 		embeddings: new Map(),
+		reranker: null,
 	};
 }
 
@@ -126,9 +128,9 @@ class ScriptedClient implements LlmStreamingClient {
 			truncation: null,
 			continuation: null,
 		};
-		return {
+		const stream: LlmStream & AsyncIterator<LlmStreamEvent> = {
 			[Symbol.asyncIterator]() {
-				return this;
+				return stream;
 			},
 			async next(): Promise<IteratorResult<LlmStreamEvent>> {
 				if (!emitted) {
@@ -141,6 +143,7 @@ class ScriptedClient implements LlmStreamingClient {
 				return res;
 			},
 		};
+		return stream;
 	}
 }
 
@@ -168,10 +171,10 @@ async function startTestServer(
 		password: null,
 		log: () => undefined,
 		channels: {
-			load: () => fakeConfig(),
+			load: async () => fakeConfig(),
 			createClient: () => client,
 			createBackgroundRegistry: () =>
-				registry ?? createBackgroundJobRegistry([]),
+				registry ?? createBackgroundJobRegistry({}),
 		},
 	});
 	onTestFinished(() => server.close());

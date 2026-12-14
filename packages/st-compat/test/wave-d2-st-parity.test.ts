@@ -269,14 +269,14 @@ describe("Wave D2: ST 生产级 EJS、MVU Floor 1 播种与惰性 injectPrompts 
 			client,
 			storyId: "s-ejs-prod",
 			userText: "我递上茶盏。",
-			template: createDefaultContextTemplate({ structuredOutput: "tags" }),
+			template: createDefaultContextTemplate({ structuredOutput: "text-tags" }),
 			providers: scope.providers,
 			transportRewriter: scope.transportRewriter,
 			worldGuards: scope.worldGuards,
 			afterTurnHooks: scope.afterTurnHooks,
 			activePluginIds: scope.activePluginIds,
 			budgetTokens: 4000,
-			structuredOutput: "tags",
+			structuredOutput: "text-tags",
 		});
 
 		const sent = requests[0]?.messages.map((m) => m.content).join("\n") ?? "";
@@ -362,12 +362,12 @@ describe("Wave D2: ST 生产级 EJS、MVU Floor 1 播种与惰性 injectPrompts 
 			client,
 			storyId: "s-ejs-guard",
 			userText: "继续",
-			template: createDefaultContextTemplate({ structuredOutput: "tags" }),
+			template: createDefaultContextTemplate({ structuredOutput: "text-tags" }),
 			providers: safeScope.providers,
 			transportRewriter: safeScope.transportRewriter,
 			activePluginIds: safeScope.activePluginIds,
 			budgetTokens: 4000,
-			structuredOutput: "tags",
+			structuredOutput: "text-tags",
 		});
 		expect(safeRes.node.raw).toBe("探针完成。");
 		const safeSent =
@@ -415,13 +415,13 @@ describe("Wave D2: ST 生产级 EJS、MVU Floor 1 播种与惰性 injectPrompts 
 			client,
 			storyId: "s-ejs-loop",
 			userText: "触发死循环",
-			template: createDefaultContextTemplate({ structuredOutput: "tags" }),
+			template: createDefaultContextTemplate({ structuredOutput: "text-tags" }),
 			providers: loopScope.providers,
 			transportRewriter: loopScope.transportRewriter,
 			activePluginIds: loopScope.activePluginIds,
 			budgetTokens: 4000,
 			hookBudgetMs: 120,
-			structuredOutput: "tags",
+			structuredOutput: "text-tags",
 		});
 		expect(loopRes.node.raw).toBe("超时恢复。");
 		expect(
@@ -560,6 +560,7 @@ describe("Wave D2: ST 生产级 EJS、MVU Floor 1 播种与惰性 injectPrompts 
 							maxRetries: 0,
 							retryBaseDelayMs: 0,
 							timeoutMs: 1_000,
+							cacheRetention: "none",
 						},
 					],
 				]),
@@ -585,6 +586,7 @@ describe("Wave D2: ST 生产级 EJS、MVU Floor 1 播种与惰性 injectPrompts 
 					["planner", "main"],
 				]),
 				embeddings: new Map(),
+				reranker: null,
 			}),
 		});
 		activeCleanups.push(() => runtimeManager.close());
@@ -597,7 +599,7 @@ describe("Wave D2: ST 生产级 EJS、MVU Floor 1 播种与惰性 injectPrompts 
 		expect(readLazySandboxPromptPlan(app.store, storyId).items).toHaveLength(0);
 
 		const baseAssembled = await assembleContext({
-			template: createDefaultContextTemplate({ structuredOutput: "tags" }),
+			template: createDefaultContextTemplate({ structuredOutput: "text-tags" }),
 			budgetTokens: 4000,
 			storyId,
 			nodeId: app.store.getHead(storyId)?.id ?? null,

@@ -299,8 +299,8 @@ describe("G4：15 轮合成对话冷前缀 100% 字节稳定 + 动态世界书�
 				model: "fake",
 			});
 
-			expect(result.trace.cache.degraded).toBe(false);
-			expect(result.trace.cache.breakFloor).toBeNull();
+			expect(result.trace.cache?.degraded).toBe(false);
+			expect(result.trace.cache?.breakFloor).toBeNull();
 
 			const sent = requests[i]?.messages ?? [];
 			// 定位热尾缀起点（lore_dynamic 或 situation）
@@ -497,8 +497,8 @@ describe("G4：节点级 prompt 视图缓存（含 customStripTags）与 pack.ts
 			structuredOutput: "text-tags",
 			model: "fake",
 		});
-		expect(turn.trace.cache.degraded).toBe(true);
-		expect(turn.trace.cache.breakFloor).toBe(1);
+		expect(turn.trace.cache?.degraded).toBe(true);
+		expect(turn.trace.cache?.breakFloor).toBe(1);
 		// P1-A：writing:写作选项位于 coldPrefix；当前用户楼层分离到 hotSuffix 尾，已完成历史仅 1 楼故 depth:1 位于第 1 楼前
 		expect(
 			turn.trace.context.entries.find(
@@ -655,19 +655,10 @@ describe("Ticket 03：SceneAnchorBlock 三级单调缓存、hotSuffix 800t 预�
 				messages: [{ role: "system", content: "COLD" }],
 				segments: [],
 				trace: { totalTokens: 10, budgetTokens: 16_000, entries: [] },
-				zones: {
-					coldPrefix: [{ role: "system", content: "COLD" }],
-					chapterArchives: [],
-					historyBlocks: blocks,
-					hotSuffix: [
-						{ role: "system", content: "HOT_IMPORTANT" },
-						{ role: "system", content: "HOT_NOISE_".repeat(140) },
-					],
-					contract: { role: "system", content: WRITING_CONTRACT },
-					assistantPrefill: null,
-					degraded: false,
-					degradationReason: null,
-					breakFloor: null,
+				references: {
+					loreEntryIds: [],
+					sceneAnalysisNodeId: null,
+					retrievalNodeIds: [],
 				},
 			},
 			budgetTokens: 16_000,
@@ -698,6 +689,11 @@ describe("Ticket 03：SceneAnchorBlock 三级单调缓存、hotSuffix 800t 预�
 				messages: [{ role: "system", content: "COLD" }],
 				segments: [],
 				trace: { totalTokens: 10, budgetTokens: 16_000, entries: [] },
+				references: {
+					loreEntryIds: [],
+					sceneAnalysisNodeId: null,
+					retrievalNodeIds: [],
+				},
 			},
 			budgetTokens: 16_000,
 			hotSuffixBudgetTokens: 800,

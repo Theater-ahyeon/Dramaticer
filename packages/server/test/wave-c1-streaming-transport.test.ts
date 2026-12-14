@@ -80,6 +80,7 @@ function fakeConfig(modelId = "fake-model"): LlmChannelsConfig {
 					maxRetries: 0,
 					retryBaseDelayMs: 0,
 					timeoutMs: 2_000,
+					cacheRetention: "none",
 				},
 			],
 		]),
@@ -99,13 +100,14 @@ function fakeConfig(modelId = "fake-model"): LlmChannelsConfig {
 				},
 			],
 		]),
-		roles: new Map([
+		roles: new Map<"writer" | "settler" | "planner" | "judge", string>([
 			["writer", "main"],
 			["settler", "main"],
 			["planner", "main"],
 			["judge", "main"],
 		]),
 		embeddings: new Map(),
+		reranker: null,
 	};
 }
 
@@ -440,6 +442,7 @@ describe("Wave C1: DetachedStreamHub, SSE completeness, /bootstrap & streaming b
 		const mockLlm = createControllableStreamingClient();
 		const server = await startServer({
 			dbPath,
+			webRoot: dir,
 			host: "127.0.0.1",
 			port: 0,
 			password: null,
@@ -760,6 +763,7 @@ describe("Wave C1: DetachedStreamHub, SSE completeness, /bootstrap & streaming b
 		const sseHealthDb = join(dir, "sse-health.db");
 		const server = await startServer({
 			dbPath: sseHealthDb,
+			webRoot: dir,
 			host: "127.0.0.1",
 			port: 0,
 			password: null,
@@ -865,6 +869,7 @@ describe("Wave C1: DetachedStreamHub, SSE completeness, /bootstrap & streaming b
 		writeFileSync(channelsPath, VALID_CHANNELS_YAML, "utf8");
 		const server = await startServer({
 			dbPath: join(dir, "boot-backup.db"),
+			webRoot: dir,
 			host: "127.0.0.1",
 			port: 0,
 			password: null,

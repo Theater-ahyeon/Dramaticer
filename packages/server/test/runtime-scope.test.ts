@@ -282,6 +282,7 @@ describe("Cordis 双作用域故事运行时、热重载与 API 契约", () => {
 						maxRetries: 0,
 						retryBaseDelayMs: 0,
 						timeoutMs: 1_000,
+						cacheRetention: "none",
 					},
 				],
 			]),
@@ -301,12 +302,13 @@ describe("Cordis 双作用域故事运行时、热重载与 API 契约", () => {
 					},
 				],
 			]),
-			roles: new Map([
+			roles: new Map<"writer" | "settler" | "planner" | "judge", string>([
 				["writer", "main"],
 				["settler", "main"],
 				["planner", "main"],
 			]),
 			embeddings: new Map(),
+			reranker: null,
 		};
 		const manager = new StoryRuntimeManager({
 			store,

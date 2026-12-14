@@ -101,7 +101,7 @@ describe("Card-UI v2 兼容运行环境（Vendor / Shim / Cordis 子插件）", 
 		await scope.dispose();
 	});
 
-	it("ST_RENDERER_PERMISSIONS 完整覆盖 L0 13 项能力，Shim 提供 Mvu、只读 Context 与 SecurityError 拦截", () => {
+	it("ST_RENDERER_PERMISSIONS 完整覆盖 L0 13 项能力，Shim 提供 Mvu、只读 Context 与 SecurityError 拦截", async () => {
 		expect(ST_RENDERER_PERMISSIONS).toHaveLength(13);
 		expect(ST_RENDERER_PERMISSIONS).toEqual(
 			expect.arrayContaining([
@@ -160,7 +160,7 @@ describe("Card-UI v2 兼容运行环境（Vendor / Shim / Cordis 子插件）", 
 		const config = readStCardUiConfig(store, "s1");
 		const renderer = createStCardFloorRenderer(config);
 		expect(renderer?.id).toBe(ST_HELPER_RENDERER_ID);
-		const rendered = renderer?.render({
+		const rendered = await renderer?.render({
 			nodeId: "a1",
 			raw: "你好",
 			blocks: [],

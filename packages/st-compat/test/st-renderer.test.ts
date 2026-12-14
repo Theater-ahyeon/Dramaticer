@@ -103,7 +103,7 @@ const EXPECTED_ST_PERMISSIONS = [
 ];
 
 describe("酒馆卡片渲染插件", () => {
-	it("把显示层正则与助手脚本转成渲染器，原文不动", () => {
+	it("把显示层正则与助手脚本转成渲染器，原文不动", async () => {
 		const store = openStore();
 		seed(store);
 		const card = parseCharacterCardJson(JSON.stringify(CARD));
@@ -132,7 +132,7 @@ describe("酒馆卡片渲染插件", () => {
 		if (renderer === null) throw new Error("应该生成渲染器");
 		expect(renderer.id).toBe(ST_HELPER_RENDERER_ID);
 		expect(renderer.allowedStatePrefixes).toEqual(["mvu"]);
-		const content = renderer.render({
+		const content = await renderer.render({
 			nodeId: "a1",
 			raw: RAW,
 			blocks: [],
@@ -147,7 +147,7 @@ describe("酒馆卡片渲染插件", () => {
 		expect(store.getNode("a1")?.raw).toBe(RAW);
 	});
 
-	it("关掉美化正则后不再替换，关掉两个插件后不再认领", () => {
+	it("关掉美化正则后不再替换，关掉两个插件后不再认领", async () => {
 		const store = openStore();
 		seed(store);
 		importStCardUi(store, "s1", parseCharacterCardJson(JSON.stringify(CARD)));
@@ -156,7 +156,7 @@ describe("酒馆卡片渲染插件", () => {
 		const regexOff = createStCardFloorRenderer(readStCardUiConfig(store, "s1"));
 		if (regexOff === null) throw new Error("助手脚本还在，应该继续渲染");
 		expect(regexOff.id).toBe(ST_HELPER_RENDERER_ID);
-		const content = regexOff.render({
+		const content = await regexOff.render({
 			nodeId: "a1",
 			raw: RAW,
 			blocks: [],
@@ -175,7 +175,7 @@ describe("酒馆卡片渲染插件", () => {
 		]);
 	});
 
-	it("过滤内部状态块与未渲染 MVU 标签，拆开 Markdown HTML 围栏并隔离 ESM 脚本", () => {
+	it("过滤内部状态块与未渲染 MVU 标签，拆开 Markdown HTML 围栏并隔离 ESM 脚本", async () => {
 		const store = openStore();
 		store.createStory({ id: "s1", title: "真实卡" });
 		const card = parseCharacterCardJson(
@@ -231,7 +231,7 @@ describe("酒馆卡片渲染插件", () => {
 		);
 		importStCardUi(store, "s1", card);
 		const renderer = createStCardFloorRenderer(readStCardUiConfig(store, "s1"));
-		const rendered = renderer?.render({
+		const rendered = await renderer?.render({
 			nodeId: "n1",
 			raw: '正文第一段。\n正文第二段。\n<UpdateVariable><JSONPatch>[{"op":"replace","path":"/a","value":1}]</JSONPatch></UpdateVariable>\n<StatusPlaceHolderImpl/>\n<state_update>{"path":["x"],"op":"set","value":1}</state_update>\n<plot_note>{"text":"内部笔记"}</plot_note>',
 			blocks: [],

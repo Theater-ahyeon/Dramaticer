@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import {
 	type LlmRequest,
-	type LlmResponse,
+	type LlmResult,
 	type LlmStream,
 	type LlmStreamEvent,
 	type LlmStreamingClient,
@@ -260,12 +260,9 @@ async function startRouteServer(input: {
 		assistantRuntime: null,
 		assistantRuns: new AssistantRunCoordinator(),
 		assistantCompactions: new AssistantCompactionCoordinator(),
-		loadDocsIndex: async () => ({
-			version: 1,
-			root: "",
-			generatedAt: "",
-			documents: [],
-		}),
+		loadDocsIndex: async () => {
+			throw new Error("unused in test");
+		},
 		assistantSearch: null,
 		turns: new TurnCoordinator(),
 		runs: new TurnRunRegistry(),
@@ -338,14 +335,14 @@ async function startRouteServer(input: {
 }
 
 function createScriptedStreamingClient(
-	steps: readonly ((req: LlmRequest) => LlmResponse)[],
+	steps: readonly ((req: LlmRequest) => LlmResult)[],
 ): {
 	readonly client: LlmStreamingClient;
 	readonly requests: LlmRequest[];
 } {
 	const requests: LlmRequest[] = [];
 	let stepIdx = 0;
-	const runStep = (req: LlmRequest): LlmResponse => {
+	const runStep = (req: LlmRequest): LlmResult => {
 		requests.push(req);
 		const fn = steps[Math.min(stepIdx, steps.length - 1)];
 		stepIdx += 1;
@@ -353,7 +350,7 @@ function createScriptedStreamingClient(
 		return fn(req);
 	};
 	const client: LlmStreamingClient = {
-		async complete(req: LlmRequest): Promise<LlmResponse> {
+		async complete(req: LlmRequest): Promise<LlmResult> {
 			return runStep(req);
 		},
 		stream(req: LlmRequest): LlmStream {
@@ -364,7 +361,7 @@ function createScriptedStreamingClient(
 						yield { type: "text_delta", delta: resp.text };
 					}
 				},
-				async result(): Promise<LlmResponse> {
+				async result(): Promise<LlmResult> {
 					return resp;
 				},
 			};
@@ -373,7 +370,7 @@ function createScriptedStreamingClient(
 	return { client, requests };
 }
 
-function makeResponse(partial: Partial<LlmResponse>): LlmResponse {
+function makeResponse(partial: Partial<LlmResult>): LlmResult {
 	return {
 		text: partial.text ?? "",
 		reasoning: partial.reasoning ?? "",
@@ -389,6 +386,12 @@ function makeResponse(partial: Partial<LlmResponse>): LlmResponse {
 			reasoningTokens: null,
 			cachedTokens: null,
 		},
+		raw: partial.raw ?? null,
+		cached: partial.cached ?? false,
+		attempts: partial.attempts ?? 1,
+		rounds: partial.rounds ?? 1,
+		truncation: partial.truncation ?? null,
+		continuation: partial.continuation ?? null,
 		...(partial.native === undefined ? {} : { native: partial.native }),
 	};
 }
@@ -735,14 +738,16 @@ describe("官方 @modelcontextprotocol/sdk 四原语 MCP 平台 + 回合循环�
 			"archive",
 			"secret_admin_tool",
 		);
-		const template = createDefaultContextTemplate({ structuredOutput: "text" });
+		const template = createDefaultContextTemplate({
+			structuredOutput: "function-call",
+		});
 
 		// === A) 深度回合（含正常工具调用 + I17 超时熔断后回合继续落盘） ===
 		const deepScript = createScriptedStreamingClient([
 			// Round 1: 模型发起 MCP 工具调用
 			() =>
 				makeResponse({
-					stopReason: "tool_calls",
+					stopReason: "toolUse",
 					toolCalls: [
 						{
 							id: "tc-mcp-1",
@@ -761,7 +766,7 @@ describe("官方 @modelcontextprotocol/sdk 四原语 MCP 平台 + 回合循环�
 				const toolMsgs = req.messages.filter((m) => m.role === "tool");
 				const fact = toolMsgs[0]?.content ?? "";
 				return makeResponse({
-					stopReason: "tool_calls",
+					stopReason: "toolUse",
 					toolCalls: [
 						{
 							id: "tc-draft-1",
@@ -786,7 +791,7 @@ describe("官方 @modelcontextprotocol/sdk 四原语 MCP 平台 + 回合循环�
 				history: createHistorySlotProvider(store, { storyId: story.id }),
 			},
 			budgetTokens: 8_000,
-			structuredOutput: "text",
+			structuredOutput: "function-call",
 			turnMode: "deep",
 			hookBudgetMs: 120,
 		});
@@ -832,7 +837,7 @@ describe("官方 @modelcontextprotocol/sdk 四原语 MCP 平台 + 回合循环�
 				planWriterRound += 1;
 				if (planWriterRound === 1) {
 					return makeResponse({
-						stopReason: "tool_calls",
+						stopReason: "toolUse",
 						toolCalls: [
 							{
 								id: "tc-plan-mcp",
@@ -859,7 +864,7 @@ describe("官方 @modelcontextprotocol/sdk 四原语 MCP 平台 + 回合循环�
 				history: createHistorySlotProvider(store, { storyId: story.id }),
 			},
 			budgetTokens: 8_000,
-			structuredOutput: "text",
+			structuredOutput: "function-call",
 			turnMode: "fast",
 		});
 

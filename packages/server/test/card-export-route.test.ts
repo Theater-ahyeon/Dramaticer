@@ -149,7 +149,7 @@ describe("标准角色卡导出路由（stories & worldsmith）", () => {
 				title: "雪原商队",
 				worldAxioms: [
 					{
-						id: "ax-1",
+						key: "ax-1",
 						title: "冰原契约",
 						content: "任何商队过隘口前必须向灯塔登记。",
 						enabled: true,

@@ -197,7 +197,7 @@ describe("compat.st-mvu 路径与嵌套值写域契约（纯函数 + 多轮端�
 
 		// 开启 compat.st-mvu 插件
 		updateStoryPluginScope(store, storyId, {
-			profile: "compat-st",
+			profileId: "full-st-verbatim",
 			switches: { [ST_MVU_SUBPLUGIN_ID]: true },
 		});
 
@@ -243,7 +243,9 @@ describe("compat.st-mvu 路径与嵌套值写域契约（纯函数 + 多轮端�
 </JSONPatch>
 </UpdateVariable>`;
 
-		const template = createDefaultContextTemplate({ structuredOutput: "tags" });
+		const template = createDefaultContextTemplate({
+			structuredOutput: "text-tags",
+		});
 		const client = makeFixedClient([turn1Raw, "钟声敲响三次，四周归于寂静。"]);
 
 		const r1 = await runChatTurn({
@@ -258,7 +260,7 @@ describe("compat.st-mvu 路径与嵌套值写域契约（纯函数 + 多轮端�
 			afterTurnHooks: scope.afterTurnHooks,
 			activePluginIds: scope.activePluginIds,
 			budgetTokens: 4000,
-			structuredOutput: "tags",
+			structuredOutput: "text-tags",
 		});
 
 		// I4：楼层原文绝对未修改
@@ -304,7 +306,7 @@ describe("compat.st-mvu 路径与嵌套值写域契约（纯函数 + 多轮端�
 			afterTurnHooks: scope.afterTurnHooks,
 			activePluginIds: scope.activePluginIds,
 			budgetTokens: 4000,
-			structuredOutput: "tags",
+			structuredOutput: "text-tags",
 		});
 		expect(store.listMemoryRejections(storyId).length).toBe(
 			rejectionsAfterTurn1,

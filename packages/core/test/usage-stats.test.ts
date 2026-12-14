@@ -96,7 +96,7 @@ function makeRouterClient(baseUrl: string, modelId = "mock-writer-v1") {
 		].join("\n"),
 		{ MOCK_API_KEY: "test-key" },
 	);
-	return createLlmClient(config, "writer");
+	return createLlmClient(config, { defaultModel: "writer" });
 }
 
 function scriptedClient(
@@ -118,7 +118,7 @@ function scriptedClient(
 			toolCalls: item?.toolCalls ?? [],
 			finishReason: "stop",
 			stopReason:
-				item?.toolCalls && item.toolCalls.length > 0 ? "tool_use" : "stop",
+				item?.toolCalls && item.toolCalls.length > 0 ? "toolUse" : "stop",
 			model: item?.model ?? "scripted-model",
 			channel: item?.channel === undefined ? "scripted-ch" : item.channel,
 			usage: item?.usage ?? {
@@ -183,9 +183,9 @@ describe("全局用量统计写入与聚合回归（SSOT）", () => {
 		const story = store.createStory({ id: "s-sse", title: "流式统计故事" });
 		const client = makeRouterClient(mock.baseUrl, "mock-sse-writer");
 		const template = createDefaultContextTemplate({
-			structuredOutput: "none",
+			structuredOutput: "text-tags",
 		});
-		const providers = [createHistorySlotProvider(store)];
+		const providers = { history: createHistorySlotProvider(store) };
 
 		for (const prompt of ["第一回合行动", "第二回合行动", "第三回合行动"]) {
 			await runChatTurn({
@@ -196,7 +196,7 @@ describe("全局用量统计写入与聚合回归（SSOT）", () => {
 				providers,
 				client,
 				budgetTokens: 4096,
-				structuredOutput: "none",
+				structuredOutput: "text-tags",
 			});
 		}
 
@@ -227,9 +227,9 @@ describe("全局用量统计写入与聚合回归（SSOT）", () => {
 		const { store } = openTempStore();
 		const story = store.createStory({ id: "s-all", title: "全链路统计故事" });
 		const template = createDefaultContextTemplate({
-			structuredOutput: "none",
+			structuredOutput: "text-tags",
 		});
-		const providers = [createHistorySlotProvider(store)];
+		const providers = { history: createHistorySlotProvider(store) };
 
 		// 1. 开启规划写法并执行 1 轮规划回合（内联定计划阶段 + 正文）
 		updateStoryPluginScope(store, story.id, {
@@ -270,7 +270,7 @@ describe("全局用量统计写入与聚合回归（SSOT）", () => {
 			providers,
 			client: planClient,
 			budgetTokens: 4096,
-			structuredOutput: "none",
+			structuredOutput: "text-tags",
 		});
 
 		// 2. 切回深度写法，执行一轮两回合工具调用（replace_draft + commit_draft）
@@ -323,7 +323,7 @@ describe("全局用量统计写入与聚合回归（SSOT）", () => {
 			providers,
 			client: deepClient,
 			budgetTokens: 4096,
-			structuredOutput: "none",
+			structuredOutput: "text-tags",
 			turnMode: "deep",
 		});
 

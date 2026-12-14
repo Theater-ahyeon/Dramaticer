@@ -275,8 +275,11 @@ describe("A2：TavernHelper API、提示词注入池、管道 Slash 与后台静
 					totalTokens: 30,
 					entries: [],
 				},
-				references: { loreEntryIds: [] },
-				retrieval: { injectedNodeIds: [] },
+				references: {
+					loreEntryIds: [],
+					sceneAnalysisNodeId: null,
+					retrievalNodeIds: [],
+				},
 			},
 			budgetTokens: 4096,
 			transportRewriter: scope.transportRewriter,
@@ -327,10 +330,11 @@ describe("A2：TavernHelper API、提示词注入池、管道 Slash 与后台静
 
 		// afterTurnHooks 清理 ephemeral，保留常驻注入
 		for (const hook of scope.afterTurnHooks) {
-			hook.onAfterTurn({
+			await hook.onAfterTurn({
 				storyId: "s1",
 				userNodeId: "u1",
 				assistantNodeId: "a2",
+				raw: "清理临时注入",
 			});
 		}
 		expect(

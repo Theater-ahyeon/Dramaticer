@@ -227,6 +227,7 @@ describe("内置后台任务插件", () => {
 
 	it("运行时依赖按选项补齐任务类型", () => {
 		const embedder = {
+			dimensions: 3,
 			embed: async () => [],
 		};
 		const registry = createDefaultBackgroundJobRegistry({

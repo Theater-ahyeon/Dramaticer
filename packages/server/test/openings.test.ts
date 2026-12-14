@@ -118,6 +118,7 @@ function fakeConfig(): LlmChannelsConfig {
 					maxRetries: 0,
 					retryBaseDelayMs: 0,
 					timeoutMs: 1_000,
+					cacheRetention: "none",
 				},
 			],
 		]),
@@ -139,6 +140,7 @@ function fakeConfig(): LlmChannelsConfig {
 		),
 		roles: new Map(),
 		embeddings: new Map(),
+		reranker: null,
 	};
 }
 

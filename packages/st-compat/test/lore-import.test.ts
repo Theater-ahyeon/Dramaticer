@@ -1,4 +1,9 @@
-import { StoryStore, readEffectiveLore, readLoreCopy } from "@dramaticer/core";
+import {
+	type JsonObject,
+	StoryStore,
+	readEffectiveLore,
+	readLoreCopy,
+} from "@dramaticer/core";
 import { describe, expect, it } from "vitest";
 import {
 	importCharacterBookLore,
@@ -131,7 +136,7 @@ describe("世界书条目导入", () => {
 
 describe("角色卡内嵌世界书", () => {
 	it("把数组条目转换成世界书视图并导入 lore 条目", () => {
-		const book = {
+		const book: JsonObject = {
 			entries: [
 				{
 					id: 7,
@@ -147,8 +152,12 @@ describe("角色卡内嵌世界书", () => {
 					id: 8,
 					name: "井底",
 					keys: ["井底"],
+					secondary_keys: [],
+					comment: "井底",
 					content: "井底有回声。",
+					constant: false,
 					enabled: false,
+					insertion_order: 0,
 				},
 			],
 		};
