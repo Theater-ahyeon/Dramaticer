@@ -152,6 +152,12 @@ export function usePlaySession({
 	const getSettings = useCallback(() => settingsRef.current, []);
 	const getIsStreaming = useCallback(() => isStreamingRef.current, []);
 
+	/** 记录当前可续接的活跃回合：切回前台时据此决定是否续传。 */
+	const resumableRef = useRef<{
+		readonly runId: string | null;
+		readonly mode: WritingMode;
+	} | null>(null);
+
 	const onFloorMeta = useCallback((meta: FloorMetaView) => {
 		setFloorMetaById((prev) => new Map(prev).set(meta.nodeId, meta));
 	}, []);
@@ -206,20 +212,27 @@ export function usePlaySession({
 				if (boot.activeTurn.active && boot.activeTurn.status === "running") {
 					const controller = new AbortController();
 					abortRef.current = controller;
+					const mode = boot.activeTurn.mode ?? boot.settings.turnMode ?? "fast";
+					resumableRef.current = { runId: boot.activeTurn.runId, mode };
 					void resumeActiveTurnStream({
 						storyId: boot.story.id,
-						mode: boot.activeTurn.mode ?? boot.settings.turnMode ?? "fast",
+						mode,
 						runId: boot.activeTurn.runId,
 						signal: controller.signal,
 						streamingStore,
 						paginator,
 						onFloorMeta,
-						onCompleted: () => setShowScrollPill(false),
+						onCompleted: () => {
+							resumableRef.current = null;
+							setShowScrollPill(false);
+						},
 					}).finally(() => {
 						if (abortRef.current === controller) {
 							abortRef.current = null;
 						}
 					});
+				} else {
+					resumableRef.current = null;
 				}
 			})
 			.catch((err) => {
@@ -254,6 +267,52 @@ export function usePlaySession({
 			window.removeEventListener("dramaticer:floors-mutated", onFloorsMutated);
 		};
 	}, [active, paginator, storyId]);
+
+	// 切回前台时续接仍在进行中的生成流：只回放已收到序号之后的事件，正文与阶段接续累加。
+	useEffect(() => {
+		if (!active || !storyId || typeof document === "undefined") return;
+		let resuming = false;
+		const onVisibilityChange = () => {
+			if (document.visibilityState !== "visible") return;
+			if (resuming) return;
+			const resumable = resumableRef.current;
+			if (resumable === null) return;
+			const snapshot = streamingStore.getSnapshot();
+			if (snapshot !== null && snapshot.error !== null) return;
+			resuming = true;
+			const controller = new AbortController();
+			abortRef.current?.abort();
+			abortRef.current = controller;
+			void resumeActiveTurnStream({
+				storyId,
+				mode: snapshot?.mode ?? resumable.mode,
+				runId: snapshot?.runId ?? resumable.runId,
+				fromSeq: snapshot?.lastEventSeq ?? 0,
+				...(snapshot !== null ? { initialText: snapshot.text } : {}),
+				...(snapshot?.thinking !== undefined
+					? { initialThinking: snapshot.thinking }
+					: {}),
+				...(snapshot !== null ? { initialStages: snapshot.stages } : {}),
+				signal: controller.signal,
+				streamingStore,
+				paginator,
+				onFloorMeta,
+				onCompleted: () => {
+					resumableRef.current = null;
+					setShowScrollPill(false);
+				},
+			}).finally(() => {
+				resuming = false;
+				if (abortRef.current === controller) {
+					abortRef.current = null;
+				}
+			});
+		};
+		document.addEventListener("visibilitychange", onVisibilityChange);
+		return () => {
+			document.removeEventListener("visibilitychange", onVisibilityChange);
+		};
+	}, [active, storyId, streamingStore, paginator, onFloorMeta]);
 
 	// U9 贴底与上滑锁视口（G7 门禁：按 active 守卫全局监听）。
 	useEffect(() => {
@@ -310,6 +369,10 @@ export function usePlaySession({
 			if (!storyId) return;
 			const controller = new AbortController();
 			abortRef.current = controller;
+			resumableRef.current = {
+				runId: null,
+				mode: settingsRef.current?.turnMode ?? "fast",
+			};
 			scrollTrackerRef.current.pinToBottom();
 			try {
 				await executePlayTurnStream({
@@ -328,9 +391,15 @@ export function usePlaySession({
 					onFloorMeta,
 					onCompleted: () => setShowScrollPill(false),
 					onRetry: () => void runTurnStream(input),
+					// 旧流被续传接管时不清空已收到的增量。
+					preserveOnAbort: () => abortRef.current !== controller,
 				});
 			} finally {
 				abortRef.current = null;
+				const snapshot = streamingStore.getSnapshot();
+				if (snapshot === null || snapshot.error !== null) {
+					resumableRef.current = null;
+				}
 				const nextQueued = queuedRef.current;
 				if (nextQueued !== null && streamingStore.getSnapshot() === null) {
 					setQueuedMessage(null);

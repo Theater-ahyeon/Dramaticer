@@ -27,6 +27,8 @@ export interface PlayTurnStreaming extends Streaming {
 	readonly firstTokenMs?: number | null;
 	/** 服务端流式生命周期 id（快/规划/深度回合均有，用于显式中止与断线续接）。 */
 	readonly streamId?: string | null;
+	/** 已收到的最后一个 SSE 事件序号；断线续接从它之后继续。 */
+	readonly lastEventSeq?: number;
 }
 
 /**

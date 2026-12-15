@@ -104,7 +104,9 @@ test.describe("Wave C3：首屏请求预算、切后台流式自愈与超 80 楼
 			.toBe(true);
 	});
 
-	test("2. 流中途断网后失败可见并可重试补齐", async ({ page }) => {
+	test("2. 切到后台再回前台时按已收到的偏移续传，半截增量保留", async ({
+		page,
+	}) => {
 		const storyId = await createImportedStory(
 			page,
 			`C3切后台续传 ${Date.now()}`,
@@ -150,11 +152,8 @@ test.describe("Wave C3：首屏请求预算、切后台流式自愈与超 80 楼
 							if (!sent) {
 								sent = true;
 								controller.enqueue(encoder.encode(chunk));
-								return;
 							}
-							setTimeout(() => {
-								controller.error(new TypeError("network drop mid-stream"));
-							}, 40);
+							// 发完两个事件后挂起不关闭：模拟传输停滞，页面仍认为这一轮在进行。
 						},
 					});
 					return new Response(stream, {
@@ -166,31 +165,60 @@ test.describe("Wave C3：首屏请求预算、切后台流式自愈与超 80 楼
 			};
 		});
 
+		// 续传请求本身也走假流：回放一条收尾事件，让续接完成。
+		await page.route(
+			(url) =>
+				url.pathname === `/api/stories/${storyId}/turns/active` &&
+				url.searchParams.has("from"),
+			async (route) => {
+				const body = [
+					`id: 3\nevent: text.delta\ndata: ${JSON.stringify({ delta: "门外有脚步。" })}\n\n`,
+					`id: 4\nevent: turn.error\ndata: ${JSON.stringify({ code: "internal", message: "续接结束" })}\n\n`,
+				].join("");
+				await route.fulfill({
+					status: 200,
+					headers: { "content-type": "text/event-stream; charset=utf-8" },
+					body,
+				});
+			},
+		);
+
 		await page.goto(`/stories/${storyId}/play`);
 		await expect(page.locator(FLOOR_LIST)).toContainText("门外的雨下了一整夜");
 
-		// 发送一轮：首个流在 40ms 后断开，模拟传输中断。
-		// 现行壳把断流视为失败并清空半截增量（play-controller.ts:266-282），
-		// 因此这里断言失败可见、可重试，而不是把半截正文留在正文区。
+		// 发送一轮：假流只发两个事件然后挂起，模拟传输停滞。
 		await page.locator(COMPOSER_INPUT).fill("侧耳倾听");
 		await page.locator(COMPOSER_SEND).click();
-		await expect(
-			page.locator(`[data-testid="${NEXT_TESTIDS.streamingRetryBtn}"]`),
-		).toBeVisible({ timeout: 30_000 });
 
-		// 重试走真实接口，补齐这一轮：假流只截断第一次请求，重试请求放行。
-		await page
-			.locator(`[data-testid="${NEXT_TESTIDS.streamingRetryBtn}"]`)
-			.click();
-		await expect
-			.poll(
-				() =>
-					page
-						.locator(`[data-testid^="${NEXT_TESTIDS.floorItemPrefix}"]`)
-						.count(),
-				{ timeout: 60_000 },
-			)
-			.toBeGreaterThan(2);
+		// 传输停滞时已收到的半截增量仍显示在流式区。
+		await expect(
+			page.locator(`[data-testid="${NEXT_TESTIDS.streamingSection}"]`),
+		).toContainText("雨夜窗棂微响，");
+
+		// 切到后台再切回前台：对仍在进行的回合发起续传，并带上已收到的偏移。
+		const resumeRequest = page.waitForRequest(
+			(req) =>
+				req.method() === "GET" &&
+				req.url().includes(`/api/stories/${storyId}/turns/active`) &&
+				req.url().includes("from="),
+			{ timeout: 30_000 },
+		);
+		await page.evaluate(() => {
+			Object.defineProperty(document, "visibilityState", {
+				configurable: true,
+				get: () => "hidden",
+			});
+			document.dispatchEvent(new Event("visibilitychange"));
+			Object.defineProperty(document, "visibilityState", {
+				configurable: true,
+				get: () => "visible",
+			});
+			document.dispatchEvent(new Event("visibilitychange"));
+		});
+		const resumeUrl = new URL((await resumeRequest).url());
+		const fromSeq = Number(resumeUrl.searchParams.get("from"));
+		expect(Number.isSafeInteger(fromSeq)).toBe(true);
+		expect(fromSeq).toBeGreaterThan(0);
 	});
 
 	test("3. 超过 80 楼加载与跳楼时 DOM 实际挂载楼层数保持 <= 80 个", async ({

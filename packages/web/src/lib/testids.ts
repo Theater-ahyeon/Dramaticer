@@ -141,6 +141,7 @@ export const NEXT_TESTIDS = Object.freeze({
 
 	// 流式输出与贴底控制（U9）
 	streamingSection: "next-streaming-section",
+	streamingPartialText: "next-streaming-partial-text",
 	streamingRetryBtn: "next-streaming-retry-btn",
 	streamingThinking: "next-streaming-thinking",
 	breathingPlaceholder: "next-breathing-placeholder",

@@ -102,7 +102,15 @@ export const NextStreamingSection = memo(function NextStreamingSection({
 							</button>
 						) : null}
 					</div>
-				) : blocks.length === 0 ? (
+				) : null}
+				{streaming.error !== null && streamingText.length > 0 ? (
+					<div
+						className="next-floor-body"
+						data-testid={NEXT_TESTIDS.streamingPartialText}
+					>
+						{streamingText}
+					</div>
+				) : streaming.error ? null : blocks.length === 0 ? (
 					<div className="next-floor-body">
 						{thinkingBlock}
 						<div

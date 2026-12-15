@@ -2,7 +2,6 @@ import type {
 	BackgroundHealthView,
 	FloorMetaView,
 	NodeRegenerateRequest,
-	SseEvent,
 	StoryPathNode,
 	TurnCompletedPayload,
 	TurnRequest,
@@ -12,6 +11,7 @@ import type {
 export type TurnPushKind = NonNullable<TurnRequest["push"]>;
 import { SSE_EVENT_NAMES } from "@dramaticer/protocol";
 import { api, isAbortError } from "../api";
+import type { SseEvent } from "../api/sse";
 import type { ComposerSendKind } from "../lib/composer-store";
 import type { createPlayPathPaginator } from "../lib/play-path-paging";
 import type { StreamingStore } from "../lib/streaming-store";
@@ -52,6 +52,13 @@ interface ConsumeStreamContext {
 	readonly rawSaid: string | null;
 	readonly pushLabel: string | null;
 	readonly initialRunId?: string | null;
+	readonly initialLastEventSeq?: number;
+	/** 续接时已经收到的正文与阶段；服务端只回放 `fromSeq` 之后的事件。 */
+	readonly initialText?: string;
+	readonly initialThinking?: string;
+	readonly initialStages?: readonly string[];
+	/** 交接给续传流时中止旧流，但不丢弃已收到的增量。 */
+	readonly preserveOnAbort?: () => boolean;
 	readonly streamingStore?: StreamingStore;
 	readonly paginator: ReturnType<typeof createPlayPathPaginator>;
 	readonly onFloorMeta?: (meta: FloorMetaView) => void;
@@ -63,11 +70,12 @@ async function consumeTurnSseStream(
 	stream: AsyncIterable<SseEvent>,
 	ctx: ConsumeStreamContext,
 ): Promise<TurnCompletedPayload | null> {
-	let accText = "";
-	let accThinking = "";
-	let stages: readonly string[] = [];
+	let accText = ctx.initialText ?? "";
+	let accThinking = ctx.initialThinking ?? "";
+	let stages: readonly string[] = ctx.initialStages ?? [];
 	let runId: string | null = ctx.initialRunId ?? null;
 	let streamId: string | null = null;
+	let lastEventSeq = ctx.initialLastEventSeq ?? 0;
 	let completedPayload: TurnCompletedPayload | null = null;
 
 	const publish = (error: string | null) => {
@@ -84,6 +92,7 @@ async function consumeTurnSseStream(
 			error,
 			runId,
 			streamId,
+			lastEventSeq,
 			...(error !== null && ctx.onRetry !== undefined
 				? { retry: ctx.onRetry }
 				: {}),
@@ -94,6 +103,7 @@ async function consumeTurnSseStream(
 
 	try {
 		for await (const event of stream) {
+			if (typeof event.id === "number") lastEventSeq = event.id;
 			if (event.event === SSE_EVENT_NAMES.turnStarted) {
 				runId = event.data.runId;
 				streamId = event.data.streamId ?? null;
@@ -128,9 +138,10 @@ async function consumeTurnSseStream(
 		return completedPayload;
 	} catch (err) {
 		if (isAbortError(err)) {
-			ctx.streamingStore?.set(null);
+			if (ctx.preserveOnAbort?.() !== true) ctx.streamingStore?.set(null);
 			return null;
 		}
+		// 断线时保留已收到的增量，错误与重试入口照旧，避免整段正文凭空消失。
 		publish(err instanceof Error ? err.message : String(err));
 		throw err;
 	}
@@ -152,6 +163,8 @@ export interface ExecuteTurnStreamOptions {
 	readonly onFloorMeta: (meta: FloorMetaView) => void;
 	readonly onCompleted: () => void;
 	readonly onRetry: () => void;
+	/** 被续传流接管时保留已收到的增量。 */
+	readonly preserveOnAbort?: () => boolean;
 }
 
 /**
@@ -179,6 +192,7 @@ export async function executePlayTurnStream(
 		onFloorMeta,
 		onCompleted,
 		onRetry,
+		preserveOnAbort,
 	} = opts;
 
 	const imageAttachments = (attachments ?? []).filter((a) =>
@@ -261,27 +275,30 @@ export async function executePlayTurnStream(
 			onFloorMeta,
 			onCompleted: () => onCompleted(),
 			onRetry,
+			...(preserveOnAbort !== undefined ? { preserveOnAbort } : {}),
 		});
 		return completed !== null;
 	} catch (err) {
 		if (isAbortError(err)) {
-			streamingStore.set(null);
+			if (preserveOnAbort?.() !== true) streamingStore.set(null);
 			return false;
 		}
 		const message = err instanceof Error ? err.message : String(err);
+		const partial = streamingStore.getSnapshot();
 		streamingStore.set({
 			mode,
 			said: push ? null : fullText,
 			rawSaid: push ? null : fullText,
 			pushLabel: push ? "继续生成" : null,
-			text: "",
-			thinking: "",
-			blocks: null,
-			stages: [],
-			checks: [],
+			text: partial?.text ?? "",
+			thinking: partial?.thinking ?? "",
+			blocks: partial?.blocks ?? null,
+			stages: partial?.stages ?? [],
+			checks: partial?.checks ?? [],
 			error: message,
-			runId: null,
-			streamId: null,
+			runId: partial?.runId ?? null,
+			streamId: partial?.streamId ?? null,
+			lastEventSeq: partial?.lastEventSeq ?? 0,
 			retry: onRetry,
 		});
 		return false;
@@ -340,6 +357,11 @@ export async function resumeActiveTurnStream(opts: {
 	readonly storyId: string;
 	readonly mode: WritingMode;
 	readonly runId: string | null;
+	/** 已收到的最后一个 SSE 事件序号；续传只回放它之后的事件。 */
+	readonly fromSeq?: number;
+	readonly initialText?: string;
+	readonly initialThinking?: string;
+	readonly initialStages?: readonly string[];
 	readonly signal: AbortSignal;
 	readonly streamingStore: StreamingStore;
 	readonly paginator: ReturnType<typeof createPlayPathPaginator>;
@@ -347,7 +369,11 @@ export async function resumeActiveTurnStream(opts: {
 	readonly onCompleted: () => void;
 }): Promise<boolean> {
 	try {
-		const stream = api.streamActiveTurn(opts.storyId, 0, opts.signal);
+		const stream = api.streamActiveTurn(
+			opts.storyId,
+			opts.fromSeq ?? 0,
+			opts.signal,
+		);
 		const completed = await consumeTurnSseStream(stream, {
 			storyId: opts.storyId,
 			mode: opts.mode,
@@ -355,6 +381,16 @@ export async function resumeActiveTurnStream(opts: {
 			rawSaid: null,
 			pushLabel: null,
 			initialRunId: opts.runId,
+			initialLastEventSeq: opts.fromSeq ?? 0,
+			...(opts.initialText !== undefined
+				? { initialText: opts.initialText }
+				: {}),
+			...(opts.initialThinking !== undefined
+				? { initialThinking: opts.initialThinking }
+				: {}),
+			...(opts.initialStages !== undefined
+				? { initialStages: opts.initialStages }
+				: {}),
 			streamingStore: opts.streamingStore,
 			paginator: opts.paginator,
 			onFloorMeta: opts.onFloorMeta,
@@ -366,7 +402,16 @@ export async function resumeActiveTurnStream(opts: {
 			opts.streamingStore.set(null);
 			return false;
 		}
-		opts.streamingStore.set(null);
+		// 续接失败时保留已回放的增量，让玩家还能看到已收到的正文。
+		const partial = opts.streamingStore.getSnapshot();
+		opts.streamingStore.set(
+			partial === null
+				? null
+				: {
+						...partial,
+						error: err instanceof Error ? err.message : String(err),
+					},
+		);
 		return false;
 	}
 }

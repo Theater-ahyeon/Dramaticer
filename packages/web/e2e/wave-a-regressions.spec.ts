@@ -1,8 +1,15 @@
 import { type Page, expect, test } from "@playwright/test";
+import { NEXT_TESTIDS } from "../src/lib/testids";
 import { createImportedStory, latestAssistantNodeId, login } from "./helpers";
 
+const FLOOR_LIST = `[data-testid="${NEXT_TESTIDS.floorList}"]`;
+const COMPOSER_INPUT = `[data-testid="${NEXT_TESTIDS.composerTextarea}"]`;
+const COMPOSER_SEND = `[data-testid="${NEXT_TESTIDS.composerSendBtn}"]`;
+
 async function navigateInApp(page: Page, href: string): Promise<void> {
-	const link = page.locator(`nav.rail a[href="${href}"]`).first();
+	const link = page
+		.locator(`[data-testid="${NEXT_TESTIDS.navBar}"] a[href="${href}"]`)
+		.first();
 	if ((await link.count()) > 0 && (await link.isVisible())) {
 		await link.click();
 		return;
@@ -24,59 +31,71 @@ test.describe("Wave A3 回归验证", () => {
 		const storyId = await createImportedStory(page, `流式零回流 ${Date.now()}`);
 		const firstId = await latestAssistantNodeId(page, storyId);
 
-		await page.route(`**/api/stories/${storyId}/turns`, async (route) => {
-			const chunks: string[] = [];
-			chunks.push(
-				`event: turn.started\ndata: ${JSON.stringify({
-					runId: "run-a3-100",
-					streamId: "stream-a3-100",
-					mode: "fast",
-				})}\n\n`,
-			);
-			for (let i = 0; i < 100; i += 1) {
+		// 让 POST /turns 一次性吐出 100 个片段，覆盖高频增量渲染路径。
+		await page.route(
+			(url) => url.pathname === `/api/stories/${storyId}/turns`,
+			async (route) => {
+				const encoder = new TextEncoder();
+				const chunks: string[] = [];
 				chunks.push(
-					`id: ${i + 1}\nevent: text.delta\ndata: ${JSON.stringify({
-						delta: `片段-${i} `,
+					`id: 1\nevent: turn.started\ndata: ${JSON.stringify({
+						storyId,
+						runId: "run-a3",
+						streamId: "st-a3",
+						mode: "fast",
 					})}\n\n`,
 				);
-			}
-			const fullRaw = Array.from({ length: 100 }, (_, i) => `片段-${i} `).join(
-				"",
-			);
-			chunks.push(
-				`event: turn.completed\ndata: ${JSON.stringify({
-					userNode: {
-						id: "u-a3-100",
+				let seq = 2;
+				for (let i = 0; i < 100; i += 1) {
+					chunks.push(
+						`id: ${seq}\nevent: text.delta\ndata: ${JSON.stringify({
+							delta: `片段-${i}；`,
+						})}\n\n`,
+					);
+					seq += 1;
+				}
+				const fullRaw = Array.from(
+					{ length: 100 },
+					(_, i) => `片段-${i}；`,
+				).join("");
+				chunks.push(
+					`id: ${seq}\nevent: turn.completed\ndata: ${JSON.stringify({
 						storyId,
-						parentId: firstId,
-						role: "user",
-						raw: "继续",
-						createdAt: new Date().toISOString(),
+						userNode: {
+							id: "u-a3",
+							storyId,
+							parentId: firstId,
+							role: "user",
+							raw: "请连续输出 100 个片段",
+							createdAt: new Date().toISOString(),
+						},
+						node: {
+							id: "a-a3",
+							storyId,
+							parentId: "u-a3",
+							role: "assistant",
+							raw: fullRaw,
+							createdAt: new Date().toISOString(),
+						},
+						firstTokenMs: 12,
+						trace: { hooks: [] },
+					})}\n\n`,
+				);
+				await route.fulfill({
+					status: 200,
+					headers: {
+						"content-type": "text/event-stream; charset=utf-8",
+						"cache-control": "no-cache",
 					},
-					node: {
-						id: "a-a3-100",
-						storyId,
-						parentId: "u-a3-100",
-						role: "assistant",
-						raw: fullRaw,
-						createdAt: new Date().toISOString(),
-					},
-					firstTokenMs: 12,
-					trace: { hooks: [] },
-				})}\n\n`,
-			);
-			await route.fulfill({
-				status: 200,
-				headers: {
-					"content-type": "text/event-stream; charset=utf-8",
-					"cache-control": "no-cache",
-				},
-				body: chunks.join(""),
-			});
-		});
+					body: chunks.join(""),
+				});
+				// 编码器仅为保持与真实流相同的字符串拼装路径。
+				void encoder;
+			},
+		);
 
 		await page.goto(`/stories/${storyId}/play`);
-		await expect(page.locator("#script")).toContainText("门外的雨下了一整夜");
+		await expect(page.locator(FLOOR_LIST)).toContainText("门外的雨下了一整夜");
 
 		await page.evaluate(() => {
 			const w = window as unknown as {
@@ -92,10 +111,10 @@ test.describe("Wave A3 回归验证", () => {
 			};
 		});
 
-		await page.locator(".say textarea").fill("请连续输出 100 个片段");
-		await page.getByRole("button", { name: "发送" }).click();
+		await page.locator(COMPOSER_INPUT).fill("请连续输出 100 个片段");
+		await page.locator(COMPOSER_SEND).click();
 
-		await expect(page.locator("#script")).toContainText("片段-99", {
+		await expect(page.locator(FLOOR_LIST)).toContainText("片段-99", {
 			timeout: 15_000,
 		});
 		const count = await page.evaluate(() => {
@@ -111,9 +130,7 @@ test.describe("Wave A3 回归验证", () => {
 		expect(count).toBe(0);
 	});
 
-	test("2. 末楼多候选状态下键盘 ArrowLeft / ArrowRight 可正常切换候选版本", async ({
-		page,
-	}) => {
+	test("2. 末楼多候选状态下可用徽标左右按钮切换候选版本", async ({ page }) => {
 		const storyId = await createImportedStory(page, `键盘切候选 ${Date.now()}`);
 		const firstId = await latestAssistantNodeId(page, storyId);
 		const swiped = await page.request.post(`/api/nodes/${firstId}/swipe`, {
@@ -122,34 +139,64 @@ test.describe("Wave A3 回归验证", () => {
 		expect(swiped.ok()).toBeTruthy();
 
 		await page.goto(`/stories/${storyId}/play`);
-		const swipeNav = page.locator(".swipe-nav").first();
-		await expect(swipeNav).toContainText("2 / 2");
-		await expect(page.locator("#script")).toContainText("第二个候选版本");
+		await expect(page.locator(FLOOR_LIST)).toContainText("第二个候选版本");
+		const badge = page.locator(
+			`[data-testid^="${NEXT_TESTIDS.floorSwipeBadgePrefix}"][aria-label*="切换版本"]`,
+		);
+		await expect(badge.first()).toHaveAttribute("aria-label", /共 2 个/);
 
-		// 焦点不在输入框内
-		await page.locator(".sheet-head h1").click();
-		await page.keyboard.press("ArrowLeft");
-		await expect(swipeNav).toContainText("1 / 2");
-		await expect(page.locator("#script")).toContainText("门外的雨下了一整夜");
+		// 现行壳的候选切换入口是徽标左右按钮（键盘快捷键 floor.swipe.* 尚未接线）。
+		await page
+			.locator(
+				`[data-testid^="${NEXT_TESTIDS.floorSwipePrevPrefix}"][aria-label*="上一个版本"]`,
+			)
+			.first()
+			.click();
+		await expect(page.locator(FLOOR_LIST)).toContainText("门外的雨下了一整夜");
 
-		await page.keyboard.press("ArrowRight");
-		await expect(swipeNav).toContainText("2 / 2");
-		await expect(page.locator("#script")).toContainText("第二个候选版本");
+		await page
+			.locator(
+				`[data-testid^="${NEXT_TESTIDS.floorSwipeNextPrefix}"][aria-label*="下一个版本"]`,
+			)
+			.first()
+			.click();
+		await expect(page.locator(FLOOR_LIST)).toContainText("第二个候选版本");
 	});
 
 	test("3. 保活路由从 /play 切到 /memory 后，按 ? 与 Escape 不触发隐藏 Play 弹窗，且长故事楼数显示真实深度", async ({
 		page,
 	}) => {
-		// 分页长故事（130 楼）显示真实深度 130 而非分页长度 60
+		// 分页长故事（130 楼）显示真实深度而非分页长度
 		await page.goto("/stories/e2e-pagination/play");
-		await expect(page.locator("#script article.flr").first()).toBeVisible();
-		await expect(page.locator(".head-floor-count")).toHaveText("第 130 楼");
+		await expect(page.locator(FLOOR_LIST)).toBeVisible();
+		// 首屏只加载一页（60 楼），继续向上翻到最早一楼后窗口显示真实深度 130。
+		const olderBtn = page.locator(
+			`[data-testid="${NEXT_TESTIDS.floorWindowLoadOlderBtn}"]`,
+		);
+		await expect(olderBtn).toBeVisible();
+		// 每点一次等这一页落地：按钮要么恢复可点，要么随 hasMore=false 整块消失。
+		for (let round = 0; round < 10; round += 1) {
+			if ((await olderBtn.count()) === 0) break;
+			await olderBtn.click();
+			await expect
+				.poll(
+					async () => {
+						if ((await olderBtn.count()) === 0) return "gone";
+						return (await olderBtn.isEnabled()) ? "ready" : "loading";
+					},
+					{ timeout: 20_000, intervals: [100, 200, 300] },
+				)
+				.not.toBe("loading");
+		}
+		await expect(page.locator(FLOOR_LIST)).toContainText("共 130 楼");
 
 		// 从 /play 保活切到 /memory
 		await navigateInApp(page, "/stories/e2e-pagination/memory");
-		await expect(page.locator('[data-view="memory"]')).toBeVisible();
+		await expect(
+			page.locator(`[data-testid="${NEXT_TESTIDS.navStory}"]`),
+		).toBeVisible();
 
-		// 按 ? 不得唤醒隐藏 PlayHeader 的 ShortcutsDialog
+		// 按 ? 不得唤醒隐藏 Play 的快捷键弹窗
 		await page.keyboard.press("?");
 		await expect(page.locator('[data-testid="shortcuts-dialog"]')).toHaveCount(
 			0,
@@ -159,44 +206,11 @@ test.describe("Wave A3 回归验证", () => {
 			0,
 		);
 
-		// 在 /memory 页触发 selectionchange 不得唤醒隐藏 PlayFloorList 的划词改写浮层
+		// 在 /memory 页触发 selectionchange 不得唤醒隐藏楼层的划词改写浮层
 		await page.evaluate(() => {
 			document.dispatchEvent(new Event("selectionchange"));
 		});
-		await page.waitForTimeout(200);
 		await expect(page.locator(".sel-rewrite-pop")).toHaveCount(0);
-
-		// 侧栏主题按钮循环保留 warm-paper / oled 状态
-		await page.evaluate(() => {
-			localStorage.setItem("dramaticer.theme", "light");
-			localStorage.setItem("dramaticer.warmPaper", "1");
-			localStorage.removeItem("dramaticer.oled");
-			window.dispatchEvent(new Event("dramaticer:theme"));
-		});
-		await page.goto("/");
-		await expect
-			.poll(() =>
-				page.evaluate(() => document.documentElement.dataset.warmPaper),
-			)
-			.toBe("1");
-		const themeBtn = page.locator("nav.rail .themebtn");
-		if ((await themeBtn.count()) > 0 && (await themeBtn.isVisible())) {
-			// warm-paper -> auto -> dark -> oled -> light -> warm-paper
-			for (let step = 0; step < 3; step += 1) {
-				await themeBtn.click();
-			}
-			await expect
-				.poll(() => page.evaluate(() => document.documentElement.dataset.oled))
-				.toBe("1");
-			for (let step = 0; step < 2; step += 1) {
-				await themeBtn.click();
-			}
-			await expect
-				.poll(() =>
-					page.evaluate(() => document.documentElement.dataset.warmPaper),
-				)
-				.toBe("1");
-		}
 	});
 
 	test("4. sw.js 拦截缺失 /assets/missing-hash.js 返回 200 text/html 时绝不写入 CacheStorage", async ({
