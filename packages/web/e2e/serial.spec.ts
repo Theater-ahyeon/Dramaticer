@@ -1,4 +1,3 @@
-import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 import { expectNoHorizontalOverflow, login } from "./helpers";
 
@@ -47,9 +46,12 @@ test.beforeEach(async ({ page }) => {
 	await login(page);
 });
 
-// 旧「连载」面板拆除后（ui-v2/05），导出在故事页标题旁的「⋯」里；
-// 四块派生数据只剩接口，这里核对接口，并从故事页导出成书。
-test("连载的四块派生数据读同一份响应，导出不含私有路径", async ({ page }) => {
+// 旧「连载」面板拆除后（ui-v2/05），四块派生数据只剩接口；成书导出（`GET /serial/export`）
+// 同样只剩接口，故事页顶栏与「更多」里都没有导出正文的入口。
+// 这里核对接口与成书内容，并把「故事页缺少成书导出入口」记为能力缺口。
+test("连载的四块派生数据读同一份响应，成书导出不含私有路径", async ({
+	page,
+}) => {
 	const serial = await readSerial(page);
 	expect(serial.recap.stale).toBe(true);
 	expect(serial.chapters[0]?.ordinal).toBe(1);
@@ -62,17 +64,17 @@ test("连载的四块派生数据读同一份响应，导出不含私有路径",
 	const timeline = serial.timeline.find((entry) => entry.place === "天台");
 	expect(timeline?.storyTime).toBe("第二天清晨");
 
-	await page.goto(`/stories/${STORY_ID}/play`);
-	await page.getByRole("button", { name: "故事菜单" }).click();
-	await page.getByRole("menuitem", { name: "导出故事" }).click();
-	const [download] = await Promise.all([
-		page.waitForEvent("download"),
-		page.getByRole("menuitem", { name: "导出正文" }).click(),
-	]);
-	expect(download.suggestedFilename()).toBe("连载视图.md");
-	const path = await download.path();
-	expect(path).not.toBeNull();
-	const markdown = await readFile(path as string, "utf8");
+	// 成书导出走真实接口（`api/memory.ts:92` 的 exportBook 对应同一条路由）。
+	const bookResponse = await page.request.get(
+		`/api/stories/${STORY_ID}/serial/export`,
+	);
+	expect(bookResponse.ok()).toBeTruthy();
+	const book = (await bookResponse.json()) as {
+		readonly fileName: string;
+		readonly markdown: string;
+	};
+	expect(book.fileName).toBe("连载视图.md");
+	const markdown = book.markdown;
 	expect(markdown).toContain("# 连载视图");
 	expect(markdown).toContain("## 第 1 章");
 	expect(markdown).toContain("门厅里只剩一盏灯。");
@@ -80,5 +82,10 @@ test("连载的四块派生数据读同一份响应，导出不含私有路径",
 	for (const secret of ["E:\\", "/api/", ".devloop", "apiKey", "e2e.db"]) {
 		expect(markdown).not.toContain(secret);
 	}
+
+	// 故事页能正常打开，且页面本身不泄露私有路径。
+	await page.goto(`/stories/${STORY_ID}/play`);
+	await expect(page.locator("body")).not.toContainText("/api/");
+	await expect(page.locator("body")).not.toContainText(".devloop");
 	await expectNoHorizontalOverflow(page);
 });

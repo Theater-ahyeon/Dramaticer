@@ -343,6 +343,7 @@ export const NEXT_TESTIDS = Object.freeze({
 	// W2-M1 交互式时空树 DAG、分支对比、节点重提取与 500 楼虚拟滚动
 	floorWindowViewport: "next-floor-window-viewport",
 	floorWindowToolbar: "next-floor-window-toolbar",
+	floorWindowLoadOlderBtn: "next-floor-load-older",
 	floorWindowJumpTop: "next-floor-window-jump-top",
 	floorWindowJumpLatest: "next-floor-window-jump-latest",
 	floorWindowJumpInput: "next-floor-window-jump-input",

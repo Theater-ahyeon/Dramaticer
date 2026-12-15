@@ -403,6 +403,7 @@ export function NextPlayView({
 								<button
 									type="button"
 									className="next-btn"
+									data-testid={NEXT_TESTIDS.floorWindowLoadOlderBtn}
 									disabled={session.pathState.loadingOlder}
 									onClick={() => void session.paginator.loadOlder()}
 								>

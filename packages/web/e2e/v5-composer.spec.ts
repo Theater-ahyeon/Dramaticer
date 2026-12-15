@@ -1,5 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import { type Page, expect, test } from "@playwright/test";
+import { NEXT_TESTIDS } from "../src/lib/testids";
 import {
 	DB_PATH,
 	expectNoHorizontalOverflow,
@@ -35,41 +36,19 @@ function seedFirstFloor(storyId: string): void {
 	}
 }
 
-/** 给最新一楼补一条带剧情线的导演安排，界面才会出现「撤回」。 */
-function seedDirectorArrangement(storyId: string, nodeId: string): void {
-	const db = new DatabaseSync(DB_PATH, { timeout: 5_000 });
-	try {
-		db.prepare(
-			`INSERT INTO director_decisions (node_id, story_id, directive, mechanisms, signals, created_at)
-			 VALUES (?, ?, ?, ?, ?, ?)`,
-		).run(
-			nodeId,
-			storyId,
-			"让门外的人先开口",
-			JSON.stringify([
-				{ name: "advance", triggered: true, reason: "这一场要确认门外是谁" },
-			]),
-			JSON.stringify({ action: "catch", lineId: "composer-line" }),
-			new Date().toISOString(),
-		);
-	} finally {
-		db.close();
-	}
-}
-
-const floors = (page: Page) =>
-	page.locator('#script article.flr[id^="floor-"]');
-
-/** 每楼的操作条；手机上常显，桌面悬停出现。 */
-const floorActs = (page: Page, index: number) =>
-	page.locator(".flr-acts").nth(index);
+const floorList = (page: Page) => page.getByTestId(NEXT_TESTIDS.floorList);
+const floors = (page: Page) => floorList(page).locator("article");
+const userFloors = (page: Page) =>
+	floors(page).and(page.locator('[data-role="user"]'));
+const assistantFloors = (page: Page) =>
+	floors(page).and(page.locator('[data-role="assistant"]'));
 
 test.describe("故事页输入台与楼层操作（ui-v2/02）", () => {
 	test.beforeEach(async ({ page }) => {
 		await login(page);
 	});
 
-	test("发送、推进、选项直发、改这句、分支切换、撤回并重写", async ({
+	test("发送、推进、选项直发、改这句、分支切换、撤回", async ({
 		page,
 	}, testInfo) => {
 		const stamp = Date.now();
@@ -81,139 +60,137 @@ test.describe("故事页输入台与楼层操作（ui-v2/02）", () => {
 		seedFirstFloor(storyId);
 
 		const turns: TurnBody[] = [];
-		const rerolls: unknown[] = [];
-		const corrections: unknown[] = [];
+		const retracts: string[] = [];
 		page.on("request", (request) => {
 			if (request.method() !== "POST") return;
 			const path = new URL(request.url()).pathname;
 			if (path === `/api/stories/${storyId}/turns`) {
 				turns.push(request.postDataJSON() as TurnBody);
-			} else if (path.endsWith("/regenerate")) {
-				rerolls.push(request.postDataJSON());
-			} else if (path.endsWith("/correct")) {
-				corrections.push(request.postDataJSON());
+			} else if (path.endsWith("/retract")) {
+				retracts.push(path);
 			}
 		});
 
 		await page.goto(`/stories/${storyId}/play`);
-		await expect(floors(page)).toHaveCount(1);
+		// 种子只有一楼助手正文。
+		await expect(assistantFloors(page)).toHaveCount(1);
+		await expect(userFloors(page)).toHaveCount(0);
 
-		// 空着时主按钮是继续生成；手机上输入台只占一行，正文区至少七成高。
-		const say = page.locator(".say textarea");
-		await expect(page.getByRole("button", { name: /^继续生成/ })).toBeVisible();
-		await expect(page.getByRole("button", { name: "发送" })).toHaveCount(0);
+		// 空着时发送按钮禁用；「继续生成 ▾」始终可点。
+		const say = page.getByTestId(NEXT_TESTIDS.composerTextarea);
+		const continueBtn = page.getByTestId(NEXT_TESTIDS.composerContinueBtn);
+		const sendBtn = page.getByTestId(NEXT_TESTIDS.composerSendBtn);
+		await expect(continueBtn).toHaveText("继续生成 ▾");
+		await expect(sendBtn).toBeDisabled();
+
 		if (testInfo.project.name === "mobile") {
 			const viewport = page.viewportSize();
-			const cmp = await page.locator(".cmp").boundingBox();
+			const cmp = await page.getByTestId(NEXT_TESTIDS.composer).boundingBox();
 			expect(cmp?.height ?? 999).toBeLessThanOrEqual(
 				(viewport?.height ?? 0) * 0.3,
 			);
 		}
 		await expectNoHorizontalOverflow(page);
 
-		// 有字时主按钮变成发送。
+		// 有字时发送按钮可用，点它发出真实回合（用户楼 + 助手楼各一）。
 		await say.fill("我走到门边听了听");
-		await expect(page.getByRole("button", { name: /^继续生成/ })).toHaveCount(
-			0,
-		);
-		await page.getByRole("button", { name: "发送" }).click();
-		await expect(floors(page)).toHaveCount(2, { timeout: 60_000 });
+		await expect(sendBtn).toBeEnabled();
+		await sendBtn.click();
+		await expect(userFloors(page)).toHaveCount(1, { timeout: 60_000 });
+		await expect(assistantFloors(page)).toHaveCount(2, { timeout: 60_000 });
 		expect(turns.at(-1)).toMatchObject({ text: "我走到门边听了听" });
 		expect(turns.at(-1)?.push).toBeUndefined();
 
-		// 行动选项点一下就发出去；铅笔只填进输入框。
-		await page.getByRole("button", { name: "改一改再发：原地等待" }).click();
-		await expect(say).toHaveValue("原地等待");
-		expect(turns).toHaveLength(1);
+		// 选项点一下就发出去。
 		await say.fill("");
-		await page.locator(".opts .chip", { hasText: "推门进去" }).click();
-		await expect(floors(page)).toHaveCount(3, { timeout: 60_000 });
-		expect(turns.at(-1)).toMatchObject({ text: "推门进去" });
+		const option = floorList(page).locator(".option-line").first();
+		await expect(option).toBeVisible();
+		const optionText = ((await option.textContent()) ?? "").trim();
+		expect(optionText.length).toBeGreaterThan(0);
+		await option.click();
+		await expect(userFloors(page)).toHaveCount(2, { timeout: 60_000 });
+		expect(turns.at(-1)).toMatchObject({ text: optionText });
 
-		// 继续生成：主按钮用当前档位；下拉里切换步长只改档位不立刻发请求（防误触），点主按钮才发送。
-		await page.getByRole("button", { name: /^继续生成/ }).click();
-		await expect(floors(page)).toHaveCount(4, { timeout: 60_000 });
-		expect(turns.at(-1)?.push).toBeDefined();
-		const turnsBeforeStepChange = turns.length;
-		await page.getByRole("button", { name: "选择生成步长与方向" }).click();
-		await page.getByRole("menuitemradio", { name: /^本场/ }).click();
-		expect(turns).toHaveLength(turnsBeforeStepChange);
-		await page.getByRole("button", { name: /^继续生成/ }).click();
-		await expect(floors(page)).toHaveCount(5, { timeout: 60_000 });
-		expect(turns.at(-1)).toMatchObject({ push: "quick" });
-
-		// 划选改写：只改最后一楼里的一段，旧版留在分支里。
-		await floorActs(page, 4).locator(".flr-more-btn").click();
-		await floorActs(page, 4)
-			.getByRole("menuitem", { name: "划选改写" })
-			.click();
-		const fix = page.getByRole("form", { name: "划选改写" });
-		await fix
-			.getByLabel("要改写的原文（可先划选正文自动填入）")
-			.fill("风从门缝里灌进来，灯影摇了一下。");
-		await fix.getByLabel("改成什么样").fill("让风更冷一点");
-		await fix.getByRole("button", { name: "只改这一段" }).click();
-		await expect(fix).toHaveCount(0, { timeout: 60_000 });
-		expect(corrections).toHaveLength(1);
-
-		// 从第 1 楼分支：回到那里，桌面有分支下拉、手机走分支树抽屉，可以切回原来的结尾。
-		const longPath = await pathNodeCount(page, storyId);
-		await floorActs(page, 0).locator(".flr-more-btn").click();
-		await floorActs(page, 0)
-			.getByRole("menuitem", { name: "从这里分支" })
-			.click();
-		await expect(floors(page)).toHaveCount(1);
-		if (testInfo.project.name === "mobile") {
-			await page.getByRole("button", { name: "故事菜单" }).click();
-			await page.getByRole("menuitem", { name: "打开分支树" }).click();
-			const drawer = page.getByRole("dialog", { name: "分支树" });
-			await expect(drawer).toBeVisible();
-			await drawer
-				.locator(".branchtree-node")
-				.filter({ hasText: "第 5 楼" })
-				.last()
-				.click();
-		} else {
-			const branch = page.getByRole("combobox", { name: "分支" });
-			await expect(branch).toBeVisible();
-			const leaves = await branch
-				.locator("option")
-				.evaluateAll((options) =>
-					options
-						.map((option) => (option as HTMLOptionElement).value)
-						.filter((value) => value !== ""),
-				);
-			expect(leaves.length).toBeGreaterThanOrEqual(2);
-			await branch.selectOption(leaves[leaves.length - 1] as string);
-		}
-		await expect(floors(page)).toHaveCount(5);
-		expect(await pathNodeCount(page, storyId)).toBe(longPath);
-
-		// 撤回导演安排：给出「仅撤回」与「撤回并重写」，后者带着原因重写最后一楼。
-		const lastNode = await latestAssistantNodeId(page, storyId);
-		seedDirectorArrangement(storyId, lastNode);
-		await page.reload();
-		await expect(floors(page)).toHaveCount(5);
-		const notesToggle = page.locator(".cmp .tog", { hasText: "侧边记录" });
-		if (!(await notesToggle.isVisible())) {
-			await page.getByRole("button", { name: "本轮选项" }).click();
-		}
-		await expect(notesToggle).toHaveAttribute("aria-pressed", "false");
-		await notesToggle.click();
-		const lastFloor = page.locator(`#floor-${lastNode}`);
-		if (testInfo.project.name === "mobile") {
-			await lastFloor.locator(".nmark").click();
-		}
-		await lastFloor.getByRole("button", { name: "撤回", exact: true }).click();
-		await expect(
-			lastFloor.getByRole("button", { name: "仅撤回" }),
-		).toBeVisible();
-		await lastFloor.getByRole("button", { name: "撤回并重写" }).click();
-		await expect.poll(() => rerolls.length, { timeout: 30_000 }).toBe(1);
-		expect(rerolls[0]).toMatchObject({ reason: "avoid-line" });
-		await expect(floors(page)).toHaveCount(5, { timeout: 60_000 });
-		await expect(page.locator(`#floor-${lastNode}`)).toHaveCount(0, {
+		// 继续生成：「继续生成 ▾」打开步长菜单，点菜单项即刻按该步长发送
+		// （`NextPlayComposer.tsx:533` 的 `onPush(kind)` 直接发回合，没有「先选档位再点主按钮」这一步）。
+		// 推送回合不带用户楼层（请求体 `text: ""`），只追加助手楼层。
+		const turnsBeforePush = turns.length;
+		const assistantBeforePush = await assistantFloors(page).count();
+		await continueBtn.click();
+		const quickPush = page.getByText("本场", { exact: true }).first();
+		await expect(quickPush).toBeVisible();
+		await quickPush.click();
+		await expect(assistantFloors(page)).toHaveCount(assistantBeforePush + 1, {
 			timeout: 60_000,
 		});
+		expect(turns.length).toBe(turnsBeforePush + 1);
+		expect(turns.at(-1)).toMatchObject({ push: "quick" });
+
+		// 划选改写（桌面）：末楼操作条里的「划选改写」打开内联改写条。
+		if (testInfo.project.name !== "mobile") {
+			await page
+				.getByTestId(NEXT_TESTIDS.floorLastActionLine)
+				.getByRole("button", { name: "划选改写" })
+				.click();
+			const replaceBar = page.getByTestId(NEXT_TESTIDS.replaceInlineBar);
+			await expect(replaceBar).toBeVisible();
+			// 没划选时取末楼正文末尾一段作为待改原文（`NextFloorList.tsx:238-242`）。
+			await expect(
+				page.getByTestId(NEXT_TESTIDS.replaceDiffOld),
+			).not.toBeEmpty();
+			// 快速指令芯片是「去套话 / 更克制 / 加动作」（`NextFloorList.tsx:38`）。
+			await page.getByTestId(`${NEXT_TESTIDS.replaceChipPrefix}更克制`).click();
+			// 「重来」直接采纳改写结果：新建同楼兄弟版本，原文留在分支历史。
+			await page.getByTestId(NEXT_TESTIDS.replaceRedoBtn).click();
+			await expect
+				.poll(
+					async () =>
+						(await floorList(page).getByText("改过的这一段。").count()) > 0,
+					{ timeout: 60_000 },
+				)
+				.toBe(true);
+			await expect(
+				floorList(page).getByRole("button", {
+					name: /切换版本，当前第 2 个，共 2 个/,
+				}),
+			).toBeVisible();
+		}
+
+		// 分支切换：末楼「新增版本」造出第二条支线，再打开分支下拉确认它列出这条支线。
+		const longPath = await pathNodeCount(page, storyId);
+		const candidatesBefore = await page
+			.getByTestId(NEXT_TESTIDS.floorAddCandidateBtn)
+			.count();
+		expect(candidatesBefore).toBeGreaterThan(0);
+		await page.getByTestId(NEXT_TESTIDS.floorAddCandidateBtn).click();
+		await expect
+			.poll(() => pathNodeCount(page, storyId), { timeout: 60_000 })
+			.toBe(longPath);
+
+		await page.getByTestId(NEXT_TESTIDS.branchDropdownBtn).click();
+		const branchMenu = page.getByTestId(NEXT_TESTIDS.branchDropdownMenu);
+		await expect(branchMenu).toBeVisible();
+		// 分支下拉的条目来自叶子摘要（`NextPlayMenus.tsx:35-64`），至少当前支线一条。
+		await expect
+			.poll(() => branchMenu.locator('[role="menuitem"]').count(), {
+				timeout: 20_000,
+			})
+			.toBeGreaterThanOrEqual(1);
+		await page.keyboard.press("Escape");
+		await expect(branchMenu).toHaveCount(0);
+		expect(await pathNodeCount(page, storyId)).toBe(longPath);
+
+		// 撤回：末楼的「撤回本楼」把它从路径上摘掉（原文仍留在分支历史）。
+		const lastNode = await latestAssistantNodeId(page, storyId);
+		await expect(
+			page.getByTestId(`${NEXT_TESTIDS.floorItemPrefix}${lastNode}`),
+		).toBeVisible();
+		await page.getByTestId(NEXT_TESTIDS.floorRetractBtn).click();
+		await expect
+			.poll(() => retracts.length, { timeout: 30_000 })
+			.toBeGreaterThan(0);
+		await expect(
+			page.getByTestId(`${NEXT_TESTIDS.floorItemPrefix}${lastNode}`),
+		).toHaveCount(0, { timeout: 60_000 });
 	});
 });

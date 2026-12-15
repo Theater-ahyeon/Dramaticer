@@ -1017,6 +1017,30 @@ describe("POST /api/stories/:id/turns", () => {
 		expect(notUser.status).toBe(400);
 	});
 
+	it("继续生成（push）允许空正文：前端推送回合不带用户楼层", async () => {
+		const { running } = await startTurnServer([{ text: "风停了。" }]);
+		running.store.appendNode({
+			id: "a0",
+			storyId: "s1",
+			parentId: null,
+			role: "assistant",
+			raw: "开场。",
+		});
+
+		// `NextPlayView.tsx:278` 的 handlePush 发的是 `{ text: "", push }`。
+		const response = await fetch(`${running.origin}/api/stories/s1/turns`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ text: "", push: "quick", mode: "fast" }),
+		});
+		expect(response.status).toBe(200);
+		const frames = await new FrameStream(response).readAll();
+		const completed = frameData(frames, "turn.completed");
+		expect(completed.node.role).toBe("assistant");
+		expect(completed.userNode.parentId).toBe("a0");
+		expect(running.store.getHeadState("s1").headNodeId).toBe(completed.node.id);
+	});
+
 	it("推进档位接受三档，非法档位在写楼层前拒绝", async () => {
 		const { running } = await startTurnServer([{ text: "风停了。" }]);
 		running.store.appendNode({

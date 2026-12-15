@@ -108,6 +108,12 @@ export async function handleTurns(
 			throw fieldError("text", "text 必须是字符串");
 		}
 		text = typeof body.text === "string" ? body.text.trim() : "";
+	} else if (readOptionalPush(body.push) !== null) {
+		// 继续生成（push）不带用户楼层：前端发 `{ text: "", push }`（NextPlayView.tsx:278）。
+		if (body.text !== undefined && typeof body.text !== "string") {
+			throw fieldError("text", "text 必须是字符串");
+		}
+		text = typeof body.text === "string" ? body.text.trim() : "";
 	} else {
 		text = requireText(body.text, "text");
 	}

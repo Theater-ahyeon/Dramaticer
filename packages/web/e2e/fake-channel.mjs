@@ -881,8 +881,13 @@ export async function startFakeChannel(options = {}) {
 					setTimeout(() => streamText(res, splitForStream(reply)), 1_200);
 					return;
 				}
-				if (systemText(body).includes("你在修订一段已经写好的剧情正文")) {
+				// 局部改写的现行系统提示词见 `packages/core/src/chat/correction.ts:122`。
+				if (systemText(body).includes("你在精修一段剧情正文")) {
 					streamText(res, splitForStream("改过的这一段。"));
+					return;
+				}
+				if (systemText(body).includes("你在从截断锚点无缝接续一段剧情正文")) {
+					streamText(res, splitForStream("接续写下的这一段。"));
 					return;
 				}
 				if (userText.includes("读取状态") && !hasToolResult(body)) {
