@@ -15,6 +15,7 @@ import type { WorkbenchTab } from "../lib/shell-store";
 import { useToast } from "../lib/toast";
 import { NextEpistemicMatrix } from "./NextEpistemicMatrix";
 import { NextLedgerPanel } from "./NextLedgerPanel";
+import { NextWorkbenchSceneControl } from "./NextWorkbenchSceneControl";
 import {
 	NextWorkbenchDiagnosticsSlot,
 	NextWorkbenchInspectorSlot,
@@ -402,6 +403,8 @@ export const NextWorkbench = memo(function NextWorkbench({
 						) : (
 							<p className="next-muted">暂无未收伏笔</p>
 						)}
+
+						<NextWorkbenchSceneControl headNodeId={headNodeId} />
 
 						<NextWorkbenchLivingWorldSlot
 							storyId={storyId}

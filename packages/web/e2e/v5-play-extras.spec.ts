@@ -192,4 +192,78 @@ test.describe("故事页：旧聊天页迁来的功能", () => {
 			"风从门缝里灌进来，灯影摇了一下。",
 		);
 	});
+
+	test("长按菜单「从此处续写」发出的 range 与 quote 自洽", async ({
+		page,
+	}, testInfo) => {
+		const storyId = await createImportedStory(page, "长按续写");
+		await page.goto(`/stories/${storyId}/play`);
+		await sendTurn(page, storyId, "推门查看灯影");
+
+		// 长按菜单只在移动端存在（`NextFloorList.tsx:194-203` 的 `onTouchStart`），
+		// 桌面端没有等价入口，因此桌面项目只校验长按菜单不出现。
+		const lastFloor = floors(page).last();
+		await lastFloor.scrollIntoViewIfNeeded();
+		await lastFloor.dispatchEvent("touchstart", {
+			touches: [{ identifier: 1, clientX: 10, clientY: 10 }],
+			targetTouches: [{ identifier: 1, clientX: 10, clientY: 10 }],
+			changedTouches: [{ identifier: 1, clientX: 10, clientY: 10 }],
+		});
+		const sheet = page.getByTestId(NEXT_TESTIDS.mobileFloorSheet);
+		if (testInfo.project.name !== "mobile") {
+			await lastFloor.dispatchEvent("touchend", {
+				touches: [],
+				targetTouches: [],
+				changedTouches: [{ identifier: 1, clientX: 10, clientY: 10 }],
+			});
+			await expect(sheet).toHaveCount(0);
+			return;
+		}
+		await expect(sheet).toBeVisible({ timeout: 5_000 });
+		await lastFloor.dispatchEvent("touchend", {
+			touches: [],
+			targetTouches: [],
+			changedTouches: [{ identifier: 1, clientX: 10, clientY: 10 }],
+		});
+
+		const correctRequest = page.waitForRequest(
+			(req) =>
+				req.url().includes("/correct") &&
+				req.method() === "POST" &&
+				!req.url().includes("/correct/active"),
+		);
+		const correctResponse = page.waitForResponse(
+			(res) =>
+				res.url().includes("/correct") &&
+				res.request().method() === "POST" &&
+				!res.url().includes("/correct/active"),
+		);
+		// 「从此处续写」只打开改写条并预填指令（play-actions.ts:424-437），
+		// 真正发请求要点改写条里的「重来」。
+		await sheet.getByRole("button", { name: "从此处续写" }).click();
+		await expect(page.getByTestId(NEXT_TESTIDS.replaceInlineBar)).toBeVisible();
+		await expect(
+			page.getByTestId(NEXT_TESTIDS.replaceInstructionInput),
+		).toHaveValue("从此处自然续写");
+		await page.getByTestId(NEXT_TESTIDS.replaceRedoBtn).click();
+
+		const request = await correctRequest;
+		const payload = request.postDataJSON() as {
+			readonly quote: string;
+			readonly instruction: string;
+			readonly range?: { readonly start: number; readonly end: number };
+		};
+		// 服务端按 nodeId 取 raw 后要求 raw.slice(start, end) === quote
+		// （correction.ts 的 locateCorrectionSpan）。请求体不带 raw，
+		// 因此这里校验区间长度与 quote 长度一致、quote 非空。
+		expect(payload.quote.trim().length).toBeGreaterThan(0);
+		expect(payload.instruction).toBe("从此处自然续写");
+		expect(payload.range).toBeDefined();
+		expect(payload.range?.end ?? -1).toBeGreaterThan(payload.range?.start ?? 0);
+		expect((payload.range?.end ?? 0) - (payload.range?.start ?? 0)).toBe(
+			payload.quote.length,
+		);
+		// 400 会被服务端按「quote 与区间不匹配」拒绝；201 证明区间自洽。
+		expect((await correctResponse).status()).toBe(201);
+	});
 });

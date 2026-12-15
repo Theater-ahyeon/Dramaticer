@@ -17,7 +17,7 @@ import {
 import { resolvePlayModuleEnabled } from "../lib/on-demand-modules";
 import { exportStoryTemplateFile } from "../lib/story-export";
 import { useToast } from "../lib/toast";
-import { NextPromptInspector } from "./NextPromptInspector";
+export { NextWorkbenchInspectorSlot } from "./NextWorkbenchRunLog";
 export {
 	NextWorkbenchDiagnosticsSlot,
 	type NextWorkbenchDiagnosticsSlotProps,
@@ -147,22 +147,6 @@ export function NextWorkbenchLivingWorldSlot(props: {
 				</Suspense>
 			) : null}
 		</div>
-	);
-}
-
-/** W1-M3 / Stage 2 检视器 `CompiledTurnIR` Prompt 与一键记忆手术刀槽位。 */
-export function NextWorkbenchInspectorSlot(props: {
-	readonly storyId: string;
-	readonly headNodeId: string | null;
-	readonly onRerolled?: (newNodeId: string) => void;
-}) {
-	if (!props.storyId) return null;
-	return (
-		<NextPromptInspector
-			storyId={props.storyId}
-			nodeId={props.headNodeId}
-			onRerolled={props.onRerolled}
-		/>
 	);
 }
 
