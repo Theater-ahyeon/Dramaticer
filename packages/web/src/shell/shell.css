@@ -1325,3 +1325,50 @@ html.kbd-open .next-nav {
 .next-safe-banner {
 	margin: var(--s-2) var(--s-4) 0;
 }
+
+/* 高级配置：渠道卡片、折叠区与校验提示 */
+.channel-card {
+	display: flex;
+	flex-direction: column;
+	gap: var(--s-2);
+	padding: var(--s-3);
+	border: 1px solid var(--line);
+	border-radius: var(--r-md);
+	background: var(--sheet);
+}
+
+.channel-card-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: var(--s-2);
+}
+
+.channel-card-head > h3 {
+	margin: 0;
+	font-size: var(--t-base);
+	font-weight: 600;
+}
+
+.advanced-more > summary {
+	cursor: pointer;
+	color: var(--muted);
+	font-size: var(--t-sm);
+}
+
+.advanced-more[open] > summary {
+	margin-bottom: var(--s-2);
+}
+
+.settings-errors {
+	display: block;
+	margin: 0;
+	padding: var(--s-2) var(--s-4);
+	list-style: none;
+	border: 1px solid var(--bad);
+	border-radius: var(--r-sm);
+	background: var(--bad-wash);
+	color: var(--bad);
+	font-size: var(--t-sm);
+}

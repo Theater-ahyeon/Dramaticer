@@ -43,6 +43,7 @@ import { NextSettingsChannelsSection } from "./NextSettingsChannelsSection";
 import { NextSettingsLanCard } from "./NextSettingsLanCard";
 import { NextSettingsModulesSection } from "./NextSettingsModulesSection";
 import { NextSettingsRenderersSection } from "./NextSettingsRenderersSection";
+import { NextSettingsRerankerSection } from "./NextSettingsRerankerSection";
 import { NextSyncPanel } from "./NextSyncPanel";
 import { isSafeCssMode, readFileAsDataUrl } from "./appearance";
 import { useNextShell } from "./next-context";
@@ -208,13 +209,30 @@ export function NextSettingsView() {
 								))}
 							</div>
 						) : null}
-						<NextSettingsChannelsSection
-							channels={channels}
-							onChannelsChange={setChannels}
-							onOpenWizard={() => setWizardOpen(true)}
-						/>
 					</>
 				)}
+			</section>
+
+			{/* 高级配置：渠道与模型岗位、重排序服务 */}
+			<section
+				className="next-card next-stack"
+				data-testid={NEXT_TESTIDS.channelsAdvanced}
+			>
+				<h2>高级配置</h2>
+				<h3>渠道与模型岗位</h3>
+				{channels === null ? (
+					<p className="next-muted">正在读取模型渠道配置…</p>
+				) : (
+					<NextSettingsChannelsSection
+						channels={channels}
+						onChannelsChange={setChannels}
+						onOpenWizard={() => setWizardOpen(true)}
+					/>
+				)}
+				<NextSettingsRerankerSection
+					channels={channels}
+					onChannelsChange={setChannels}
+				/>
 			</section>
 
 			{/* 第 2 组：创作资产库 */}

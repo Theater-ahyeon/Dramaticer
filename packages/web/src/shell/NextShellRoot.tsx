@@ -58,6 +58,11 @@ const NextPlayView = lazy(() =>
 const NextSettingsView = lazy(() =>
 	import("./NextSettingsView").then((m) => ({ default: m.NextSettingsView })),
 );
+const NextStoryPrefsView = lazy(() =>
+	import("./NextStoryPrefsView").then((m) => ({
+		default: m.NextStoryPrefsView,
+	})),
+);
 const NextLoginView = lazy(() =>
 	import("./NextLoginView").then((m) => ({ default: m.NextLoginView })),
 );
@@ -344,6 +349,10 @@ function NextShellFrame({ active = true }: { readonly active?: boolean }) {
 							<Route path="/assets" element={<AssetsStudioPage />} />
 							<Route path="/assets/:tab" element={<AssetsStudioPage />} />
 							<Route path="/settings" element={<NextSettingsView />} />
+							<Route
+								path="/stories/:storyId/prefs"
+								element={<NextStoryPrefsView />}
+							/>
 							<Route
 								path="/stories/:storyId/play"
 								element={<NextPlayView active={active} />}

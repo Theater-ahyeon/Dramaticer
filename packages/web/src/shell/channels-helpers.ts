@@ -475,7 +475,8 @@ export function buildChannelsUpdatePayload(params: {
 		maxTokens: prevBg?.maxTokens ?? 4_096,
 		reasoning: prevBg?.reasoning ?? false,
 		enabled: true,
-		channels: orderedEnabled,
+		// 后台岗位模型有独立的渠道偏好，界面不暴露它，必须按原值保留。
+		channels: prevBg?.channels ?? orderedEnabled,
 	};
 
 	const embeddings: Record<string, EmbeddingUpdateInput> = {};

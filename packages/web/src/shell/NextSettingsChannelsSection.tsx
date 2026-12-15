@@ -1,4 +1,5 @@
 import type { ChannelsView } from "@dramaticer/protocol";
+import { useEffect, useRef, useState } from "react";
 import { ErrorNotice } from "../components/ErrorNotice";
 import {
 	API_FORMAT_OPTIONS,
@@ -15,6 +16,11 @@ export interface NextSettingsChannelsSectionProps {
 	readonly onOpenWizard?: () => void;
 }
 
+interface ChannelCardDraft {
+	readonly requestsPerMinute: string;
+	readonly autoContinueOnTruncation: boolean;
+}
+
 export function NextSettingsChannelsSection({
 	channels,
 	onChannelsChange,
@@ -22,6 +28,44 @@ export function NextSettingsChannelsSection({
 }: NextSettingsChannelsSectionProps) {
 	const ed = useChannelEditor(channels, onChannelsChange);
 	const selected = ed.selected;
+	const [cards, setCards] = useState<Record<string, ChannelCardDraft>>({});
+	const seededKeyRef = useRef("");
+
+	// 渠道集合变化时才重新播种，避免逐字输入被上游状态覆盖。
+	const cardKey = ed.draftChannels.map((ch) => ch.id).join("|");
+	useEffect(() => {
+		if (cardKey === seededKeyRef.current) return;
+		seededKeyRef.current = cardKey;
+		const next: Record<string, ChannelCardDraft> = {};
+		for (const ch of ed.draftChannels) {
+			next[ch.id] = {
+				requestsPerMinute: String(ch.requestsPerMinute),
+				autoContinueOnTruncation: ch.autoContinueOnTruncation,
+			};
+		}
+		setCards(next);
+	}, [cardKey, ed.draftChannels]);
+
+	const patchCard = (id: string, patch: Partial<ChannelCardDraft>): void => {
+		setCards((previous) => {
+			const current = previous[id];
+			if (current === undefined) return previous;
+			return { ...previous, [id]: { ...current, ...patch } };
+		});
+		ed.clearSaved();
+	};
+
+	const save = (): void => {
+		void ed.saveChannelCards(
+			ed.draftChannels.map((ch) => ({
+				id: ch.id,
+				requestsPerMinute:
+					cards[ch.id]?.requestsPerMinute ?? String(ch.requestsPerMinute),
+				autoContinueOnTruncation:
+					cards[ch.id]?.autoContinueOnTruncation ?? ch.autoContinueOnTruncation,
+			})),
+		);
+	};
 
 	return (
 		<div className="next-stack" data-testid={NEXT_TESTIDS.channelsSection}>
@@ -63,6 +107,59 @@ export function NextSettingsChannelsSection({
 			</div>
 
 			<ErrorNotice error={ed.localError} />
+
+			{ed.draftChannels.length > 0 ? (
+				<section aria-label="渠道" className="next-stack">
+					{ed.draftChannels.map((ch) => {
+						const card = cards[ch.id];
+						return (
+							<div
+								className="channel-card"
+								key={ch.id}
+								data-testid={`${NEXT_TESTIDS.channelCardPrefix}${ch.id}`}
+							>
+								<div className="channel-card-head">
+									<h3>{ch.id}</h3>
+									<span className="next-muted">
+										{ch.apiKeySet ? "密钥已配置" : "本地免密端点"}
+									</span>
+								</div>
+								<div className="next-row">
+									<label className="next-stack">
+										<span className="next-muted">每分钟请求数</span>
+										<input
+											className="next-input"
+											inputMode="numeric"
+											value={
+												card?.requestsPerMinute ?? String(ch.requestsPerMinute)
+											}
+											disabled={ed.busy !== null}
+											data-testid={`${NEXT_TESTIDS.channelRpmPrefix}${ch.id}`}
+											onChange={(e) =>
+												patchCard(ch.id, { requestsPerMinute: e.target.value })
+											}
+										/>
+									</label>
+									<label className="next-row">
+										<input
+											type="checkbox"
+											checked={card?.autoContinueOnTruncation ?? false}
+											disabled={ed.busy !== null}
+											data-testid={`${NEXT_TESTIDS.channelTruncationPrefix}${ch.id}`}
+											onChange={(e) =>
+												patchCard(ch.id, {
+													autoContinueOnTruncation: e.target.checked,
+												})
+											}
+										/>
+										<span>截断自动续写</span>
+									</label>
+								</div>
+							</div>
+						);
+					})}
+				</section>
+			) : null}
 
 			{ed.draftChannels.length === 0 ? (
 				<p className="next-muted">
@@ -308,45 +405,46 @@ export function NextSettingsChannelsSection({
 							))}
 						</div>
 					) : null}
-
-					<div className="next-row">
-						<button
-							type="button"
-							className="next-btn next-btn-primary"
-							disabled={ed.busy !== null}
-							data-testid={NEXT_TESTIDS.channelsSaveBtn}
-							onClick={() => void ed.saveConfig()}
-						>
-							{ed.busy === "save" ? "保存中…" : "保存渠道配置"}
-						</button>
-						<button
-							type="button"
-							className="next-btn"
-							disabled={ed.busy !== null}
-							data-testid={NEXT_TESTIDS.channelsProbeBtn}
-							onClick={() => void ed.probe()}
-						>
-							{ed.busy === "probe" ? "测通中…" : "测试连通"}
-						</button>
-					</div>
-
-					{ed.probeDiagnostic ? (
-						<output
-							className={
-								ed.probeDiagnostic.kind === "ok"
-									? "next-card"
-									: "next-health-alert"
-							}
-							data-testid={NEXT_TESTIDS.channelsProbeResult}
-							data-probe-kind={ed.probeDiagnostic.kind}
-						>
-							<div className="next-stack">
-								<strong>{ed.probeDiagnostic.title}</strong>
-								<span>{ed.probeDiagnostic.detail}</span>
-							</div>
-						</output>
-					) : null}
 				</div>
+			) : null}
+
+			<div className="next-row">
+				<button
+					type="button"
+					className="next-btn next-btn-primary"
+					disabled={ed.busy !== null}
+					data-testid={NEXT_TESTIDS.channelsSaveBtn}
+					onClick={save}
+				>
+					{ed.busy === "save" ? "保存中…" : "保存渠道配置"}
+				</button>
+				<button
+					type="button"
+					className="next-btn"
+					disabled={ed.busy !== null}
+					data-testid={NEXT_TESTIDS.channelsProbeBtn}
+					onClick={() => void ed.probe()}
+				>
+					{ed.busy === "probe" ? "测通中…" : "测试连通"}
+				</button>
+				{ed.saved ? (
+					<output data-testid={NEXT_TESTIDS.channelsSaved}>已保存</output>
+				) : null}
+			</div>
+
+			{ed.probeDiagnostic ? (
+				<output
+					className={
+						ed.probeDiagnostic.kind === "ok" ? "next-card" : "next-health-alert"
+					}
+					data-testid={NEXT_TESTIDS.channelsProbeResult}
+					data-probe-kind={ed.probeDiagnostic.kind}
+				>
+					<div className="next-stack">
+						<strong>{ed.probeDiagnostic.title}</strong>
+						<span>{ed.probeDiagnostic.detail}</span>
+					</div>
+				</output>
 			) : null}
 		</div>
 	);

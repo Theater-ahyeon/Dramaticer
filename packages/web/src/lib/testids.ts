@@ -224,6 +224,27 @@ export const NEXT_TESTIDS = Object.freeze({
 	channelsSaveBtn: "next-channels-save-btn",
 	channelsProbeBtn: "next-channels-probe-btn",
 	channelsProbeResult: "next-channels-probe-result",
+	channelsSaved: "next-channels-saved",
+	channelCardPrefix: "next-channel-card-",
+	channelRpmPrefix: "next-channel-rpm-",
+	channelTruncationPrefix: "next-channel-truncation-",
+	channelsAdvanced: "next-channels-advanced",
+
+	// 重排序配置（ADR-0084）
+	rerankerForm: "next-reranker-form",
+	rerankerModelInput: "next-reranker-model",
+	rerankerSaveBtn: "next-reranker-save",
+	rerankerProbeBtn: "next-reranker-probe",
+	rerankerOutput: "next-reranker-output",
+
+	// 故事级高级设置（上下文预算与深度工具调用上限）
+	storyPrefsView: "next-story-prefs-view",
+	storyPrefsBudgetInput: "next-story-prefs-budget",
+	storyPrefsAdvanced: "next-story-prefs-advanced",
+	storyPrefsDeepCallsInput: "next-story-prefs-deep-calls",
+	storyPrefsSaveBtn: "next-story-prefs-save",
+	storyPrefsErrors: "next-story-prefs-errors",
+	storyPrefsSaved: "next-story-prefs-saved",
 
 	// 首次运行引导向导（W0-M1）
 	wizardBackdrop: "next-onboarding-wizard-backdrop",

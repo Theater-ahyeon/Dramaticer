@@ -48,6 +48,10 @@ export function useChannelEditor(
 	const [probeDiagnostic, setProbeDiagnostic] =
 		useState<ProbeDiagnostic | null>(null);
 	const [localError, setLocalError] = useState<unknown>(null);
+	const [saved, setSaved] = useState(false);
+	const clearSaved = () => {
+		setSaved(false);
+	};
 
 	useEffect(() => {
 		if (channels === null) return;
@@ -189,12 +193,52 @@ export function useChannelEditor(
 		return updated;
 	};
 
-	const saveConfig = async () => {
+	/** 渠道卡片保存：频率按原文校验，非法值不提交也不显示已保存。 */
+	const saveChannelCards = async (
+		cards: readonly {
+			readonly id: string;
+			readonly requestsPerMinute: string;
+			readonly autoContinueOnTruncation: boolean;
+		}[],
+	): Promise<void> => {
 		setLocalError(null);
+		setSaved(false);
+		const patches = new Map<
+			string,
+			{ requestsPerMinute: number; autoContinueOnTruncation: boolean }
+		>();
+		for (const card of cards) {
+			const text = card.requestsPerMinute.trim();
+			if (!/^\d+$/.test(text) || !Number.isSafeInteger(Number(text))) {
+				setLocalError(
+					new Error(`渠道 ${card.id} 的每分钟请求数必须是不小于 0 的整数`),
+				);
+				return;
+			}
+			patches.set(card.id, {
+				requestsPerMinute: Number(text),
+				autoContinueOnTruncation: card.autoContinueOnTruncation,
+			});
+		}
+		const nextDraft = draftChannels.map((ch) => {
+			const patch = patches.get(ch.id);
+			return patch === undefined ? ch : { ...ch, ...patch };
+		});
+		setDraftChannels(nextDraft);
 		setBusy("save");
 		try {
-			await commitChannels();
-			toast("模型渠道与优先级配置已保存");
+			const updated = await api.updateChannels(
+				buildChannelsUpdatePayload({
+					existing: channels,
+					draftChannels: nextDraft,
+					primaryModelId,
+					utilityModelId,
+					fallbackOrder,
+				}),
+			);
+			onChannelsChange(updated);
+			setSaved(true);
+			toast("渠道配置已保存");
 		} catch (err) {
 			setLocalError(err);
 		} finally {
@@ -246,12 +290,14 @@ export function useChannelEditor(
 		busy,
 		probeDiagnostic,
 		localError,
+		saved,
+		clearSaved,
+		saveChannelCards,
 		patchSelected,
 		addChannel,
 		deleteChannel,
 		saveKey,
 		fetchModels,
-		saveConfig,
 		probe,
 		moveFallback,
 	};
