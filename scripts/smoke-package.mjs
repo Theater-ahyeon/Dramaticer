@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // 跨端安装包真机冒烟验收脚本（覆盖方案 A 绿色便携版与方案 C Tauri v2 桌面版）：
 // 1. 解压 .zip 至隔离临时目录（无 .env、无 channels.yaml）；
-// 2. 启动 Dramaticer.exe，验证冷启至 /api/health 200（schemaVersion=97）、PWA manifest、/api/stories 200；
+// 2. 启动 Dramaticer.exe，验证冷启至 /api/health 200（V1 schemaVersion=1）、PWA manifest、/api/stories 200；
 // 3. 对主进程执行 taskkill /F /PID <pid>（严禁 /T），验证 Windows Job Object 立刻回收子进程（0 孤儿 node.exe、0 SQLite 锁库）。
 import { execFileSync, spawn } from "node:child_process";
 import {
@@ -143,7 +143,7 @@ async function main() {
 			throw new Error(`/api/health 返回 ${healthRes.status}`);
 		}
 		const health = await healthRes.json();
-		if (health.status !== "ok" || typeof health.schemaVersion !== "number" || health.schemaVersion < 97) {
+		if (health.status !== "ok" || health.schemaVersion !== 1) {
 			throw new Error(`/api/health 响应异常：${JSON.stringify(health)}`);
 		}
 		console.log(`[smoke:${mode}] /api/health OK: version=${JSON.stringify(health.version)}, schemaVersion=${health.schemaVersion}`);

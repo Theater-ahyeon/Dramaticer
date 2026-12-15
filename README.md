@@ -11,7 +11,7 @@
 [![Android APK](https://img.shields.io/badge/Android%20APK-Standalone%2050%20MiB-3DDC84?logo=android&logoColor=white)](apps/android/)
 [![SQLite](https://img.shields.io/badge/Storage-CoreDb%20%2B%20V1%2024%20Tables-003B57?logo=sqlite&logoColor=white)](https://www.sqlite.org/)
 [![Unit Tests](https://img.shields.io/badge/Unit%20Tests-3%2C742%20Passed-2d6a43)](#7-工程治理质量门禁与评测体系)
-[![E2E](https://img.shields.io/badge/Playwright%20E2E-W1--5%20Pending-2d6a43)](#7-工程治理质量门禁与评测体系)
+[![E2E](https://img.shields.io/badge/Playwright%20E2E-1%20Failed%20%2F%20263%20Not%20Run-d6b03f)](#7-工程治理质量门禁与评测体系)
 [![Frontend Budget](https://img.shields.io/badge/First--Screen%20JS-122.3%20KB%20gzip-b03a2e)](#49-纸与墨设计系统七技能助手与数据安全网)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0--only-blue.svg)](LICENSE)
 
@@ -355,10 +355,11 @@ pnpm run package:all       # 构建桌面版 & 便携版并生成校验和
 - **类型与静态检查**：TypeScript strict 全仓 **0 错误**，Biome 检查 **1,846 文件 0 错误**。
 - **前端首屏预算（`budget.mjs`）**：首屏 JS **122.3 / 200 KB**、CSS **6.0 / 14 KB**（gzip）、打包字体 **0 个**。
 - **离线单元测试**：**516 个测试文件 / 3,742 个单测通过**（9 个文件、16 个用例跳过；含 V1 内核迁移、v1/v60/v109 合成旧库离线迁移与失败清理、恢复前 `.pre-restore-*.sqlite.bak` 安全快照、`node:sqlite` 与纯 JS L2 向量回退、三层缓存、500/1000 楼长程基线、Card-UI 安全、局域网配对、Android 契约与 Docker 契约）。
-- **Playwright 端到端验收**：具体用例数以 W1-5 实测为准，当前不填写历史数字。
+- **Playwright 端到端验收（2026-12-14）**：发现 **264 个用例**；首个用例 `e2e/assistant.spec.ts:103` 因等待 `[data-view="play"]` 超时失败，**1 失败 / 263 未运行 / 0 通过**。`data-view` 是 v4 壳的 DOM 契约，已随 `807f8d6e`（切换 NextShell 并删除 v4）移除，当前壳改用 `NEXT_TESTIDS` 的 `data-testid`（如 `NextPlayView.tsx:338` 的 `NEXT_TESTIDS.playView`）；`packages/web/e2e` 下 28 个文件仍按 v4 定位器编写，尚未迁移。
 - **跨端安装包实测冒烟**：
-  - Windows 桌面版（**52.99 MiB**，3.87s 冷启）与便携版（**50.79 MiB**，4.42s 冷启）：无 `.env` 冷启 `/api/health` 200、`taskkill /F /PID`（无 `/T`）后 **0 孤儿 `node.exe`**、SQLite `quick_check: ok`。
-  - Android 独立离线版（`arm64-v8a` **50.21 MiB** / `x86_64` **49.19 MiB**）：Android 15 模拟器实装启动 **4.57s**（含首次解压）到达 `/api/health` 200（`schemaVersion=97`），故事写入持久化与 WebView 加载全部通过。
+  - Windows 桌面版（历史实测，2026-12-06）：**52.99 MiB**，3.87s 冷启；无 `.env` 冷启 `/api/health` 200、`taskkill /F /PID`（无 `/T`）后 **0 孤儿 `node.exe`**、SQLite `quick_check: ok`。本机无 cargo 桌面壳，未重测。
+  - Windows 绿色便携版（本次实测，2026-12-14）：ZIP **60.34 MiB（63,271,040 字节）**，冷启 **3.413s**；`/api/health` 200 且 `schemaVersion=1`，`/api/stories` 与 PWA manifest 均 200，`taskkill /F /PID`（无 `/T`）后 **0 孤儿 `node.exe`**，SQLite `quick_check: ok`、`user_version=1`。
+  - Android 独立离线版（历史实测，2026-12-06）：`arm64-v8a` **50.21 MiB** / `x86_64` **49.19 MiB**；Android 15 模拟器启动 **4.57s**（含首次解压）到达 `/api/health` 200，故事写入持久化与 WebView 加载全部通过。本机无模拟器，未重测。
 
 <details>
 <summary>展开查看十八条设计不变量（I1–I18）完整清单</summary>
