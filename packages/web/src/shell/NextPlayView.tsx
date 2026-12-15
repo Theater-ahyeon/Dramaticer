@@ -20,6 +20,7 @@ import type { WorkbenchTab } from "../lib/shell-store";
 import { useToast } from "../lib/toast";
 import { StorySandboxContextProvider } from "../sandbox/story-sandbox-context";
 import { NextFloorList } from "./NextFloorList";
+import { NextOpeningCandidates } from "./NextOpeningCandidates";
 import { NextPlayComposer } from "./NextPlayComposer";
 import { NextPlayModals, NextPushDirectionsTail } from "./NextPlayOverlays";
 import {
@@ -412,6 +413,13 @@ export function NextPlayView({
 							</div>
 						) : null}
 
+						{rp.greetings?.atOpening ? (
+							<NextOpeningCandidates
+								storyId={storyId}
+								active={active}
+								onPicked={(path) => session.paginator.seed(storyId, path)}
+							/>
+						) : null}
 						<NextFloorList
 							nodes={nodes}
 							floorMetaById={session.floorMetaById}

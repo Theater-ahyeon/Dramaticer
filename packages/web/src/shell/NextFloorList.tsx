@@ -277,6 +277,7 @@ export const NextFloorList = memo(function NextFloorList({
 				key={node.id}
 				className="next-floor"
 				data-role={node.role}
+				data-opening-root={isFloorZero ? "true" : undefined}
 				data-focused={focusedNodeId === node.id ? "true" : undefined}
 				data-testid={`${NEXT_TESTIDS.floorItemPrefix}${node.id}`}
 				onTouchStart={handleTouchStart(node)}

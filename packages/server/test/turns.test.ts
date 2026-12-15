@@ -14,13 +14,17 @@ import {
 	type LlmToolCall,
 	StoryStore,
 	createBackgroundJobRegistry,
+	drainBackgroundJobs,
 	mergePlannedArcs,
 } from "@dramaticer/core";
 import type {
 	ActiveTurnStatusView,
+	NodeActionResult,
 	NodeCorrectResult,
 	SseEventMap,
 	SseEventName,
+	StoryOpeningPickResult,
+	StoryPath,
 	TurnAbortResultView,
 } from "@dramaticer/protocol";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
@@ -345,7 +349,12 @@ async function startTurnServer(
 	onStream?: () => void,
 	backgroundRegistry?: BackgroundJobRegistry,
 	initialConfig?: LlmChannelsConfig,
-	extra?: { readonly now?: () => number; readonly heartbeatMs?: number },
+	extra?: {
+		readonly now?: () => number;
+		readonly heartbeatMs?: number;
+		/** 复用已有数据库（关闭并重开）；不传时新建临时库。 */
+		readonly dbPath?: string;
+	},
 ): Promise<TurnServer> {
 	const dir = tempDir();
 	const webRoot = join(dir, "web");
@@ -354,7 +363,7 @@ async function startTurnServer(
 		join(webRoot, "index.html"),
 		"<!doctype html><title>应用</title>",
 	);
-	const dbPath = join(dir, "story.db");
+	const dbPath = extra?.dbPath ?? join(dir, "story.db");
 	const client = new ScriptedClient(replies, onStream);
 	const logs: string[] = [];
 	let config = initialConfig ?? fakeConfig();
@@ -382,7 +391,9 @@ async function startTurnServer(
 		},
 	});
 	onTestFinished(() => running.close());
-	running.store.createStory({ id: "s1", title: "测试故事" });
+	if (running.store.getStory("s1") === null) {
+		running.store.createStory({ id: "s1", title: "测试故事" });
+	}
 	return {
 		running,
 		dbPath,
@@ -1620,6 +1631,283 @@ describe("POST /api/stories/:id/turns", () => {
 		expect(running.store.getHeadState("s1").headNodeId).toBe(first.node.id);
 		expect(running.store.listStoryNodes("s1")).toHaveLength(countAfterUser);
 		expect(running.store.getTurnRun(runId as string)?.status).toBe("failed");
+	});
+
+	it("整条故事旅程：选开局、推进、改写分支、写入中途失败、重试、关闭重开、继续写、迟到结果不覆盖新版", async () => {
+		const { running, dbPath } = await startTurnServer([
+			{
+				text: '门外的雨声更密了。<state_update>{"path":["场景","地点"],"op":"set","value":"山门"}</state_update>',
+			},
+			{ text: "这一句会在写入时回滚。" },
+			{ text: "重试后的回复" },
+		]);
+		const store = running.store;
+		const readPath = async (origin: string): Promise<StoryPath> => {
+			const response = await fetch(`${origin}/api/stories/s1/path`);
+			expect(response.status).toBe(200);
+			return (await response.json()) as StoryPath;
+		};
+
+		// 1. 选开局：公开存储入口写入候选，公开 HTTP 接口选中它。
+		const candidates = store.appendOpeningCandidates({
+			storyId: "s1",
+			raws: ["候选一：门外的雨下了一整夜。", "候选二：门厅的灯还亮着。"],
+		});
+		// 故事级后台任务在 head 为空时入队：anchorNodeId 与 storyRevision 记为 0，供第 8 步制造迟到结果。
+		const lateJob = store.enqueueStoryBackgroundJobs({
+			storyId: "s1",
+			kinds: ["late_probe"],
+		})[0];
+		expect(lateJob?.nodeId).toBeNull();
+		expect(lateJob?.anchorNodeId).toBeNull();
+		expect(lateJob?.storyRevision).toBe(0);
+
+		const picked = candidates[0];
+		if (picked === undefined) throw new Error("测试没有写入候选");
+		const pickResponse = await fetch(
+			`${running.origin}/api/stories/s1/openings/${picked.id}/pick`,
+			{ method: "POST" },
+		);
+		expect(pickResponse.status).toBe(200);
+		const pickedView = (await pickResponse.json()) as StoryOpeningPickResult;
+		expect(pickedView.node.role).toBe("assistant");
+		expect(pickedView.node.parentId).toBeNull();
+		expect(pickedView.path.nodes).toHaveLength(1);
+		const afterPick = await readPath(running.origin);
+		expect(afterPick.headNodeId).toBe(pickedView.node.id);
+		expect(afterPick.nodes.map((node) => node.raw)).toEqual([picked.raw]);
+		expect(
+			store.listOpeningCandidates("s1", { status: "discarded" }).length,
+		).toBe(1);
+
+		// 2. 推进：一次真实回合。
+		const turnFrames = await new FrameStream(
+			await postTurn(running.origin, "我推开门。"),
+		).readAll();
+		expect(eventNames(turnFrames).at(-1)).toBe("turn.completed");
+		const advanced = frameData(turnFrames, "turn.completed");
+		expect(advanced.userNode.parentId).toBe(pickedView.node.id);
+		expect(advanced.node.parentId).toBe(advanced.userNode.id);
+		const afterAdvance = await readPath(running.origin);
+		expect(afterAdvance.nodes.map((node) => node.id)).toEqual([
+			pickedView.node.id,
+			advanced.userNode.id,
+			advanced.node.id,
+		]);
+
+		// 3. 从历史节点改写分支：新建兄弟助手楼层，原支与玩家锁不变。
+		const lockTarget = JSON.stringify(["场景", "地点"]);
+		store.savePlayerEdit({
+			storyId: "s1",
+			nodeId: pickedView.node.id,
+			kind: "state",
+			target: lockTarget,
+			value: "山门",
+			locked: true,
+			source: "player",
+		});
+		const swipeResponse = await fetch(
+			`${running.origin}/api/nodes/${advanced.node.id}/swipe`,
+			{
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ text: "改写后的第二版正文。" }),
+			},
+		);
+		expect(swipeResponse.status).toBe(201);
+		const swiped = (await swipeResponse.json()) as NodeActionResult;
+		expect(swiped.node.parentId).toBe(advanced.userNode.id);
+		expect(swiped.node.id).not.toBe(advanced.node.id);
+		expect(store.getNode(advanced.node.id)?.raw).toBe(advanced.node.raw);
+		const afterSwipe = await readPath(running.origin);
+		expect(afterSwipe.nodes.map((node) => node.id)).toEqual([
+			pickedView.node.id,
+			advanced.userNode.id,
+			swiped.node.id,
+		]);
+		expect(
+			store.ports.playerEdits.getLockedEditValue(
+				"s1",
+				"state",
+				lockTarget,
+				pickedView.node.id,
+			),
+		).toBe("山门");
+
+		// 4. 写入中途失败：模型已经返回、助手楼层插入之后，head 更新被触发器拦下。
+		const nodesBeforeFailure = store
+			.listStoryNodes("s1")
+			.map((node) => node.id);
+		const diffsBeforeFailure = store.getStateDiffsAlongPath(
+			swiped.node.id,
+		).length;
+		const notesBeforeFailure = store.getOpenPlotNotes("s1").length;
+		const headBeforeFailure = store.getHeadState("s1");
+		store.extensionDb.exec(`
+			CREATE TABLE test_fail_gate (id INTEGER PRIMARY KEY);
+			INSERT INTO test_fail_gate (id) VALUES (1);
+			CREATE TRIGGER test_abort_assistant_head
+			BEFORE UPDATE OF head_node_id ON stories
+			WHEN EXISTS (SELECT 1 FROM test_fail_gate)
+				AND EXISTS (SELECT 1 FROM nodes WHERE id = NEW.head_node_id AND role = 'assistant')
+			BEGIN
+				SELECT RAISE(ABORT, '写入中途失败');
+			END
+		`);
+		let failFrames: Frame[];
+		try {
+			failFrames = await new FrameStream(
+				await postTurn(running.origin, "这句话会在写入时失败。"),
+			).readAll();
+		} finally {
+			store.extensionDb.exec(`
+				DROP TRIGGER test_abort_assistant_head;
+				DROP TABLE test_fail_gate
+			`);
+		}
+		expect(eventNames(failFrames)).toContain("turn.error");
+		expect(eventNames(failFrames)).not.toContain("turn.completed");
+		const failedUserNodeId = frameData(failFrames, "turn.started").userNodeId;
+		expect(failedUserNodeId).not.toBeNull();
+		const nodesAfterFailure = store.listStoryNodes("s1").map((node) => node.id);
+		expect(new Set(nodesAfterFailure).size).toBe(nodesAfterFailure.length);
+		expect(nodesAfterFailure.length).toBe(nodesBeforeFailure.length + 1);
+		expect(nodesAfterFailure).toContain(failedUserNodeId as string);
+		expect(store.getHeadState("s1")).toEqual({
+			storyId: "s1",
+			headNodeId: failedUserNodeId,
+			headRevision: headBeforeFailure.headRevision + 1,
+		});
+		expect(store.getStateDiffsAlongPath(swiped.node.id).length).toBe(
+			diffsBeforeFailure,
+		);
+		expect(store.getOpenPlotNotes("s1").length).toBe(notesBeforeFailure);
+		const afterFailure = await readPath(running.origin);
+		expect(afterFailure.nodes.map((node) => node.id)).toEqual([
+			pickedView.node.id,
+			advanced.userNode.id,
+			swiped.node.id,
+			failedUserNodeId,
+		]);
+
+		// 5. 重试同一写入：不追加用户楼层，只补助手楼层。
+		const retryResponse = await fetch(
+			`${running.origin}/api/nodes/${failedUserNodeId as string}/retry`,
+			{
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({}),
+			},
+		);
+		expect(retryResponse.status).toBe(200);
+		const retried = frameData(
+			await new FrameStream(retryResponse).readAll(),
+			"turn.completed",
+		);
+		expect(retried.userNode.id).toBe(failedUserNodeId);
+		expect(retried.node.parentId).toBe(failedUserNodeId);
+		expect(retried.node.raw).toBe("重试后的回复");
+		expect(
+			store
+				.listStoryNodes("s1")
+				.filter(
+					(node) => node.role === "user" && node.parentId === swiped.node.id,
+				)
+				.map((node) => node.id),
+		).toEqual([failedUserNodeId]);
+		const afterRetry = await readPath(running.origin);
+		expect(afterRetry.nodes.map((node) => node.id)).toEqual([
+			pickedView.node.id,
+			advanced.userNode.id,
+			swiped.node.id,
+			failedUserNodeId,
+			retried.node.id,
+		]);
+
+		// 6. 关闭并重开：服务入口与存储入口都重开，读到同一 head 与路径。
+		const headBeforeClose = store.getHeadState("s1");
+		const pathBeforeClose = afterRetry.nodes.map((node) => node.id);
+		await running.close();
+		const direct = StoryStore.open(dbPath);
+		try {
+			expect(direct.getHeadState("s1")).toEqual(headBeforeClose);
+			expect(direct.getPathToHead("s1").map((node) => node.id)).toEqual(
+				pathBeforeClose,
+			);
+		} finally {
+			direct.close();
+		}
+		const reopened = await startTurnServer(
+			[{ text: "继续之后的新回复" }],
+			undefined,
+			undefined,
+			undefined,
+			{ dbPath },
+		);
+		expect(reopened.running.store.getHeadState("s1")).toEqual(headBeforeClose);
+		const afterReopen = await readPath(reopened.running.origin);
+		expect(afterReopen.nodes.map((node) => node.id)).toEqual(pathBeforeClose);
+
+		// 7. 继续写：只影响当前支，旧支与玩家锁保持原样。
+		reopened.running.store.setStoryValue("s1", "late_probe_result", "新版结果");
+		const continuedFrames = await new FrameStream(
+			await postTurn(reopened.running.origin, "我继续往里走。"),
+		).readAll();
+		expect(eventNames(continuedFrames).at(-1)).toBe("turn.completed");
+		const continued = frameData(continuedFrames, "turn.completed");
+		expect(continued.userNode.parentId).toBe(retried.node.id);
+		expect(continued.node.parentId).toBe(continued.userNode.id);
+		expect(reopened.running.store.getNode(advanced.node.id)?.raw).toBe(
+			advanced.node.raw,
+		);
+		expect(reopened.running.store.getNode(retried.node.id)?.raw).toBe(
+			"重试后的回复",
+		);
+		const afterContinue = await readPath(reopened.running.origin);
+		expect(afterContinue.nodes.map((node) => node.id)).toEqual([
+			...pathBeforeClose,
+			continued.userNode.id,
+			continued.node.id,
+		]);
+		expect(
+			reopened.running.store.ports.playerEdits.getLockedEditValue(
+				"s1",
+				"state",
+				lockTarget,
+				pickedView.node.id,
+			),
+		).toBe("山门");
+
+		// 8. 迟到的后台结果不覆盖新版：任务在 head 为空时入队，结果在 head 前进后才执行。
+		const lateRegistry = createBackgroundJobRegistry({
+			late_probe: {
+				enqueue: "story",
+				needsRun: () => false,
+				handler: ({ store: lateStore, isStale }) => {
+					if (isStale?.() === true) return;
+					lateStore.setStoryValue("s1", "late_probe_result", "旧版本结果");
+				},
+			},
+		});
+		const drained = await drainBackgroundJobs({
+			store: reopened.running.store,
+			registry: lateRegistry,
+			client: reopened.client,
+			storyId: "s1",
+			kinds: ["late_probe"],
+		});
+		expect(drained.discarded).toBe(1);
+		expect(drained.runs).toHaveLength(1);
+		expect(drained.runs[0]?.status).toBe("stale");
+		expect(
+			reopened.running.store.getBackgroundJob(lateJob?.id ?? 0)?.status,
+		).toBe("stale");
+		expect(
+			reopened.running.store.getStoryValue("s1", "late_probe_result"),
+		).toBe("新版结果");
+		expect((await readPath(reopened.running.origin)).nodes).toHaveLength(
+			pathBeforeClose.length + 2,
+		);
 	});
 });
 

@@ -510,6 +510,26 @@ html.kbd-open .next-nav {
 	font-size: var(--t-sm);
 }
 
+.next-opening {
+	display: flex;
+	flex-direction: column;
+	gap: var(--s-2);
+	margin: var(--s-2) 0;
+}
+
+.next-opening-cards {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+	gap: var(--s-2);
+}
+
+.next-opening-card {
+	max-width: 100%;
+	overflow-wrap: anywhere;
+	white-space: pre-wrap;
+	text-align: left;
+}
+
 .next-prose-stage {
 	flex: 1 1 auto;
 	width: 100%;
