@@ -79,7 +79,13 @@ export async function handleStoryCover(
 	options: ApiRouteOptions,
 	storyId: string,
 ): Promise<void> {
-	const story = requireStory(options.store, storyId);
+	// 归档故事仍会出现在书架「归档」筛选里（routes-stories.ts:200），其封面不得 404。
+	const story =
+		options.store.getStory(storyId) ??
+		options.store
+			.listStories({ archived: "archived" })
+			.find((item) => item.id === storyId) ??
+		requireStory(options.store, storyId);
 	const record = options.store.getStoryMedia(storyId, "cover", "cover");
 	if (record !== null) {
 		const media = await readStoryMediaFile(options.imagesMediaDir, record);

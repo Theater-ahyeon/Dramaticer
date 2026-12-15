@@ -257,6 +257,30 @@ describe("故事封面与人物立绘", () => {
 		expect(unknown.status).toBe(404);
 	});
 
+	it("归档故事仍在书架上列出，其封面请求不得 404 而应返回占位图", async () => {
+		const { running } = await startTestServer();
+		await createStory(running, "story-archived-cover", "旧档案");
+		running.store.archiveStory("story-archived-cover");
+
+		// 归档故事仍会出现在 archived 筛选的书架上（routes-stories.ts:200 传 archived 过滤）。
+		expect(
+			running.store
+				.listStories({ archived: "archived" })
+				.map((item) => item.id),
+		).toContain("story-archived-cover");
+
+		const cover = await fetch(
+			`${running.origin}/api/stories/story-archived-cover/media/cover`,
+		);
+		expect(cover.status).toBe(200);
+		expect(cover.headers.get("content-type")).toBe(
+			"image/svg+xml; charset=utf-8",
+		);
+		const svg = await cover.text();
+		expect(svg).toContain('width="600" height="900"');
+		expect(svg).toContain("旧档案");
+	});
+
 	it("PNG 卡媒体写盘在事务外执行，事务失败会回收新文件且结算同步提交不留悬空事务", async () => {
 		const { running, dir } = await startTestServer();
 		const mediaDir = join(dir, "media");
