@@ -9,10 +9,10 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.8%20Strict-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Windows Desktop](https://img.shields.io/badge/Windows%20Desktop-Tauri%20v2%20(53%20MiB)-24C8DB)](apps/desktop/)
 [![Android APK](https://img.shields.io/badge/Android%20APK-Standalone%2050%20MiB-3DDC84?logo=android&logoColor=white)](apps/android/)
-[![SQLite](https://img.shields.io/badge/Storage-SQLite%20v97%20%2B%20FTS5%20%2B%20sqlite--vec-003B57?logo=sqlite&logoColor=white)](https://www.sqlite.org/)
-[![Unit Tests](https://img.shields.io/badge/Unit%20Tests-2%2C936%20Passed-2d6a43)](#7-工程治理质量门禁与评测体系)
-[![E2E](https://img.shields.io/badge/Playwright%20E2E-167%20Passed-2d6a43)](#7-工程治理质量门禁与评测体系)
-[![Frontend Budget](https://img.shields.io/badge/First--Screen%20JS-159.5%20KB%20gzip-b03a2e)](#49-纸与墨设计系统七技能助手与数据安全网)
+[![SQLite](https://img.shields.io/badge/Storage-CoreDb%20%2B%20V1%2024%20Tables-003B57?logo=sqlite&logoColor=white)](https://www.sqlite.org/)
+[![Unit Tests](https://img.shields.io/badge/Unit%20Tests-3%2C742%20Passed-2d6a43)](#7-工程治理质量门禁与评测体系)
+[![E2E](https://img.shields.io/badge/Playwright%20E2E-W1--5%20Pending-2d6a43)](#7-工程治理质量门禁与评测体系)
+[![Frontend Budget](https://img.shields.io/badge/First--Screen%20JS-122.3%20KB%20gzip-b03a2e)](#49-纸与墨设计系统七技能助手与数据安全网)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0--only-blue.svg)](LICENSE)
 
 [**1 分钟快速开始**](#2-1-分钟快速开始) · [**架构总览**](#3-系统架构与-cordis-v40-微内核) · [**设计总案**](docs/DESIGN.md) · [**Cordis v4.0 架构规格**](docs/synthesis/02_architecture_v2_spec.md) · [**开放故事包规范**](docs/specs/story-pack-format.md) · [**插件开发指南**](docs/plugins/community-plugin-guide.md) · [**命名表**](GLOSSARY.md)
@@ -107,7 +107,7 @@ cd Dramaticer
 corepack enable
 pnpm install
 
-# 2. 编译全部 7 个工作区包与前端，启动本地服务（http://127.0.0.1:8787）
+# 2. 编译全部 9 个工作区包与前端，启动本地服务（http://127.0.0.1:8787）
 pnpm build
 pnpm serve
 
@@ -145,7 +145,7 @@ flowchart TB
 
     protocol["跨端契约唯一权威源 (@dramaticer/protocol, G9=0)"]
     server["本地服务端 (@dramaticer/server)<br/>HTTP + SSE 流式回合 · 间隙队列 · 局域网配对网关 · 创世工坊 & 七技能助手"]
-    web["纸与墨前端 (@dramaticer/web)<br/>React 19 · 首屏 159.5 KB gzip · PWA · Card-UI v2 隔离沙箱"]
+    web["纸与墨前端 (@dramaticer/web)<br/>React 19 · 首屏 122.3 KB gzip · PWA · Card-UI v2 隔离沙箱"]
     desktop["桌面宿主 (apps/desktop)<br/>Tauri v2 (WebView2) · Node Sidecar · Windows Job Object · 系统托盘"]
 
     assets --> stcompat
@@ -352,10 +352,10 @@ pnpm run package:all       # 构建桌面版 & 便携版并生成校验和
 
 当前实测基线：
 - **架构降熵门禁（`node scripts/check-invariants.mjs`）**：`check-invariants: ok` — `G1 = 0`（零子域/文件环）、`G2 = 0`（零存储层反引）、`G3`（零千行巨型文件）、`G6`（`I4` 双触发器与签名守护）、`G9 = 0`（零平行协议 DTO）、`G10 = 0`（零总线命名空间与动态加载逃逸）、`I1/I2/I3/I10/I15` 全通过。
-- **类型与静态检查**：TypeScript strict 全仓 **0 错误**，Biome 检查 **1,346 文件 0 错误**。
-- **前端首屏预算（`budget.mjs`）**：首屏 JS **159.5 / 200 KB**、CSS **21.4 / 40 KB**（gzip）、打包字体 **0 个**。
-- **离线单元测试**：**361 个测试文件 / 2,936 个单测全部通过**（含 V1 内核迁移、v1/v60/v109 合成旧库离线迁移与失败清理、恢复前 `.pre-restore-*.sqlite.bak` 安全快照、`node:sqlite` 与纯 JS L2 向量回退、三层缓存、500/1000 楼长程基线、Card-UI 安全、局域网配对、Android 契约与 Docker 契约）。
-- **Playwright 端到端验收**：桌面（1440px）+ 移动（390px）双视口 **167 项用例全部通过**（3 项环境变量控制专项跳过，0 失败）。
+- **类型与静态检查**：TypeScript strict 全仓 **0 错误**，Biome 检查 **1,846 文件 0 错误**。
+- **前端首屏预算（`budget.mjs`）**：首屏 JS **122.3 / 200 KB**、CSS **6.0 / 14 KB**（gzip）、打包字体 **0 个**。
+- **离线单元测试**：**516 个测试文件 / 3,742 个单测通过**（9 个文件、16 个用例跳过；含 V1 内核迁移、v1/v60/v109 合成旧库离线迁移与失败清理、恢复前 `.pre-restore-*.sqlite.bak` 安全快照、`node:sqlite` 与纯 JS L2 向量回退、三层缓存、500/1000 楼长程基线、Card-UI 安全、局域网配对、Android 契约与 Docker 契约）。
+- **Playwright 端到端验收**：具体用例数以 W1-5 实测为准，当前不填写历史数字。
 - **跨端安装包实测冒烟**：
   - Windows 桌面版（**52.99 MiB**，3.87s 冷启）与便携版（**50.79 MiB**，4.42s 冷启）：无 `.env` 冷启 `/api/health` 200、`taskkill /F /PID`（无 `/T`）后 **0 孤儿 `node.exe`**、SQLite `quick_check: ok`。
   - Android 独立离线版（`arm64-v8a` **50.21 MiB** / `x86_64` **49.19 MiB**）：Android 15 模拟器实装启动 **4.57s**（含首次解压）到达 `/api/health` 200（`schemaVersion=97`），故事写入持久化与 WebView 加载全部通过。

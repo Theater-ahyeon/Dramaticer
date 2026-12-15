@@ -323,7 +323,7 @@ rg -n 'from .*store/' packages/core/src --glob '!store/**'
 | `chat/` | `40` 文件、`12,964` 行，仍被根出口、assistant、context 与门禁引用 | 终态废除；按总案 DAG 属于 WS-K5 合龙范围。WS-K1 只更新存储导入路径，不提前删除 `chat/` |
 | 内核行数 | `126,430` 行 | 终态 `≤45,000` 行。仅删除三文件代理的上限估计为 `124,586` 行，尚未计入 `CoreDb` 与新仓储；WS-K1 无法单独达到该指标 |
 
-总案依据：`dramaticer_endgame_empirical_blueprint.md:37-46,115,139-140`。当前仓库架构总案仍登记旧目录 `store`、`retrieval`、`chat`，见 `docs/synthesis/02_architecture_v2_spec.md:82-92`；WS-0 必须同步更新归属表与门禁。
+总案依据：`docs/synthesis/03_endgame_blueprint.md`。当前仓库架构总案仍登记旧目录 `store`、`retrieval`、`chat`，见 `docs/synthesis/02_architecture_v2_spec.md:82-92`；WS-0 必须同步更新归属表与门禁。
 
 ## 3. WS-0 前置冻结
 

@@ -15,7 +15,7 @@ import type { DirectionView } from "./direction.js";
 import type { NodeImage } from "./images.js";
 import type { StoryDockView, StoryGreetingsView } from "./panels.js";
 import type { StoryPluginsView } from "./plugins.js";
-import type { SandboxDomainSuggestionView } from "./sandbox.js";
+import type { SandboxDomainSuggestionView } from "./sandbox-surface.js";
 import type {
 	StoryFeatureView,
 	StorySettings,

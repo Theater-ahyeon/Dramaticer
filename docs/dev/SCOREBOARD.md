@@ -1,5 +1,7 @@
 # Dramaticer 记分牌（统计版）
 
+> 2026-11-08 R2 期历史快照，待 Live Gate A / R6 真实运行后刷新。
+
 - 数据截止：2026-11-08
 - 阶段：R2
 - 写作模型：main-fallback、rp
