@@ -145,7 +145,14 @@ test.describe("Wave A3 回归验证", () => {
 		);
 		await expect(badge.first()).toHaveAttribute("aria-label", /共 2 个/);
 
-		// 现行壳的候选切换入口是徽标左右按钮（键盘快捷键 floor.swipe.* 尚未接线）。
+		// 键盘路径：ArrowLeft / ArrowRight 走与徽标按钮同一条候选切换路径。
+		await page.locator("body").click();
+		await page.keyboard.press("ArrowLeft");
+		await expect(page.locator(FLOOR_LIST)).toContainText("门外的雨下了一整夜");
+		await page.keyboard.press("ArrowRight");
+		await expect(page.locator(FLOOR_LIST)).toContainText("第二个候选版本");
+
+		// 徽标左右按钮同样可切换候选版本。
 		await page
 			.locator(
 				`[data-testid^="${NEXT_TESTIDS.floorSwipePrevPrefix}"][aria-label*="上一个版本"]`,

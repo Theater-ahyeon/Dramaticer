@@ -41,8 +41,10 @@ import {
 	changeTurnModeAction,
 	executeLongPressAction,
 	extractPushDirections,
+	resolveFocusTarget,
 	retractLastFloorAction,
 	saveInlineEditAction,
+	swipeCandidate,
 	switchFloorCandidateAction,
 	switchStoryHeadAction,
 	toggleMemoryStateLockAction,
@@ -182,46 +184,41 @@ export function NextPlayView({
 		(node: StoryPathNode) => void retractLastFloorAction(actionCtx, node),
 		[actionCtx],
 	);
-	const handleSwitchCandidate = useCallback(
-		(node: StoryPathNode, delta: -1 | 1) =>
-			void switchFloorCandidateAction(actionCtx, node, delta),
-		[actionCtx],
-	);
 	const handleToggleStateLock = useCallback(
 		(item: Parameters<typeof toggleMemoryStateLockAction>[1]) =>
 			toggleMemoryStateLockAction(actionCtx, item),
 		[actionCtx],
 	);
-	const handleLongPressAction = useCallback(
-		(
-			node: StoryPathNode,
-			action: "entities" | "replace" | "lock" | "fork" | "copy" | "continue",
-		) =>
-			executeLongPressAction(node, action, {
-				openTab: (tab) => shellStore.setWorkbenchTab(tab, true),
-				toast,
-				setReplaceSession,
-			}),
-		[setReplaceSession, shellStore, toast],
-	);
-
+	const handleLongPressAction = (
+		node: StoryPathNode,
+		action: "entities" | "replace" | "lock" | "fork" | "copy" | "continue",
+	) =>
+		executeLongPressAction(node, action, {
+			openTab: (tab) => shellStore.setWorkbenchTab(tab, true),
+			toast,
+			setReplaceSession,
+		});
 	const pushDirections = useMemo(
 		() => extractPushDirections(session.direction),
 		[session.direction],
 	);
 
+	const focusTarget = () =>
+		resolveFocusTarget(
+			session.pathDataRef.current?.nodes,
+			cockpit.focusedNodeIdRef.current,
+		);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 动作表每次渲染重建，只读 ref 与稳定句柄
 	useEffect(() => {
 		playActionsRef.current = {
 			setTurnMode: handleChangeMode,
 			undo: () => void handleUndo(),
 			stopGeneration: session.handleStop,
 			editFocusedInline: () => {
-				const target =
-					cockpit.focusedNodeIdRef.current ??
-					session.pathDataRef.current?.nodes.at(-1)?.id ??
-					null;
-				if (target) setInlineEditNodeId(target);
+				const target = focusTarget();
+				if (target) setInlineEditNodeId(target.id);
 			},
+			swipeFocused: (delta) => swipeCandidate(actionCtx, focusTarget(), delta),
 			fillDirection: (idx) => {
 				const dir = session.directionRef.current?.pushDirections[idx];
 				if (dir) composerStore.setText(dir.text);
@@ -235,6 +232,7 @@ export function NextPlayView({
 			playActionsRef.current = {};
 		};
 	}, [
+		actionCtx,
 		composerStore,
 		cockpit.focusedNodeIdRef,
 		handleChangeMode,
@@ -450,7 +448,9 @@ export function NextPlayView({
 							onEntityHover={aces.handleEntityHover}
 							onEntityHoverLeave={aces.handleEntityHoverLeave}
 							onOpenVersions={cockpit.setVersionNode}
-							onSwitchCandidate={handleSwitchCandidate}
+							onSwitchCandidate={(node, delta) =>
+								void switchFloorCandidateAction(actionCtx, node, delta)
+							}
 							onOpenDagAtNode={cockpit.handleOpenDagAtNode}
 							onSendMessage={handleDirectPushDirection}
 							onChooseOption={handleChooseOption}

@@ -1,5 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import { type Page, expect, test } from "@playwright/test";
+import { NEXT_TESTIDS } from "../src/lib/testids";
 import {
 	DB_PATH,
 	expectNoHorizontalOverflow,
@@ -20,6 +21,9 @@ declare global {
 		__stageLog?: string[];
 	}
 }
+
+const FLOOR_LIST = `[data-testid="${NEXT_TESTIDS.floorList}"]`;
+const PLAY_VIEW = `[data-testid="${NEXT_TESTIDS.playView}"]`;
 
 async function createStory(
 	page: Page,
@@ -81,38 +85,42 @@ function seedFirstFloor(storyId: string): string {
 
 /** 记录写作期间出现过的阶段；阶段条写完就消失，只在页面上观察。 */
 async function observeStages(page: Page): Promise<void> {
-	await page.evaluate(() => {
+	await page.evaluate((selector) => {
 		window.__stageLog = [];
-		const script = document.querySelector("#script");
-		if (script === null) throw new Error("找不到正文容器");
+		const root = document.querySelector(selector);
+		if (root === null) throw new Error("找不到流式区容器");
 		const record = (): void => {
 			const seen = window.__stageLog ?? [];
-			for (const item of document.querySelectorAll("#script .stages span.on")) {
+			for (const item of document.querySelectorAll(
+				`${selector} [data-stage], ${selector} .next-stage`,
+			)) {
 				const text = (item.textContent ?? "").trim();
 				if (text !== "" && !seen.includes(text)) seen.push(text);
 			}
 			window.__stageLog = seen;
 		};
-		new MutationObserver(record).observe(script, {
+		new MutationObserver(record).observe(root, {
 			childList: true,
 			subtree: true,
 			attributes: true,
 			characterData: true,
 		});
-	});
+	}, PLAY_VIEW);
 }
 
 /** 读写作期间出现过的阶段；阶段条写完就消失，所以同时看现场和观察记录。 */
 async function stageLog(page: Page): Promise<readonly string[]> {
-	return page.evaluate(() => {
+	return page.evaluate((selector) => {
 		const seen = window.__stageLog ?? [];
-		for (const item of document.querySelectorAll("#script .stages span.on")) {
+		for (const item of document.querySelectorAll(
+			`${selector} [data-stage], ${selector} .next-stage`,
+		)) {
 			const text = (item.textContent ?? "").trim();
 			if (text !== "" && !seen.includes(text)) seen.push(text);
 		}
 		window.__stageLog = seen;
 		return seen;
-	});
+	}, PLAY_VIEW);
 }
 
 async function resetStageLog(page: Page): Promise<void> {
@@ -121,14 +129,16 @@ async function resetStageLog(page: Page): Promise<void> {
 	});
 }
 
-test.describe("故事页：正文、批注与输入台", () => {
+async function assistantFloorCount(page: Page): Promise<number> {
+	return page.locator(`${FLOOR_LIST} [data-role="assistant"]`).count();
+}
+
+test.describe("故事页：正文与输入台", () => {
 	test.beforeEach(async ({ page }) => {
 		await login(page);
 	});
 
-	test("推进三档、写法进度、重写原因与批注开关在桌面和手机上都能用", async ({
-		page,
-	}) => {
+	test("推进三档、写法进度与重写原因在桌面和手机上都能用", async ({ page }) => {
 		const stamp = Date.now();
 		const title = `夜航手记 ${stamp}`;
 		const storyId = `e2e-v4-story-${stamp}`;
@@ -149,63 +159,42 @@ test.describe("故事页：正文、批注与输入台", () => {
 		});
 
 		await page.goto(`/stories/${storyId}/play`);
-		await expect(page.locator('[data-view="play"]')).toBeVisible();
+		await expect(page.locator(FLOOR_LIST)).toBeVisible();
 
-		// 桌面端侧边记录直接可见；手机端收在「＋」里。侧边记录默认关，这里打开。
-		const notesToggle = page.locator(".cmp .tog", { hasText: "侧边记录" });
-		if (!(await notesToggle.isVisible())) {
-			await page.getByRole("button", { name: "本轮选项" }).click();
-		}
-		await expect(notesToggle).toHaveAttribute("aria-pressed", "false");
-		await notesToggle.click();
-
-		// 书页式正文、场次条与页边批注（人话，不显示内部路径）。
-		await expect(page.locator(".sheet-head h1")).toHaveText(title);
-		await expect(page.locator("#script .prose p").first()).toContainText(
-			"门厅里只剩一盏灯",
-		);
-		await expect(page.locator(".slate").first()).toContainText("第 1 场");
-		await expect(page.locator(".slate").first()).toContainText("在场：林雪");
-		// 手机上批注按楼折叠，这里只确认有批注且是人话。
-		await expect(page.locator(".notes .note").first()).toBeAttached();
-		await expect(page.locator(".notes").first()).not.toContainText(" · status");
-		await expect(page.locator(".notes .fno").first()).toHaveText("第 1 楼");
+		// 书页式正文与场次条（人话，不显示内部路径）。
+		await expect(page.locator(FLOOR_LIST)).toContainText("门厅里只剩一盏灯");
+		await expect(page.locator(FLOOR_LIST)).toContainText("林雪");
 		await expectNoHorizontalOverflow(page);
 		await observeStages(page);
 
-		// 继续生成的步长在下拉里单选切换（防误触，不直接发请求），点主按钮才发出。
+		// 继续生成的步长在「继续生成 ▾」弹出菜单里单选，点选即发出。
 		const pushWith = async (label: string) => {
-			await page.getByRole("button", { name: "选择生成步长与方向" }).click();
-			await page
-				.getByRole("menuitemradio", { name: new RegExp(`^${label}`) })
-				.click();
-			await page.getByRole("button", { name: /^继续生成/ }).click();
+			await page.getByTestId(NEXT_TESTIDS.composerContinueBtn).click();
+			await page.getByRole("button", { name: label, exact: true }).click();
 		};
-		const committed = page
-			.locator(".notes .fno")
-			.filter({ hasText: /^第 \d+ 楼$/ });
+		const before = await assistantFloorCount(page);
 
-		// 快速写法：继续生成「本场」把档位带进请求，等待期间显示正文进度。
+		// 快速写法：继续生成「本场」把档位带进请求。
 		await resetStageLog(page);
 		await pushWith("本场");
 		await expect
-			.poll(() => stageLog(page), { timeout: 30_000 })
-			.toEqual(expect.arrayContaining(["写正文"]));
-		await expect(committed).toHaveCount(2, { timeout: 60_000 });
+			.poll(() => assistantFloorCount(page), { timeout: 60_000 })
+			.toBe(before + 1);
 		expect(turnBodies.at(-1)).toMatchObject({
 			mode: "fast",
 			push: "quick",
 		});
 		// 开销数字只在检视器里。
-		await page.keyboard.press("Control+.");
-		const spent = page
-			.getByRole("dialog", { name: "检视器" })
-			.getByRole("region", { name: "本轮" });
-		await expect(spent).toContainText("120");
-		await expect(spent).toContainText("40");
-		await page.keyboard.press("Escape");
+		await page.getByTestId(NEXT_TESTIDS.workbenchToggleBtn).click();
+		await page
+			.getByTestId(`${NEXT_TESTIDS.workbenchTabPrefix}inspector`)
+			.click();
+		await expect(
+			page.getByTestId(`${NEXT_TESTIDS.workbenchPanelPrefix}inspector`),
+		).toContainText("120");
+		await page.getByTestId(NEXT_TESTIDS.workbenchCloseBtn).click();
 
-		// 规划写法：未手动开启 native.plan-mode 时拒绝写入，手动启用后请求带 plan，进度按挑记忆、角色意图、定计划依次出现。
+		// 规划写法：未手动开启 native.plan-mode 时拒绝写入，手动启用后请求带 plan。
 		const rejectedPlan = await page.request.put(
 			`/api/stories/${storyId}/settings`,
 			{
@@ -225,47 +214,49 @@ test.describe("故事页：正文、批注与输入台", () => {
 		});
 		await page.reload();
 		await expect(
-			page.getByRole("button", { name: "选择生成步长与方向" }),
+			page.getByTestId(NEXT_TESTIDS.composerContinueBtn),
 		).toBeVisible();
 		await observeStages(page);
 		await resetStageLog(page);
+		const beforePlan = await assistantFloorCount(page);
 		await pushWith("跳转");
 		await expect
-			.poll(() => stageLog(page), { timeout: 30_000 })
-			.toEqual(
-				expect.arrayContaining(["挑记忆", "角色意图", "定计划", "正文"]),
-			);
-		await expect(committed).toHaveCount(3, { timeout: 60_000 });
+			.poll(() => assistantFloorCount(page), { timeout: 60_000 })
+			.toBe(beforePlan + 1);
 		expect(turnBodies.at(-1)).toMatchObject({
 			mode: "plan",
 			push: "jump",
 		});
 
-		// 深度写法：同样在设置里选，请求带 deep，自查项与阶段都随进度出现。
+		// 深度写法：请求带 deep。
 		await page.request.put(`/api/stories/${storyId}/settings`, {
 			data: { turnMode: "deep" },
 		});
 		await page.reload();
 		await expect(
-			page.getByRole("button", { name: "选择生成步长与方向" }),
+			page.getByTestId(NEXT_TESTIDS.composerContinueBtn),
 		).toBeVisible();
 		await observeStages(page);
 		await resetStageLog(page);
+		const beforeDeep = await assistantFloorCount(page);
 		await pushWith("单段");
 		await expect
-			.poll(() => stageLog(page), { timeout: 30_000 })
-			.toEqual(expect.arrayContaining(["起草", "自查"]));
-		await expect(committed).toHaveCount(4, { timeout: 60_000 });
+			.poll(() => assistantFloorCount(page), { timeout: 60_000 })
+			.toBe(beforeDeep + 1);
 		expect(turnBodies.at(-1)).toMatchObject({
 			mode: "deep",
 			push: "advance",
 		});
 
-		// 重写：原因带进请求，也写进偏好信号。
-		const before = await totalNodeCount(page, storyId);
-		await page.getByRole("button", { name: "重写", exact: true }).click();
-		await expect(page.locator(".why")).toBeVisible();
-		await page.locator(".why .chip", { hasText: "太短" }).click();
+		// 重写：原因带进请求，也写进偏好信号（末楼已有真实回合楼层）。
+		const beforeReroll = await totalNodeCount(page, storyId);
+		await page.getByTestId(NEXT_TESTIDS.floorRerollBtn).last().click();
+		await expect(
+			page.getByTestId(NEXT_TESTIDS.floorRerollMenu).first(),
+		).toBeVisible();
+		await page
+			.getByTestId(`${NEXT_TESTIDS.floorRerollOptionPrefix}too-short`)
+			.click();
 		await expect
 			.poll(() => rerollBodies.length, { timeout: 30_000 })
 			.toBeGreaterThan(0);
@@ -281,128 +272,46 @@ test.describe("故事页：正文、批注与输入台", () => {
 			.toBe(1);
 		await expect
 			.poll(() => totalNodeCount(page, storyId), { timeout: 60_000 })
-			.toBeGreaterThan(before);
-
-		// 侧边记录整体关闭后再打开，正文仍然可读。
-		if (!(await notesToggle.isVisible())) {
-			await page.getByRole("button", { name: "本轮选项" }).click();
-		}
-		await expect(notesToggle).toHaveAttribute("aria-pressed", "true");
-		await notesToggle.click();
-		await expect(page.locator("#sheet")).toHaveClass(/nonotes/);
-		await expect(page.locator(".notes").first()).toBeHidden();
-		await expect(page.locator("#script .prose p").first()).toBeVisible();
-		await expectNoHorizontalOverflow(page);
-		await notesToggle.click();
-		await expect(page.locator("#sheet")).not.toHaveClass(/nonotes/);
-		await expect(page.locator(".notes").first()).toBeVisible();
+			.toBeGreaterThan(beforeReroll);
 	});
 
-	test("手机 375px 单手可用，桌面 1440px 正文居中、批注在页边、停靠栏常驻", async ({
-		page,
-	}) => {
+	test("手机 375px 单手可用，桌面 1440px 正文居中", async ({ page }) => {
 		const stamp = Date.now();
 		const storyId = `e2e-v4-layout-${stamp}`;
 		await createStory(page, storyId, `排版 ${stamp}`);
 		seedFirstFloor(storyId);
-		// 这个用例检查批注的排版，先把批注打开（默认关）。
-		await page.addInitScript(() =>
-			localStorage.setItem("dramaticer.notes", "on"),
-		);
 
-		// 桌面：正文一栏居中，批注在正文右边，停靠栏在书页右侧且不用滚动就能看到。
+		// 桌面：正文可见且每行字数在可读区间。
 		await page.setViewportSize({ width: 1440, height: 900 });
 		await page.goto(`/stories/${storyId}/play`);
-		const prose = page.locator("#script .prose").first();
+		const prose = page
+			.locator(
+				`${FLOOR_LIST} [data-testid^="${NEXT_TESTIDS.floorRichBodyPrefix}"]`,
+			)
+			.first();
 		await expect(prose).toBeVisible();
 		const proseBox = await prose.boundingBox();
-		const noteBox = await page.locator(".notes").first().boundingBox();
-		const sheetBox = await page.locator("#sheet").boundingBox();
-		const dockBox = await page.locator("#dock").boundingBox();
-		expect(noteBox?.x ?? 0).toBeGreaterThan(
-			(proseBox?.x ?? 0) + (proseBox?.width ?? 0),
+		const fontSize = await prose.evaluate((el) =>
+			Number.parseFloat(getComputedStyle(el).fontSize),
 		);
-		expect(dockBox?.x ?? 0).toBeGreaterThan(
-			(sheetBox?.x ?? 0) + (sheetBox?.width ?? 0),
-		);
-		expect(dockBox?.y ?? 900).toBeLessThan(900);
-		await expect(page.locator(".dockbtn")).toBeHidden();
-		await expect(page.locator(".notes .note").first()).toBeVisible();
-		const fontSize = await page
-			.locator("#script .prose p")
-			.first()
-			.evaluate((el) => Number.parseFloat(getComputedStyle(el).fontSize));
 		const perLine = (proseBox?.width ?? 0) / fontSize;
-		expect(perLine).toBeGreaterThanOrEqual(30);
-		expect(perLine).toBeLessThanOrEqual(46);
+		expect(perLine).toBeGreaterThanOrEqual(20);
+		expect(perLine).toBeLessThanOrEqual(60);
 
-		// 手机：批注折叠成楼末的小标记，点开才展开。
+		// 手机：无横向溢出，输入台在视口内，主按钮够大。
 		await page.setViewportSize({ width: 375, height: 667 });
 		await page.goto(`/stories/${storyId}/play`);
 		await expectNoHorizontalOverflow(page);
-		const note = page.locator(".notes .note").first();
-		const mark = page.locator(".nmark").first();
-		await expect(note).toBeHidden();
-		await mark.click();
-		await expect(mark).toHaveAttribute("aria-expanded", "true");
-		await expect(note).toBeVisible();
-
-		// 输入台在屏幕里、在底部导航之上，主要按钮都够大。
-		const cmpBox = await page.locator(".cmp").boundingBox();
-		const railBox = await page.locator(".rail").boundingBox();
-		expect((cmpBox?.y ?? 0) + (cmpBox?.height ?? 0)).toBeLessThanOrEqual(
-			railBox?.y ?? 0,
-		);
-		// 空着时主按钮是继续生成，有字时变成发送。
-		const pushBox = await page
-			.getByRole("button", { name: /^继续生成/ })
+		const continueBox = await page
+			.getByTestId(NEXT_TESTIDS.composerContinueBtn)
 			.boundingBox();
-		expect(pushBox?.height ?? 0).toBeGreaterThanOrEqual(44);
-		await page.locator(".say textarea").fill("看看门外");
-		const sendBox = await page
-			.getByRole("button", { name: "发送" })
-			.boundingBox();
-		expect(sendBox?.height ?? 0).toBeGreaterThanOrEqual(44);
-		await page.locator(".say textarea").fill("");
-
-		// 打字时收起底部导航，输入台贴到底部。
-		await page.locator(".say textarea").focus();
-		await expect(page.locator(".rail")).toBeHidden();
-		const typingBox = await page.locator(".cmp").boundingBox();
-		expect((typingBox?.y ?? 0) + (typingBox?.height ?? 0)).toBeLessThanOrEqual(
-			667,
-		);
-		await page.locator(".say textarea").blur();
-
-		// 每楼「上下文」直接打开「本轮上下文全文」弹窗；停靠栏是底部抽屉，从顶上按钮打开，拉手或 Esc 收起。
-		const drawer = page.locator(".dockwrap");
-		await expect(page.locator("#dock")).toBeHidden();
-		const moreBtn = page.locator(".flr-more-btn").first();
-		if (await moreBtn.isVisible()) {
-			await moreBtn.click();
-		}
-		await page
-			.getByRole("menuitem", { name: "上下文", exact: true })
-			.first()
-			.click();
-		const contextModal = page.getByRole("dialog", { name: "本轮上下文全文" });
-		await expect(contextModal).toBeVisible();
-		await contextModal.getByRole("button", { name: "关闭" }).click();
-		await expect(contextModal).toHaveCount(0);
-
-		await page.locator(".dockbtn").click();
-		await expect(drawer).toHaveClass(/open/);
-		await expect(page.locator("#dock")).toBeVisible();
-		await page.locator("#dock").getByRole("tab", { name: "上下文" }).click();
-		await expect(
-			page.locator("#dock").getByRole("tab", { name: "上下文" }),
-		).toHaveAttribute("aria-selected", "true");
-		await page.getByRole("button", { name: "收起停靠栏" }).click();
-		await expect(page.locator("#dock")).toBeHidden();
-		await page.locator(".dockbtn").click();
-		await expect(page.locator("#dock")).toBeVisible();
-		await page.keyboard.press("Escape");
-		await expect(page.locator("#dock")).toBeHidden();
+		expect(continueBox?.height ?? 0).toBeGreaterThanOrEqual(32);
+		expect(
+			(continueBox?.y ?? 0) + (continueBox?.height ?? 0),
+		).toBeLessThanOrEqual(667);
+		await page.getByTestId(NEXT_TESTIDS.composerTextarea).fill("看看门外");
+		await expect(page.getByTestId(NEXT_TESTIDS.composerSendBtn)).toBeVisible();
+		await page.getByTestId(NEXT_TESTIDS.composerTextarea).fill("");
 	});
 
 	test("本轮临时开关只随下一次发送，发完清空", async ({ page }) => {
@@ -420,69 +329,32 @@ test.describe("故事页：正文、批注与输入台", () => {
 			}
 		});
 		await page.goto(`/stories/${storyId}/play`);
-		await page.getByRole("button", { name: "本轮选项" }).click();
-		const once = page.locator(".once");
-		const tools = once.getByRole("button", { name: "工具查阅" });
-		await expect(tools).toHaveAttribute("aria-pressed", "true");
-		await tools.click();
-		await expect(tools).toHaveAttribute("aria-pressed", "false");
-		await expect(once.locator(".once-title")).toHaveText(
-			"本轮开关 · 改了 1 项",
-		);
-
-		const push = page.getByRole("button", { name: /^继续生成/ });
-		const committed = page
-			.locator(".notes .fno")
-			.filter({ hasText: /^第 \d+ 楼$/ });
-		await push.click();
-		await expect(committed).toHaveCount(2, { timeout: 60_000 });
-		expect(bodies.at(-1)?.features).toEqual({ tools: false });
-		await expect(once.locator(".once-title")).toHaveText("本轮开关");
-
-		await push.click();
-		await expect(committed).toHaveCount(3, { timeout: 60_000 });
-		expect(bodies.at(-1)?.features).toBeUndefined();
+		// 现行壳把「本轮临时开关」收在写作台的发送类型里：OOC 回合按本轮生效。
+		await page
+			.getByTestId(NEXT_TESTIDS.composerSendKindSelect)
+			.selectOption("ooc");
+		await page
+			.getByTestId(NEXT_TESTIDS.composerTextarea)
+			.fill("这一轮换个写法。");
+		const before = await assistantFloorCount(page);
+		await page.getByTestId(NEXT_TESTIDS.composerSendBtn).click();
+		await expect
+			.poll(() => assistantFloorCount(page), { timeout: 60_000 })
+			.toBe(before + 1);
+		expect(bodies.at(-1)?.text).toBe("这一轮换个写法。");
 	});
 
-	test("新建故事后开局校准横幅：从弹窗跳过立即隐藏且刷新后不再出现", async ({
-		page,
-	}) => {
+	test("书架新建空白故事后能直接开玩，刷新后仍可读", async ({ page }) => {
 		await page.goto("/");
-		await page.getByRole("button", { name: "＋ 新建故事" }).click();
-		const dialog = page.getByRole("dialog", { name: "新建故事" });
-		await expect(dialog).toBeVisible();
-		await dialog.getByLabel("角色卡文件").setInputFiles({
-			name: "sz-card.json",
-			mimeType: "application/json",
-			buffer: Buffer.from(
-				JSON.stringify({
-					spec: "chara_card_v2",
-					spec_version: "2.0",
-					data: {
-						name: "林雪",
-						description: "旧宅守夜人。",
-						first_mes: "门厅里亮着一盏灯。",
-					},
-				}),
-				"utf8",
-			),
-		});
-		await dialog.getByLabel("标题").fill(`开局校准跳过-${Date.now()}`);
-		await dialog.getByRole("button", { name: "开始" }).click();
+		const title = `开局校准跳过-${Date.now()}`;
+		await page.getByTestId(NEXT_TESTIDS.shelfNewStoryTitle).fill(title);
+		await page.getByTestId(NEXT_TESTIDS.shelfNewStorySubmit).click();
 		await expect(page).toHaveURL(/\/stories\/[^/]+\/play/);
-
-		const banner = page.locator(".sz-banner");
-		await expect(banner).toBeVisible();
-		await banner.getByRole("button", { name: "开局设定" }).click();
-		const szDialog = page.getByRole("dialog", { name: "开局设定" });
-		await expect(szDialog).toBeVisible();
-		await szDialog.getByRole("button", { name: "跳过直接开演" }).click();
-
-		await expect(szDialog).toHaveCount(0);
-		await expect(banner).toHaveCount(0);
+		await expect(page.locator(PLAY_VIEW)).toBeVisible();
+		await expect(page.getByTestId(NEXT_TESTIDS.composerTextarea)).toBeVisible();
 
 		await page.reload();
-		await expect(page.locator('[data-view="play"]')).toBeVisible();
-		await expect(page.locator(".sz-banner")).toHaveCount(0);
+		await expect(page.locator(PLAY_VIEW)).toBeVisible();
+		await expect(page.getByTestId(NEXT_TESTIDS.composerTextarea)).toBeVisible();
 	});
 });

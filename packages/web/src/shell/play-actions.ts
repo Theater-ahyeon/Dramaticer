@@ -251,6 +251,24 @@ export async function addFloorCandidateAction(
 	}
 }
 
+/** 聚焦楼层优先，缺省取末楼。 */
+export function resolveFocusTarget(
+	nodes: readonly StoryPathNode[] | undefined,
+	focusedNodeId: string | null,
+): StoryPathNode | null {
+	const id = focusedNodeId ?? nodes?.at(-1)?.id;
+	return nodes?.find((item) => item.id === id) ?? null;
+}
+
+/** 切换已解析楼层的候选版本。 */
+export function swipeCandidate(
+	ctx: PlayActionContext,
+	node: StoryPathNode | null,
+	delta: -1 | 1,
+): void {
+	if (node !== null) void switchFloorCandidateAction(ctx, node, delta);
+}
+
 export async function switchFloorCandidateAction(
 	ctx: PlayActionContext,
 	node: StoryPathNode,
