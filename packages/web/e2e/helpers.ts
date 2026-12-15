@@ -218,3 +218,163 @@ export async function expectNoHorizontalOverflow(page: Page): Promise<void> {
 	);
 	expect(scrollWidth).toBeLessThanOrEqual(viewport?.width ?? 0);
 }
+
+/** 保存渠道或重排序配置前的整份快照，用于用例结束后原样写回。 */
+export interface ChannelsSnapshot {
+	readonly channels: readonly {
+		readonly id: string;
+		readonly api: string;
+		readonly baseUrl: string;
+		readonly apiKeyEnv: string | null;
+		readonly requestsPerMinute: number;
+		readonly maxRetries: number;
+		readonly retryBaseDelayMs: number;
+		readonly timeoutMs: number;
+		readonly idleTimeoutMs?: number;
+		readonly cacheRetention: string;
+		readonly autoContinueOnTruncation: boolean;
+		readonly vertexProject?: string | null;
+		readonly vertexLocation?: string | null;
+		readonly vertexCredentialsPath?: string | null;
+	}[];
+	readonly models: readonly {
+		readonly alias: string;
+		readonly id: string;
+		readonly contextWindow: number;
+		readonly maxTokens: number;
+		readonly reasoning: boolean;
+		readonly enabled: boolean;
+		readonly channels: readonly string[];
+	}[];
+	readonly embeddings: readonly {
+		readonly id: string;
+		readonly api: string;
+		readonly baseUrl: string;
+		readonly apiKeyEnv: string | null;
+		readonly model: string;
+		readonly dimensions: number;
+		readonly batchSize: number;
+		readonly requestsPerMinute: number;
+		readonly maxRetries: number;
+		readonly retryBaseDelayMs: number;
+		readonly timeoutMs: number;
+	}[];
+	readonly reranker: {
+		readonly api: "openai-rerank";
+		readonly enabled: boolean;
+		readonly baseUrl: string;
+		readonly apiKeyEnv: string | null;
+		readonly model: string;
+		readonly batchSize: number;
+		readonly requestsPerMinute: number;
+		readonly maxRetries: number;
+		readonly retryBaseDelayMs: number;
+		readonly timeoutMs: number;
+		readonly maxDocumentChars: number;
+	} | null;
+	readonly configuredRoles: Readonly<Record<string, string>>;
+}
+
+/**
+ * 读出整份渠道配置。会持久化改配置的用例必须在改动前调用它，
+ * 并在结束后用 `restoreChannels` 原样写回，否则同一轮的后续 spec 会被限流。
+ */
+export async function readChannelsSnapshot(
+	page: Page,
+): Promise<ChannelsSnapshot> {
+	const response = await page.request.get("/api/channels");
+	expect(response.ok()).toBeTruthy();
+	return (await response.json()) as ChannelsSnapshot;
+}
+
+/** 把 `readChannelsSnapshot` 读到的整份配置原样写回；写回失败直接让用例失败。 */
+export async function restoreChannels(
+	page: Page,
+	snapshot: ChannelsSnapshot,
+): Promise<void> {
+	const response = await page.request.put("/api/channels", {
+		data: {
+			channels: Object.fromEntries(
+				snapshot.channels.map((channel) => [
+					channel.id,
+					{
+						api: channel.api,
+						baseUrl: channel.baseUrl,
+						apiKeyEnv: channel.apiKeyEnv ?? "",
+						requestsPerMinute: channel.requestsPerMinute,
+						maxRetries: channel.maxRetries,
+						retryBaseDelayMs: channel.retryBaseDelayMs,
+						timeoutMs: channel.timeoutMs,
+						...(channel.idleTimeoutMs === undefined
+							? {}
+							: { idleTimeoutMs: channel.idleTimeoutMs }),
+						cacheRetention: channel.cacheRetention,
+						autoContinueOnTruncation: channel.autoContinueOnTruncation,
+						...(channel.vertexProject == null
+							? {}
+							: { vertexProject: channel.vertexProject }),
+						...(channel.vertexLocation == null
+							? {}
+							: { vertexLocation: channel.vertexLocation }),
+						...(channel.vertexCredentialsPath == null
+							? {}
+							: { vertexCredentialsPath: channel.vertexCredentialsPath }),
+					},
+				]),
+			),
+			models: Object.fromEntries(
+				snapshot.models.map((model) => [
+					model.alias,
+					{
+						id: model.id,
+						contextWindow: model.contextWindow,
+						maxTokens: model.maxTokens,
+						reasoning: model.reasoning,
+						enabled: model.enabled,
+						channels: model.channels,
+					},
+				]),
+			),
+			embeddings: Object.fromEntries(
+				snapshot.embeddings.map((embedding) => [
+					embedding.id,
+					{
+						api: embedding.api,
+						baseUrl: embedding.baseUrl,
+						apiKeyEnv: embedding.apiKeyEnv ?? "",
+						model: embedding.model,
+						dimensions: embedding.dimensions,
+						batchSize: embedding.batchSize,
+						requestsPerMinute: embedding.requestsPerMinute,
+						maxRetries: embedding.maxRetries,
+						retryBaseDelayMs: embedding.retryBaseDelayMs,
+						timeoutMs: embedding.timeoutMs,
+					},
+				]),
+			),
+			...(snapshot.reranker === null
+				? {}
+				: {
+						reranker: {
+							api: snapshot.reranker.api,
+							enabled: snapshot.reranker.enabled,
+							baseUrl: snapshot.reranker.baseUrl,
+							apiKeyEnv: snapshot.reranker.apiKeyEnv ?? "",
+							model: snapshot.reranker.model,
+							batchSize: snapshot.reranker.batchSize,
+							requestsPerMinute: snapshot.reranker.requestsPerMinute,
+							maxRetries: snapshot.reranker.maxRetries,
+							retryBaseDelayMs: snapshot.reranker.retryBaseDelayMs,
+							timeoutMs: snapshot.reranker.timeoutMs,
+							maxDocumentChars: snapshot.reranker.maxDocumentChars,
+						},
+					}),
+			roles: snapshot.configuredRoles,
+		},
+	});
+	if (!response.ok()) {
+		throw new Error(
+			`恢复渠道配置失败：${response.status()} ${await response.text()}`,
+		);
+	}
+}

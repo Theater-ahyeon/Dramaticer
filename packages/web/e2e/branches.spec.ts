@@ -258,6 +258,11 @@ test("时空树抽屉懒加载打开、搜索、切到中段非叶节点并从�
 	await expect(
 		page.getByTestId(NEXT_TESTIDS.branchDagSearchCount),
 	).toContainText("匹配 1 / 6");
+	// 无匹配时空态由命中数徽标表达（「匹配 0 / N」），抽屉里没有单独的「没有匹配」文案。
+	await search.fill("绝不可能命中的节点标记");
+	await expect(
+		page.getByTestId(NEXT_TESTIDS.branchDagSearchCount),
+	).toContainText("匹配 0 / 6");
 	await page.getByTestId(NEXT_TESTIDS.branchDagSearchClearBtn).click();
 	await expect(page.getByTestId(NEXT_TESTIDS.branchDagSearchCount)).toHaveCount(
 		0,
