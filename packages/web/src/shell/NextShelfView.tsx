@@ -12,7 +12,7 @@ import {
 	useMemo,
 	useState,
 } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { api } from "../api";
 import { resolveGlobalSearchHitPath } from "../api/search";
 import { ErrorNotice } from "../components/ErrorNotice";
@@ -392,6 +392,21 @@ export function NextShelfView() {
 					</button>
 				</div>
 			</section>
+
+			<div className="next-row" style={{ justifyContent: "space-between" }}>
+				<div className="next-row">
+					<Link
+						to="/worldsmith"
+						className="next-btn next-btn-primary"
+						data-testid={NEXT_TESTIDS.shelfWorldsmithLink}
+					>
+						创世工坊
+					</Link>
+					<span className="next-muted">
+						从一个想法共创世界法则、角色与技能，再定稿开玩
+					</span>
+				</div>
+			</div>
 
 			<div className="next-row" style={{ justifyContent: "space-between" }}>
 				<div className="next-tabs" role="tablist" aria-label="书架分类">

@@ -1,31 +1,54 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
+import { NEXT_TESTIDS } from "../src/lib/testids";
 import { expectNoHorizontalOverflow, login } from "./helpers";
+
+const SKILL_WRITER = [
+	"---",
+	"name: e2e-writer-skill",
+	"description: E2E 导入文风",
+	"audience: writer",
+	"---",
+	"保持克制冷静的短句节奏。",
+].join("\n");
+
+const SKILL_CUSTOM = [
+	"---",
+	"id: custom-client-id",
+	"name: _my_skill",
+	"description: |",
+	"  多行描述内容",
+	"audience: auditor",
+	'bannedWords: ["甲,乙", "丙"]',
+	"enabled: false",
+	"---",
+	"保留完整元信息的审计正文。",
+].join("\n");
 
 test("从书架进入创世工坊共创、导入 SKILL.md、导出故事包并定稿游玩", async ({
 	page,
 }) => {
 	await login(page);
 	await page.goto("/");
-	const studioLink = page.getByRole("link", { name: "创世工坊" }).first();
+	const studioLink = page.getByTestId(NEXT_TESTIDS.shelfWorldsmithLink);
 	await expect(studioLink).toBeVisible();
 	await studioLink.click();
 
 	await expect(page).toHaveURL(/\/worldsmith\/.+/);
+	await expect(page.getByTestId(NEXT_TESTIDS.worldsmithView)).toBeVisible();
 	// 若复用前序用例残留会话（已定稿），新建独立构思会话
-	const newBtn = page.getByRole("button", { name: "＋ 新建构思" });
-	await newBtn.click();
+	await page.getByTestId(NEXT_TESTIDS.worldsmithNewBtn).click();
 	await expectNoHorizontalOverflow(page);
 
-	const input = page.getByLabel("向创世向导发送消息");
+	const input = page.getByTestId(NEXT_TESTIDS.worldsmithComposerInput);
 	await expect(input).toBeVisible();
 	await input.fill("帮我构思一个雾港档案社世界并配置防出戏审计技能。");
-	await page.getByRole("button", { name: "发送" }).click();
+	await page.getByTestId(NEXT_TESTIDS.worldsmithSendBtn).click();
 
 	await expect(
 		page.getByText("已根据你的想法建立《雾港档案社》世界法则"),
 	).toBeVisible({ timeout: 25_000 });
-	await expect(page.getByRole("button", { name: "发送" })).toBeVisible({
+	await expect(page.getByTestId(NEXT_TESTIDS.worldsmithSendBtn)).toBeVisible({
 		timeout: 25_000,
 	});
 
@@ -62,20 +85,11 @@ test("从书架进入创世工坊共创、导入 SKILL.md、导出故事包并�
 	).toBeVisible();
 
 	// 通过 UI 导入 SKILL.md 文件
-	const skillInput = page.locator('.ws-skill-file-label input[type="file"]');
+	const skillInput = page.getByTestId(NEXT_TESTIDS.worldsmithSkillFileInput);
 	await skillInput.setInputFiles({
 		name: "e2e-writer-skill.md",
 		mimeType: "text/markdown",
-		buffer: Buffer.from(
-			[
-				"---",
-				"name: e2e-writer-skill",
-				"description: E2E 导入文风",
-				"audience: writer",
-				"---",
-				"保持克制冷静的短句节奏。",
-			].join("\n"),
-		),
+		buffer: Buffer.from(SKILL_WRITER),
 	});
 	await expect(
 		draftPane.getByText("e2e-writer-skill", { exact: true }),
@@ -85,48 +99,41 @@ test("从书架进入创世工坊共创、导入 SKILL.md、导出故事包并�
 	await skillInput.setInputFiles({
 		name: "custom-client-skill.md",
 		mimeType: "text/markdown",
-		buffer: Buffer.from(
-			[
-				"---",
-				"id: custom-client-id",
-				"name: _my_skill",
-				"description: |",
-				"  多行描述内容",
-				"audience: auditor",
-				'bannedWords: ["甲,乙", "丙"]',
-				"enabled: false",
-				"---",
-				"保留完整元信息的审计正文。",
-			].join("\n"),
-		),
+		buffer: Buffer.from(SKILL_CUSTOM),
 	});
 	await expect(draftPane.getByText("_my_skill", { exact: true })).toBeVisible();
 	await expect(draftPane.locator('input[value="多行描述内容"]')).toBeVisible();
 	await expect(draftPane.locator('input[value="甲,乙, 丙"]')).toBeVisible();
 
-	const saveBtn = page.getByRole("button", { name: "保存草案 *" });
+	const saveBtn = page.getByTestId(NEXT_TESTIDS.worldsmithSaveBtn);
 	await expect(saveBtn).toBeVisible();
 	await saveBtn.click();
-	await expect(page.getByRole("button", { name: "已保存" })).toBeVisible();
+	await expect(saveBtn).toHaveText("已保存");
 
 	// 定稿前导出故事包 (.dramaticer.zip)；窄屏（≤960px）收拢在「更多构思操作」溢出菜单内
 	const downloadPromise = page.waitForEvent("download");
-	const exportBtn = page.getByRole("button", { name: "导出故事包" });
+	const exportBtn = page.getByTestId(NEXT_TESTIDS.worldsmithExportPackBtn);
 	if (await exportBtn.isVisible()) {
 		await exportBtn.click();
 	} else {
-		await page.getByRole("button", { name: "更多构思操作" }).click();
+		await page.getByTestId(NEXT_TESTIDS.worldsmithMoreBtn).click();
 		await page.getByRole("menuitem", { name: "导出故事包" }).click();
 	}
 	const download = await downloadPromise;
 	expect(download.suggestedFilename()).toMatch(/\.dramaticer\.zip$/);
 	const downloadedPath = await download.path();
-	if (downloadedPath) {
+	if (downloadedPath !== null) {
 		expect(readFileSync(downloadedPath).byteLength).toBeGreaterThan(100);
 	}
 
 	// 定稿生成正式故事并进入游玩页面
-	await page.getByRole("button", { name: "生成故事并开始游玩" }).click();
+	const finalizeBtn = page.getByTestId(NEXT_TESTIDS.worldsmithFinalizeBtn);
+	if (await finalizeBtn.isVisible()) {
+		await finalizeBtn.click();
+	} else {
+		await page.getByTestId(NEXT_TESTIDS.worldsmithMoreBtn).click();
+		await page.getByRole("menuitem", { name: "生成故事并开始游玩" }).click();
+	}
 	await expect(page).toHaveURL(/\/stories\/[^/]+\/play/);
 	await expect(
 		page.getByText("雾气漫过石堤时，林默推开了档案室的木门。").first(),
@@ -174,4 +181,91 @@ test("从书架进入创世工坊共创、导入 SKILL.md、导出故事包并�
 	};
 	expect(codexBody.axioms.map((a) => a.title)).toContain("十点海雾宵禁");
 	expect(codexBody.profiles.map((p) => p.name)).toContain("林默");
+
+	// 定稿后可直接开玩：发出第一回合不报错
+	const beforePath = (await (
+		await page.request.get(`/api/stories/${encodeURIComponent(storyId)}/path`)
+	).json()) as { nodes: readonly { id: string }[] };
+	await page.getByTestId(NEXT_TESTIDS.composerTextarea).fill("我走进档案室。");
+	await page.getByTestId(NEXT_TESTIDS.composerSendBtn).click();
+	await expect
+		.poll(
+			async () => {
+				const res = await page.request.get(
+					`/api/stories/${encodeURIComponent(storyId)}/path`,
+				);
+				const body = (await res.json()) as {
+					nodes: readonly { id: string }[];
+				};
+				return body.nodes.length;
+			},
+			{ timeout: 40_000 },
+		)
+		.toBeGreaterThan(beforePath.nodes.length + 1);
+	await expect(page.getByTestId(NEXT_TESTIDS.composerStopBtn)).toHaveCount(0, {
+		timeout: 40_000,
+	});
+});
+
+test("创世工坊保存失败不显示成功提示，也不留下半成品故事", async ({ page }) => {
+	await login(page);
+	await page.goto("/worldsmith");
+	await expect(page.getByTestId(NEXT_TESTIDS.worldsmithView)).toBeVisible();
+	await page.getByTestId(NEXT_TESTIDS.worldsmithNewBtn).click();
+	await expect(page).toHaveURL(/\/worldsmith\/.+/);
+
+	const sessionId = /\/worldsmith\/([^/?#]+)/.exec(page.url())?.[1] ?? "";
+	expect(sessionId.length).toBeGreaterThan(0);
+	const storiesBefore = (await (
+		await page.request.get("/api/stories")
+	).json()) as readonly { id: string }[];
+
+	await page.route("**/api/worldsmith/sessions/*/finalize", (route) =>
+		route.fulfill({
+			status: 500,
+			contentType: "application/json",
+			body: JSON.stringify({
+				error: { code: "internal", message: "定稿写入失败" },
+			}),
+		}),
+	);
+
+	// 让草案满足定稿条件（标题 + 开场白）
+	await page.getByRole("tab", { name: "故事" }).click();
+	const titleInput = page.locator(".ws-draft-body input").first();
+	await titleInput.fill("保存失败样本");
+	await page
+		.locator(".ws-draft-body textarea")
+		.first()
+		.fill("测试用简介，确保草案可定稿。");
+	await page.locator(".ws-draft-body textarea").last().fill("雾里有人推门。");
+
+	const finalizeBtn = page.getByTestId(NEXT_TESTIDS.worldsmithFinalizeBtn);
+	if (await finalizeBtn.isVisible()) {
+		await finalizeBtn.click();
+	} else {
+		await page.getByTestId(NEXT_TESTIDS.worldsmithMoreBtn).click();
+		await page.getByRole("menuitem", { name: "生成故事并开始游玩" }).click();
+	}
+	await expect(page.getByRole("alert").first()).toContainText("定稿写入失败");
+	await expect(page).not.toHaveURL(/\/stories\/[^/]+\/play/);
+	await expect(page.getByText("已生成故事", { exact: false })).toHaveCount(0);
+
+	const storiesAfter = (await (
+		await page.request.get("/api/stories")
+	).json()) as readonly { id: string }[];
+	expect(storiesAfter.length).toBe(storiesBefore.length);
+});
+
+test("创世工坊入口可达，返回书架后仍能看到已生成的故事", async ({ page }) => {
+	await login(page);
+	await page.goto("/");
+	const link = page.getByTestId(NEXT_TESTIDS.shelfWorldsmithLink);
+	await expect(link).toBeVisible();
+	await link.click();
+	await expect(page.getByTestId(NEXT_TESTIDS.worldsmithView)).toBeVisible();
+	await page.getByRole("link", { name: "返回书架" }).click();
+	await expect(page.getByTestId(NEXT_TESTIDS.shelfView)).toBeVisible();
+	await expect(page.getByTestId(NEXT_TESTIDS.shelfNewStoryTitle)).toBeVisible();
+	await expectNoHorizontalOverflow(page);
 });

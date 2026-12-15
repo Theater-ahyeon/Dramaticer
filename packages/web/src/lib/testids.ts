@@ -25,6 +25,7 @@ export const NEXT_TESTIDS = Object.freeze({
 	shelfNewStoryTitle: "next-shelf-new-title",
 	shelfNewStorySubmit: "next-shelf-new-submit",
 	shelfDemoBtn: "next-shelf-demo-btn",
+	shelfWorldsmithLink: "next-shelf-worldsmith-link",
 	shelfStoryCardPrefix: "next-shelf-story-",
 	shelfCanonList: "next-shelf-canon-list",
 	onboardingPreviewCard: "next-onboarding-preview-card",
@@ -229,6 +230,19 @@ export const NEXT_TESTIDS = Object.freeze({
 	channelRpmPrefix: "next-channel-rpm-",
 	channelTruncationPrefix: "next-channel-truncation-",
 	channelsAdvanced: "next-channels-advanced",
+
+	// 创世工坊（worldsmith）
+	worldsmithView: "next-worldsmith-view",
+	worldsmithNewBtn: "next-worldsmith-new",
+	worldsmithSaveBtn: "next-worldsmith-save",
+	worldsmithExportPackBtn: "next-worldsmith-export-pack",
+	worldsmithFinalizeBtn: "next-worldsmith-finalize",
+	worldsmithMoreBtn: "next-worldsmith-more",
+	worldsmithSessionSelect: "next-worldsmith-session-select",
+	worldsmithComposerInput: "next-worldsmith-composer",
+	worldsmithSendBtn: "next-worldsmith-send",
+	worldsmithCancelBtn: "next-worldsmith-cancel",
+	worldsmithSkillFileInput: "next-worldsmith-skill-file",
 
 	// 重排序配置（ADR-0084）
 	rerankerForm: "next-reranker-form",

@@ -63,6 +63,11 @@ const NextStoryPrefsView = lazy(() =>
 		default: m.NextStoryPrefsView,
 	})),
 );
+const NextWorldsmithView = lazy(() =>
+	import("./NextWorldsmithView").then((m) => ({
+		default: m.NextWorldsmithView,
+	})),
+);
 const NextLoginView = lazy(() =>
 	import("./NextLoginView").then((m) => ({ default: m.NextLoginView })),
 );
@@ -349,6 +354,11 @@ function NextShellFrame({ active = true }: { readonly active?: boolean }) {
 							<Route path="/assets" element={<AssetsStudioPage />} />
 							<Route path="/assets/:tab" element={<AssetsStudioPage />} />
 							<Route path="/settings" element={<NextSettingsView />} />
+							<Route path="/worldsmith" element={<NextWorldsmithView />} />
+							<Route
+								path="/worldsmith/:sessionId"
+								element={<NextWorldsmithView />}
+							/>
 							<Route
 								path="/stories/:storyId/prefs"
 								element={<NextStoryPrefsView />}
