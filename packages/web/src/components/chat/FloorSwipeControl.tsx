@@ -20,7 +20,9 @@ const LazyStructuralComparePanel = lazy(
 	() => import("../../features/compare/BranchComparePanel"),
 );
 
-const PAGE_SIZE = 10;
+/** 同楼候选弹窗与版本抽屉共用的每页条数。 */
+export const CANDIDATE_PAGE_SIZE = 10;
+const PAGE_SIZE = CANDIDATE_PAGE_SIZE;
 
 export async function fetchCandidateFullContent(
 	fetchCandidates: (

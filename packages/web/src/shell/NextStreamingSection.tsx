@@ -95,6 +95,7 @@ export const NextStreamingSection = memo(function NextStreamingSection({
 							<button
 								type="button"
 								className="next-btn"
+								data-testid={NEXT_TESTIDS.streamingRetryBtn}
 								onClick={streaming.retry}
 							>
 								重试

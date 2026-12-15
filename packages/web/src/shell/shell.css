@@ -1395,3 +1395,45 @@ html.kbd-open .next-nav {
 	white-space: nowrap;
 	flex: 0 0 auto;
 }
+
+/*
+ * 版本抽屉与工作台抽屉共用 .next-sheet：内容超过视口时必须在抽屉内部滚动，
+ * 否则底部候选与分页按钮落在视口外，点击会一直等不到可交互位置。
+ */
+.next-sheet {
+	max-height: 82dvh;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+
+.candidate-list {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: flex;
+	flex-direction: column;
+	gap: var(--s-2);
+}
+
+.candidate-item {
+	display: flex;
+	flex-direction: column;
+	gap: var(--s-1);
+	padding: var(--s-2);
+	border: 1px solid var(--line);
+	border-radius: var(--r-sm);
+	background: var(--bg);
+}
+
+.candidate-item.head {
+	border-color: var(--cinnabar);
+	background: var(--cinnabar-wash);
+}
+
+.candidate-body {
+	margin: 0;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	font-size: var(--t-sm);
+	color: var(--ink);
+}

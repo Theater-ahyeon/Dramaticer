@@ -1,8 +1,4 @@
-import type {
-	FloorCandidate,
-	StoryPathNode,
-	StoryTree,
-} from "@dramaticer/protocol";
+import type { StoryPathNode, StoryTree } from "@dramaticer/protocol";
 import { memo, useEffect, useState } from "react";
 import { api } from "../api";
 import type { EntityTextMatch } from "../lib/entity-matcher";
@@ -341,98 +337,7 @@ export const NextEntityQuickCard = memo(function NextEntityQuickCard({
 	);
 });
 
-export const NextVersionDrawer = memo(function NextVersionDrawer({
-	node,
-	onClose,
-	onSelectCandidate,
-}: {
-	readonly node: StoryPathNode | null;
-	readonly onClose: () => void;
-	readonly onSelectCandidate: (candidateId: string) => void;
-}) {
-	const [candidates, setCandidates] = useState<readonly FloorCandidate[]>([]);
-	const [loading, setLoading] = useState(false);
-
-	useOverlay({
-		id: "next-version-drawer",
-		open: node !== null,
-		onClose,
-		kind: "sheet",
-	});
-
-	useEffect(() => {
-		if (node === null) return;
-		let cancelled = false;
-		setLoading(true);
-		api
-			.getNodeCandidates(node.id, { limit: 20 })
-			.then((res) => {
-				if (!cancelled) setCandidates(res.candidates);
-			})
-			.catch(() => {
-				if (!cancelled) setCandidates([]);
-			})
-			.finally(() => {
-				if (!cancelled) setLoading(false);
-			});
-		return () => {
-			cancelled = true;
-		};
-	}, [node]);
-
-	if (node === null) return null;
-
-	return (
-		<div
-			className="next-workbench-backdrop"
-			onClick={(event) => {
-				if (event.target === event.currentTarget) onClose();
-			}}
-			onKeyDown={(event) => {
-				if (event.key === "Escape") onClose();
-			}}
-		>
-			<dialog
-				open
-				aria-modal="true"
-				aria-label="切换楼层版本"
-				className="next-sheet"
-				data-testid={NEXT_TESTIDS.versionDrawer}
-			>
-				<div className="next-row" style={{ justifyContent: "space-between" }}>
-					<strong>本楼全部版本（{candidates.length}）</strong>
-					<button
-						type="button"
-						className="next-btn next-btn-ghost"
-						onClick={onClose}
-					>
-						关闭
-					</button>
-				</div>
-				{loading ? (
-					<p className="next-muted">加载候选版本…</p>
-				) : (
-					candidates.map((cand, idx) => (
-						<button
-							key={cand.id}
-							type="button"
-							className="next-push-item"
-							onClick={() => {
-								onSelectCandidate(cand.latestLeafId || cand.id);
-								onClose();
-							}}
-						>
-							<span className="next-badge">
-								{cand.isHead ? "当前" : `#${idx + 1}`}
-							</span>
-							<span>{cand.preview.slice(0, 72)}</span>
-						</button>
-					))
-				)}
-			</dialog>
-		</div>
-	);
-});
+export { NextVersionDrawer } from "./NextVersionDrawer";
 
 export type FloorLongPressAction =
 	| "entities"

@@ -133,9 +133,14 @@ export const NEXT_TESTIDS = Object.freeze({
 	mobileFloorSheet: "next-mobile-floor-sheet",
 	mobileFloorEditBtn: "next-mobile-floor-edit-btn",
 	versionDrawer: "next-version-drawer",
+	versionDrawerItems: "next-version-drawer-items",
+	versionDrawerPager: "next-version-drawer-pager",
+	versionDrawerPrevPageBtn: "next-version-drawer-prev-page",
+	versionDrawerNextPageBtn: "next-version-drawer-next-page",
 
 	// 流式输出与贴底控制（U9）
 	streamingSection: "next-streaming-section",
+	streamingRetryBtn: "next-streaming-retry-btn",
 	streamingThinking: "next-streaming-thinking",
 	breathingPlaceholder: "next-breathing-placeholder",
 	scrollLockPill: "next-scroll-lock-pill",
