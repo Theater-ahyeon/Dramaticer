@@ -2001,3 +2001,169 @@ describe("ActiveTurnHub", () => {
 		await hub.abortAll();
 	});
 });
+
+describe("私密信息隔离与历史改写后的记忆失效", () => {
+	it("非知情者的回合上下文不含私密事实正文，导出包与日志也不含", async () => {
+		const { running, client, logs } = await startTurnServer([
+			{ text: "林雪把袖口按得更紧。" },
+		]);
+		const root = running.store.appendNode({
+			id: "p-root",
+			storyId: "s1",
+			parentId: null,
+			role: "assistant",
+			raw: "雨夜，门厅。林雪与阿宁都在。",
+		});
+		running.store.appendStateDiffs([
+			{
+				storyId: "s1",
+				nodeId: root.id,
+				path: ["time", "current"],
+				op: "set",
+				value: "雨夜",
+				source: "model",
+			},
+			{
+				storyId: "s1",
+				nodeId: root.id,
+				path: ["scene", "current", "place"],
+				op: "set",
+				value: "门厅",
+				source: "model",
+			},
+			{
+				storyId: "s1",
+				nodeId: root.id,
+				path: ["character", "林雪", "status"],
+				op: "set",
+				value: "警觉",
+				source: "model",
+			},
+			{
+				storyId: "s1",
+				nodeId: root.id,
+				path: ["character", "阿宁", "status"],
+				op: "set",
+				value: "困倦",
+				source: "model",
+			},
+		]);
+		running.store.saveSceneLog({
+			nodeId: root.id,
+			storyId: "s1",
+			beat: "对峙",
+			present: ["林雪", "阿宁"],
+			sceneEnds: false,
+			sceneCard: null,
+			bits: [],
+			conditions: [],
+			states: [],
+			quotes: { submitted: 0, verified: 0 },
+			repairs: [],
+		});
+		const lin = running.store.upsertEntity({
+			storyId: "s1",
+			kind: "character",
+			name: "林雪",
+			source: "manual",
+		});
+		const aning = running.store.upsertEntity({
+			storyId: "s1",
+			kind: "character",
+			name: "阿宁",
+			source: "manual",
+		});
+		running.store.upsertEntityProfile({
+			entityId: lin.id,
+			storyId: "s1",
+			roleInStory: "main",
+			summary: "守夜人",
+			secrets: [
+				{
+					id: "sec-letter",
+					fact: "林雪把密信缝进了自己的袖口夹层",
+					knownBy: ["林雪"],
+					mistakenBeliefs: {},
+				},
+			],
+		});
+		running.store.upsertEntityProfile({
+			entityId: aning.id,
+			storyId: "s1",
+			roleInStory: "supporting",
+			summary: "寄住的学徒",
+		});
+		running.store.setHead("s1", root.id);
+
+		const frames = await new FrameStream(
+			await postTurn(running.origin, "阿宁追问林雪袖子里藏着什么。"),
+		).readAll();
+		expect(eventNames(frames)).toContain("turn.completed");
+
+		// 写手上下文里私密事实只能以「仅知情者：林雪」的形式出现，不得成为公开叙述。
+		const request = client.requests[0];
+		expect(request).toBeDefined();
+		const promptText = JSON.stringify(request?.messages ?? []);
+		expect(promptText).toContain("林雪");
+		expect(promptText).toContain("仅知情者");
+		// 秘密正文只出现在「私密事实（仅知情者：林雪）」这一行里，不得作为公开叙述出现。
+		const lines = (request?.messages ?? [])
+			.flatMap((message) =>
+				typeof message.content === "string" ? [message.content] : [],
+			)
+			.flatMap((content) => content.split("\n"));
+		const secretLines = lines.filter((line) => line.includes("密信"));
+		expect(secretLines.length).toBeGreaterThan(0);
+		for (const line of secretLines) {
+			expect(line).toContain("仅知情者：林雪");
+		}
+
+		// 导出包不泄露私密事实正文。
+		const packRes = await fetch(`${running.origin}/api/stories/s1/export-pack`);
+		expect(packRes.status).toBe(200);
+		const packBytes = new Uint8Array(await packRes.arrayBuffer());
+		const packText = Buffer.from(packBytes).toString("utf8");
+		expect(packText).not.toContain("缝进了自己的袖口夹层");
+
+		// 服务端日志不含私密事实正文。
+		expect(logs.join("\n")).not.toContain("缝进了自己的袖口夹层");
+	});
+
+	it("改写楼层后新回合的上下文不含被改写前的旧楼内容", async () => {
+		const { running, client } = await startTurnServer([
+			{ text: "第一版：林雪把信藏在书架后面。" },
+			{ text: "第二版：林雪把信烧掉了。" },
+			{ text: "改写之后的一轮回应。" },
+		]);
+		const firstFrames = await new FrameStream(
+			await postTurn(running.origin, "林雪把信藏起来。"),
+		).readAll();
+		const first = frameData(firstFrames, "turn.completed");
+
+		// 从第一楼改写出兄弟分支，head 移到新分支。
+		const rewrite = await fetch(
+			`${running.origin}/api/nodes/${first.node.id}/swipe`,
+			{
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ text: "第二版：林雪把信烧掉了。" }),
+			},
+		);
+		expect(rewrite.status).toBe(201);
+		const rewritten = (await rewrite.json()) as NodeActionResult;
+		expect(running.store.getHeadState("s1").headNodeId).toBe(rewritten.node.id);
+
+		client.requests.length = 0;
+		const nextFrames = await new FrameStream(
+			await postTurn(running.origin, "接着往下写。"),
+		).readAll();
+		expect(eventNames(nextFrames)).toContain("turn.completed");
+
+		const request = client.requests[0];
+		expect(request).toBeDefined();
+		const promptText = JSON.stringify(request?.messages ?? []);
+		// 新回合引用的是改写后的分支，不含被改写掉的那一版正文。
+		expect(promptText).toContain("林雪把信烧掉了");
+		expect(promptText).not.toContain("林雪把信藏在书架后面");
+	});
+});
