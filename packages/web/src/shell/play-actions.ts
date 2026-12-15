@@ -419,15 +419,21 @@ export function executeLongPressAction(
 	} else if (action === "fork") {
 		deps.openTab("timeline");
 	} else {
+		// 未划选时取整段原文：`quote` 必须与 `range` 覆盖的字符区间一致，
+		// 否则 `locateCorrectionSpan` 会按 400 拒绝（`correction.ts:41-77`）。
+		const span =
+			action === "continue"
+				? {
+						start: Math.max(0, node.raw.length - 80),
+						end: node.raw.length,
+						quote: node.raw.slice(-80),
+					}
+				: { start: 0, end: node.raw.length, quote: node.raw };
 		deps.setReplaceSession(
-			buildReplaceSession(
-				node,
-				{ start: 0, end: node.raw.length, quote: node.raw.slice(0, 80) },
-				{
-					instruction: action === "continue" ? "从此处自然续写" : "",
-					truncated: action === "continue",
-				},
-			),
+			buildReplaceSession(node, span, {
+				instruction: action === "continue" ? "从此处自然续写" : "",
+				truncated: action === "continue",
+			}),
 		);
 	}
 }

@@ -1317,7 +1317,18 @@ html.kbd-open .next-nav {
 	box-shadow: var(--lift);
 }
 
-.next-export-menu > button {
+.next-export-group {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+
+.next-export-group > span {
+	padding: 2px var(--s-2);
+	font-size: var(--t-xs);
+}
+
+.next-export-group > button {
 	justify-content: flex-start;
 	width: 100%;
 }

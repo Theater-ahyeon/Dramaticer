@@ -48,7 +48,19 @@ test.beforeEach(async ({ page }) => {
 	await login(page);
 });
 
-test("书架卡的导出菜单能导出正文与成书", async ({ page }) => {
+const EXPORT_MENU_ITEMS: readonly (readonly [string, string, RegExp])[] = [
+	["Markdown 正文", "shelfStoryExportBookPrefix", /\.md$/],
+	["纯文本", "shelfStoryExportTxtPrefix", /\.txt$/],
+	["Obsidian 百科", "shelfStoryExportWikiZipPrefix", /\.zip$/],
+	["电子书", "shelfStoryExportEpubPrefix", /\.epub$/],
+	["图文归档", "shelfStoryExportMdZipPrefix", /\.zip$/],
+	["Dramaticer 故事包", "shelfStoryExportZipPrefix", /\.dramaticer\.zip$/],
+	["聊天记录", "shelfStoryExportChatPrefix", /\.jsonl$/],
+	["角色卡图", "shelfStoryExportPngPrefix", /\.png$/],
+	["角色卡包", "shelfStoryExportCharxPrefix", /\.charx$/],
+] as const;
+
+test("书架卡的导出菜单提供 v4 的九种导出并各自触发下载", async ({ page }) => {
 	await page.goto("/");
 	const card = page.getByTestId(
 		`${NEXT_TESTIDS.shelfStoryCardPrefix}${STORY_ID}`,
@@ -60,17 +72,19 @@ test("书架卡的导出菜单能导出正文与成书", async ({ page }) => {
 	const menu = page.getByTestId(
 		`${NEXT_TESTIDS.shelfStoryExportMenuPrefix}${STORY_ID}`,
 	);
-	await exportBtn.click();
-	await expect(menu).toBeVisible();
-	const book = page.waitForEvent("download");
-	await menu.getByRole("menuitem", { name: "导出成书" }).click();
-	expect((await book).suggestedFilename()).toBe("连载视图.md");
 
-	await exportBtn.click();
-	await expect(menu).toBeVisible();
-	const chat = page.waitForEvent("download");
-	await menu.getByRole("menuitem", { name: "导出正文" }).click();
-	expect((await chat).suggestedFilename()).toMatch(/\.jsonl$/);
+	for (const [label, testIdKey, suffix] of EXPORT_MENU_ITEMS) {
+		await exportBtn.click();
+		await expect(menu).toBeVisible();
+		await expect(
+			menu.getByRole("menuitem", { name: label, exact: true }),
+		).toBeVisible();
+		const itemTestId = NEXT_TESTIDS[testIdKey as keyof typeof NEXT_TESTIDS];
+		const download = page.waitForEvent("download");
+		await page.getByTestId(`${itemTestId}${STORY_ID}`).click();
+		expect((await download).suggestedFilename()).toMatch(suffix);
+		await expect(menu).toHaveCount(0);
+	}
 });
 
 // 旧「连载」面板拆除后（ui-v2/05），四块派生数据只剩接口；成书导出走书架卡导出菜单。
@@ -98,7 +112,7 @@ test("连载的四块派生数据读同一份响应，成书导出不含私有�
 	const download = page.waitForEvent("download");
 	await page
 		.getByTestId(`${NEXT_TESTIDS.shelfStoryExportMenuPrefix}${STORY_ID}`)
-		.getByRole("menuitem", { name: "导出成书" })
+		.getByRole("menuitem", { name: "Markdown 正文" })
 		.click();
 	const file = await download;
 	expect(file.suggestedFilename()).toBe("连载视图.md");

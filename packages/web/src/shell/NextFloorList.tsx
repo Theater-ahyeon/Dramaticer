@@ -398,6 +398,7 @@ export const NextFloorList = memo(function NextFloorList({
 								className="next-input"
 								style={{ flex: 1 }}
 								placeholder="输入局部改写要求（已自动吸附至整句）"
+								data-testid={NEXT_TESTIDS.replaceInstructionInput}
 								value={replaceSession.instruction}
 								onChange={(e) => onUpdateReplaceInstruction(e.target.value)}
 							/>

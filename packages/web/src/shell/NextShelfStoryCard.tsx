@@ -6,10 +6,98 @@ import {
 	exportStoryBookFile,
 	exportStoryCardFile,
 	exportStoryChatFile,
+	exportStoryEpubFile,
+	exportStoryMdZipFile,
 	exportStoryPackFile,
+	exportStoryTxtFile,
+	exportStoryWikiZipFile,
 } from "../lib/story-export";
 import { useToast } from "../lib/toast";
 import { NEXT_TESTIDS } from "./testids";
+
+type ShelfExportKind =
+	| "png"
+	| "charx"
+	| "zip"
+	| "book"
+	| "chat"
+	| "txt"
+	| "wiki-zip"
+	| "epub"
+	| "md-zip";
+
+interface ShelfExportItem {
+	readonly kind: ShelfExportKind;
+	readonly label: string;
+	readonly testId: string;
+}
+
+/** v4 导出弹窗的三组九项，标签沿用原文。 */
+const EXPORT_GROUPS: readonly {
+	readonly title: string;
+	readonly items: readonly ShelfExportItem[];
+}[] = [
+	{
+		title: "阅读与电子书",
+		items: [
+			{
+				kind: "book",
+				label: "Markdown 正文",
+				testId: NEXT_TESTIDS.shelfStoryExportBookPrefix,
+			},
+			{
+				kind: "txt",
+				label: "纯文本",
+				testId: NEXT_TESTIDS.shelfStoryExportTxtPrefix,
+			},
+			{
+				kind: "wiki-zip",
+				label: "Obsidian 百科",
+				testId: NEXT_TESTIDS.shelfStoryExportWikiZipPrefix,
+			},
+			{
+				kind: "epub",
+				label: "电子书",
+				testId: NEXT_TESTIDS.shelfStoryExportEpubPrefix,
+			},
+			{
+				kind: "md-zip",
+				label: "图文归档",
+				testId: NEXT_TESTIDS.shelfStoryExportMdZipPrefix,
+			},
+		],
+	},
+	{
+		title: "存档与迁移",
+		items: [
+			{
+				kind: "zip",
+				label: "Dramaticer 故事包",
+				testId: NEXT_TESTIDS.shelfStoryExportZipPrefix,
+			},
+			{
+				kind: "chat",
+				label: "聊天记录",
+				testId: NEXT_TESTIDS.shelfStoryExportChatPrefix,
+			},
+		],
+	},
+	{
+		title: "角色卡导出",
+		items: [
+			{
+				kind: "png",
+				label: "角色卡图",
+				testId: NEXT_TESTIDS.shelfStoryExportPngPrefix,
+			},
+			{
+				kind: "charx",
+				label: "角色卡包",
+				testId: NEXT_TESTIDS.shelfStoryExportCharxPrefix,
+			},
+		],
+	},
+];
 
 export interface NextShelfStoryCardProps {
 	readonly story: StoryView;
@@ -124,7 +212,7 @@ export function NextShelfStoryCard({
 			toast(`已彻底删除「${story.title}」`);
 		});
 
-	const handleExport = (kind: "png" | "charx" | "zip" | "book" | "chat") => {
+	const handleExport = (kind: ShelfExportKind) => {
 		setExportMenuOpen(false);
 		void runAction(async () => {
 			if (kind === "zip") {
@@ -132,10 +220,22 @@ export function NextShelfStoryCard({
 				toast(`已导出故事包「${story.title}.dramaticer.zip」`);
 			} else if (kind === "book") {
 				await exportStoryBookFile(story.id);
-				toast(`已导出成书「${story.title}.md」`);
+				toast(`已导出 Markdown 正文「${story.title}.md」`);
 			} else if (kind === "chat") {
 				await exportStoryChatFile(story.id);
-				toast(`已导出正文「${story.title}.jsonl」`);
+				toast(`已导出聊天记录「${story.title}.jsonl」`);
+			} else if (kind === "txt") {
+				await exportStoryTxtFile(story.id, { fallbackTitle: story.title });
+				toast(`已导出纯文本「${story.title}.txt」`);
+			} else if (kind === "wiki-zip") {
+				await exportStoryWikiZipFile(story.id, { fallbackTitle: story.title });
+				toast(`已导出 Obsidian 百科「${story.title}」`);
+			} else if (kind === "epub") {
+				await exportStoryEpubFile(story.id, { fallbackTitle: story.title });
+				toast(`已导出电子书「${story.title}.epub」`);
+			} else if (kind === "md-zip") {
+				await exportStoryMdZipFile(story.id, { fallbackTitle: story.title });
+				toast(`已导出图文归档「${story.title}」`);
 			} else {
 				await exportStoryCardFile(story.id, kind, {
 					fallbackTitle: story.title,
@@ -311,51 +411,23 @@ export function NextShelfStoryCard({
 									className="next-export-menu"
 									data-testid={`${NEXT_TESTIDS.shelfStoryExportMenuPrefix}${story.id}`}
 								>
-									<button
-										type="button"
-										role="menuitem"
-										className="next-btn next-btn-ghost"
-										data-testid={`${NEXT_TESTIDS.shelfStoryExportPngPrefix}${story.id}`}
-										onClick={() => void handleExport("png")}
-									>
-										导出 .png
-									</button>
-									<button
-										type="button"
-										role="menuitem"
-										className="next-btn next-btn-ghost"
-										data-testid={`${NEXT_TESTIDS.shelfStoryExportCharxPrefix}${story.id}`}
-										onClick={() => void handleExport("charx")}
-									>
-										导出 .charx
-									</button>
-									<button
-										type="button"
-										role="menuitem"
-										className="next-btn next-btn-ghost"
-										data-testid={`${NEXT_TESTIDS.shelfStoryExportZipPrefix}${story.id}`}
-										onClick={() => void handleExport("zip")}
-									>
-										导出 .dramaticer.zip
-									</button>
-									<button
-										type="button"
-										role="menuitem"
-										className="next-btn next-btn-ghost"
-										data-testid={`${NEXT_TESTIDS.shelfStoryExportBookPrefix}${story.id}`}
-										onClick={() => void handleExport("book")}
-									>
-										导出成书
-									</button>
-									<button
-										type="button"
-										role="menuitem"
-										className="next-btn next-btn-ghost"
-										data-testid={`${NEXT_TESTIDS.shelfStoryExportChatPrefix}${story.id}`}
-										onClick={() => void handleExport("chat")}
-									>
-										导出正文
-									</button>
+									{EXPORT_GROUPS.map((group) => (
+										<div key={group.title} className="next-export-group">
+											<span className="next-muted">{group.title}</span>
+											{group.items.map((item) => (
+												<button
+													key={item.kind}
+													type="button"
+													role="menuitem"
+													className="next-btn next-btn-ghost"
+													data-testid={`${item.testId}${story.id}`}
+													onClick={() => void handleExport(item.kind)}
+												>
+													{item.label}
+												</button>
+											))}
+										</div>
+									))}
 								</div>
 							) : null}
 						</div>
