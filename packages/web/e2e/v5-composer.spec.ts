@@ -180,6 +180,40 @@ test.describe("故事页输入台与楼层操作（ui-v2/02）", () => {
 		await expect(branchMenu).toHaveCount(0);
 		expect(await pathNodeCount(page, storyId)).toBe(longPath);
 
+		// 重写原因菜单：末楼「重写 ▾」暴露六个原因，选「别推这条线」后重写请求带 `reason`。
+		const rerollNode = await latestAssistantNodeId(page, storyId);
+		await page.getByTestId(NEXT_TESTIDS.floorRerollBtn).click();
+		const rerollMenu = page.getByTestId(NEXT_TESTIDS.floorRerollMenu);
+		await expect(rerollMenu).toBeVisible();
+		for (const reason of [
+			"not-progressed",
+			"ignored-instruction",
+			"format",
+			"off-character",
+			"too-short",
+			"avoid-line",
+		]) {
+			await expect(
+				page.getByTestId(`${NEXT_TESTIDS.floorRerollOptionPrefix}${reason}`),
+			).toBeVisible();
+		}
+		const rerollRequest = page.waitForRequest(
+			(request) =>
+				/\/api\/nodes\/[^/]+\/regenerate$/.test(request.url()) &&
+				request.method() === "POST",
+		);
+		await page
+			.getByTestId(`${NEXT_TESTIDS.floorRerollOptionPrefix}avoid-line`)
+			.click();
+		const body = (await (await rerollRequest).postDataJSON()) as {
+			readonly reason?: string;
+		};
+		expect(body.reason).toBe("avoid-line");
+		await expect(rerollMenu).toHaveCount(0);
+		await expect
+			.poll(() => latestAssistantNodeId(page, storyId), { timeout: 60_000 })
+			.not.toBe(rerollNode);
+
 		// 撤回：末楼的「撤回本楼」把它从路径上摘掉（原文仍留在分支历史）。
 		const lastNode = await latestAssistantNodeId(page, storyId);
 		await expect(

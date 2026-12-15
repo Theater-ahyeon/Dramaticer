@@ -2,7 +2,12 @@ import type { StoryMetaView, StoryView } from "@dramaticer/protocol";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { api } from "../api";
 import { useOverlay } from "../lib/overlay-stack";
-import { exportStoryCardFile, exportStoryPackFile } from "../lib/story-export";
+import {
+	exportStoryBookFile,
+	exportStoryCardFile,
+	exportStoryChatFile,
+	exportStoryPackFile,
+} from "../lib/story-export";
 import { useToast } from "../lib/toast";
 import { NEXT_TESTIDS } from "./testids";
 
@@ -119,12 +124,18 @@ export function NextShelfStoryCard({
 			toast(`已彻底删除「${story.title}」`);
 		});
 
-	const handleExport = (kind: "png" | "charx" | "zip") => {
+	const handleExport = (kind: "png" | "charx" | "zip" | "book" | "chat") => {
 		setExportMenuOpen(false);
 		void runAction(async () => {
 			if (kind === "zip") {
 				await exportStoryPackFile(story.id, story.title);
 				toast(`已导出故事包「${story.title}.dramaticer.zip」`);
+			} else if (kind === "book") {
+				await exportStoryBookFile(story.id);
+				toast(`已导出成书「${story.title}.md」`);
+			} else if (kind === "chat") {
+				await exportStoryChatFile(story.id);
+				toast(`已导出正文「${story.title}.jsonl」`);
 			} else {
 				await exportStoryCardFile(story.id, kind, {
 					fallbackTitle: story.title,
@@ -326,6 +337,24 @@ export function NextShelfStoryCard({
 										onClick={() => void handleExport("zip")}
 									>
 										导出 .dramaticer.zip
+									</button>
+									<button
+										type="button"
+										role="menuitem"
+										className="next-btn next-btn-ghost"
+										data-testid={`${NEXT_TESTIDS.shelfStoryExportBookPrefix}${story.id}`}
+										onClick={() => void handleExport("book")}
+									>
+										导出成书
+									</button>
+									<button
+										type="button"
+										role="menuitem"
+										className="next-btn next-btn-ghost"
+										data-testid={`${NEXT_TESTIDS.shelfStoryExportChatPrefix}${story.id}`}
+										onClick={() => void handleExport("chat")}
+									>
+										导出正文
 									</button>
 								</div>
 							) : null}

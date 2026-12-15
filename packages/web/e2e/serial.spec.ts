@@ -1,4 +1,6 @@
+import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
+import { NEXT_TESTIDS } from "../src/lib/testids";
 import { expectNoHorizontalOverflow, login } from "./helpers";
 
 const STORY_ID = "e2e-serial";
@@ -46,9 +48,32 @@ test.beforeEach(async ({ page }) => {
 	await login(page);
 });
 
-// 旧「连载」面板拆除后（ui-v2/05），四块派生数据只剩接口；成书导出（`GET /serial/export`）
-// 同样只剩接口，故事页顶栏与「更多」里都没有导出正文的入口。
-// 这里核对接口与成书内容，并把「故事页缺少成书导出入口」记为能力缺口。
+test("书架卡的导出菜单能导出正文与成书", async ({ page }) => {
+	await page.goto("/");
+	const card = page.getByTestId(
+		`${NEXT_TESTIDS.shelfStoryCardPrefix}${STORY_ID}`,
+	);
+	await expect(card).toBeVisible();
+	const exportBtn = page.getByTestId(
+		`${NEXT_TESTIDS.shelfStoryExportBtnPrefix}${STORY_ID}`,
+	);
+	const menu = page.getByTestId(
+		`${NEXT_TESTIDS.shelfStoryExportMenuPrefix}${STORY_ID}`,
+	);
+	await exportBtn.click();
+	await expect(menu).toBeVisible();
+	const book = page.waitForEvent("download");
+	await menu.getByRole("menuitem", { name: "导出成书" }).click();
+	expect((await book).suggestedFilename()).toBe("连载视图.md");
+
+	await exportBtn.click();
+	await expect(menu).toBeVisible();
+	const chat = page.waitForEvent("download");
+	await menu.getByRole("menuitem", { name: "导出正文" }).click();
+	expect((await chat).suggestedFilename()).toMatch(/\.jsonl$/);
+});
+
+// 旧「连载」面板拆除后（ui-v2/05），四块派生数据只剩接口；成书导出走书架卡导出菜单。
 test("连载的四块派生数据读同一份响应，成书导出不含私有路径", async ({
 	page,
 }) => {
@@ -64,17 +89,22 @@ test("连载的四块派生数据读同一份响应，成书导出不含私有�
 	const timeline = serial.timeline.find((entry) => entry.place === "天台");
 	expect(timeline?.storyTime).toBe("第二天清晨");
 
-	// 成书导出走真实接口（`api/memory.ts:92` 的 exportBook 对应同一条路由）。
-	const bookResponse = await page.request.get(
-		`/api/stories/${STORY_ID}/serial/export`,
+	// 成书导出走书架卡导出菜单，下载内容与 `GET /serial/export` 一致。
+	await page.goto("/");
+	const exportBtn = page.getByTestId(
+		`${NEXT_TESTIDS.shelfStoryExportBtnPrefix}${STORY_ID}`,
 	);
-	expect(bookResponse.ok()).toBeTruthy();
-	const book = (await bookResponse.json()) as {
-		readonly fileName: string;
-		readonly markdown: string;
-	};
-	expect(book.fileName).toBe("连载视图.md");
-	const markdown = book.markdown;
+	await exportBtn.click();
+	const download = page.waitForEvent("download");
+	await page
+		.getByTestId(`${NEXT_TESTIDS.shelfStoryExportMenuPrefix}${STORY_ID}`)
+		.getByRole("menuitem", { name: "导出成书" })
+		.click();
+	const file = await download;
+	expect(file.suggestedFilename()).toBe("连载视图.md");
+	const path = await file.path();
+	expect(path).not.toBeNull();
+	const markdown = await readFile(path as string, "utf8");
 	expect(markdown).toContain("# 连载视图");
 	expect(markdown).toContain("## 第 1 章");
 	expect(markdown).toContain("门厅里只剩一盏灯。");

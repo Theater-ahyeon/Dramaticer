@@ -2,6 +2,16 @@ import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 import { NEXT_TESTIDS } from "../src/lib/testids";
 import { expectNoHorizontalOverflow, login } from "./helpers";
+import { createWorldsmithDiagProbe } from "./worldsmith-diag";
+
+let diagDump: ((testName: string) => Promise<string | null>) | null = null;
+
+test.afterEach(async ({ page: _page }, testInfo) => {
+	if (testInfo.status === "passed" || diagDump === null) return;
+	const file = await diagDump(testInfo.title);
+	if (file !== null) console.log(`worldsmith 失败现场：${file}`);
+	diagDump = null;
+});
 
 const SKILL_WRITER = [
 	"---",
@@ -28,6 +38,7 @@ const SKILL_CUSTOM = [
 test("从书架进入创世工坊共创、导入 SKILL.md、导出故事包并定稿游玩", async ({
 	page,
 }) => {
+	diagDump = createWorldsmithDiagProbe(page).dump;
 	await login(page);
 	await page.goto("/");
 	const studioLink = page.getByTestId(NEXT_TESTIDS.shelfWorldsmithLink);
@@ -36,8 +47,12 @@ test("从书架进入创世工坊共创、导入 SKILL.md、导出故事包并�
 
 	await expect(page).toHaveURL(/\/worldsmith\/.+/);
 	await expect(page.getByTestId(NEXT_TESTIDS.worldsmithView)).toBeVisible();
-	// 若复用前序用例残留会话（已定稿），新建独立构思会话
+	// 若复用前序用例残留会话（已定稿），新建独立构思会话。
+	// `createSession` 先建会话再 `navigate`，路由参数变化会重挂载视图并清空输入；
+	// 必须等 URL 切到新会话再填，否则填进去的内容会被这次重挂载丢掉。
+	const urlBeforeNew = page.url();
 	await page.getByTestId(NEXT_TESTIDS.worldsmithNewBtn).click();
+	await expect.poll(() => page.url()).not.toBe(urlBeforeNew);
 	await expectNoHorizontalOverflow(page);
 
 	const input = page.getByTestId(NEXT_TESTIDS.worldsmithComposerInput);

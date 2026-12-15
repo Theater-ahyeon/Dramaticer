@@ -375,6 +375,8 @@ export const NEXT_TESTIDS = Object.freeze({
 	shelfStoryExportPngPrefix: "next-shelf-story-export-png-",
 	shelfStoryExportCharxPrefix: "next-shelf-story-export-charx-",
 	shelfStoryExportZipPrefix: "next-shelf-story-export-zip-",
+	shelfStoryExportBookPrefix: "next-shelf-story-export-book-",
+	shelfStoryExportChatPrefix: "next-shelf-story-export-chat-",
 	lanCard: "next-settings-lan-card",
 	lanStatusBadge: "next-lan-status-badge",
 	lanToggleBtn: "next-lan-toggle-btn",
