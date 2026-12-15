@@ -2862,3 +2862,12 @@
 - **依据**：ADR-0181 冻结七域映射，ADR-0182 规定 `CoreDb` 组合根，ADR-0190 要求分阶段验收；用户指定的 K1-A 明确要求先门面化。
 - **影响**：G1 继续禁止新增文件级环、层序反向与 Store 对 L2/L3 反引；差分测试比较旧槽位路径与门面路径的结果及全表副作用。
 - **同步**：更新架构 §1.1 归属表与 `scripts/check-invariants.mjs` 的合并组检查。
+
+## ADR-0192 QuickJS-WASM + re2js 取代 st-ejs 热子进程隔离（2026-12-14）
+
+- **背景**：ADR-0178 D12 要求 `st-ejs` 升级为每活跃故事常驻热子进程，采用 `--permission`、`env:{}`、64MB 内存、60s 空闲回收、越权与超时回收、I17 回合内预算对比 5s 显示硬上限，并在启动时探测 `process.permission`，不可用则 fail-closed；该方案已在 `ecc04561`（2026-12-11，合并于 `a9e023a4`）落地。
+- **决定**：`031f83d8`（2026-12-13）以 QuickJS-WASM + re2js 正式取代 D12 的 `--permission` 热子进程。`st-ejs` 隔离改为进程内 QuickJS 上下文，`st-ejs/sandbox-worker.ts` 与 `st-helper-host/` 一并删除；D12 的「启动探测 fail-closed」由 QuickJS 上下文零 Node API 承担，「60s 空闲回收」不再需要子进程池。
+- **兼容字段**：`sandbox.ts` 保留的 `idleMs` 与 `maxIdleWorkers` 只是兼容字段，WASM 沙箱无子进程、不做空闲回收；`DEFAULT_SANDBOX_IDLE_MS` 保留为历史常量，不再驱动行为。
+- **依据**：`packages/st-compat/src/runtime/quickjs-sandbox.ts:31-32` 固定默认 `200_000` ticks 与 `500ms` 超时，`:98` 提供 `memoryLimitBytes`，`:27` 与 `:330-334` 将内存上限钳制到 32MiB，`:162` 判定 OOM，`:225-245` 分类超时、ticks、OOM 与栈错误；`packages/st-compat/src/st-ejs/sandbox.ts:40-43` 定义 5s 沙箱预算、2s 回合钩子预算、历史 60s 空闲常量与 8MiB 响应上限，`:66-69` 明确两个兼容字段无子进程语义。`031f83d8` 的删除清单包括 `st-ejs/sandbox-worker.ts`、`st-helper-host/` 全部文件及旧 AST 子集测试。
+- **影响**：安全边界由 QuickJS 上下文与 ticks、超时、内存上限承担；不再有子进程权限模型；后续 EJS 隔离改动以 QuickJS 方案为准。
+- **同步**：只读核对 `docs/synthesis/02_architecture_v2_spec.md`，未发现仍描述 D12 `--permission` 热子进程的内容，无需修改；`docs/dev/HANDOFF.md` 不动。
