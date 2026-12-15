@@ -212,7 +212,11 @@ export const NextTopbarCacheSlot = memo(function NextTopbarCacheSlot({
 				<span data-testid={NEXT_TESTIDS.topbarCacheSavingsBadge}>
 					{savings.headline}
 				</span>
-				<span className="next-muted" style={{ marginLeft: "4px" }}>
+				<span
+					className="next-muted next-cache-summary"
+					title={summaryText}
+					style={{ marginLeft: "4px" }}
+				>
 					{summaryText}
 				</span>
 				<span
@@ -253,6 +257,8 @@ export const NextTopbarCacheSlot = memo(function NextTopbarCacheSlot({
 			) : null}
 			<span
 				data-testid={NEXT_TESTIDS.topbarCacheSavingsBadge}
+				className="next-cache-savings"
+				title={savings.headline}
 				style={{ color: "var(--ok)", fontWeight: 600 }}
 			>
 				{savings.headline}
@@ -270,7 +276,9 @@ export const NextTopbarCacheSlot = memo(function NextTopbarCacheSlot({
 			>
 				{bp.label}
 			</span>
-			<span className="next-muted">{summaryText}</span>
+			<span className="next-muted next-cache-summary" title={summaryText}>
+				{summaryText}
+			</span>
 		</span>
 	);
 });

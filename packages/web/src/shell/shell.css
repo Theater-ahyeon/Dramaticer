@@ -1372,3 +1372,26 @@ html.kbd-open .next-nav {
 	color: var(--bad);
 	font-size: var(--t-sm);
 }
+
+/*
+ * 顶栏 KV-Cache 徽章：数值随回合变化会让两个文本单元格改宽，把右侧徽章推移，
+ * 触发 CLS 门禁（w2-next-shell 要求 0）。按桌面实际文案的最宽值预留固定宽度，
+ * 超出部分省略，完整文案仍在 title 与无障碍文本里。
+ */
+.next-cache-savings {
+	display: inline-block;
+	width: 11.5em;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	flex: 0 0 auto;
+}
+
+.next-cache-summary {
+	display: inline-block;
+	width: 8.5em;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	flex: 0 0 auto;
+}
