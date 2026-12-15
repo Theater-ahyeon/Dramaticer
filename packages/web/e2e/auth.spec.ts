@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { NEXT_TESTIDS } from "../src/lib/testids";
 import { PASSWORD, login } from "./helpers";
 
 test("未登录访问故事被拒绝，密码错误有提示，正确密码进入故事列表", async ({
@@ -15,5 +16,5 @@ test("未登录访问故事被拒绝，密码错误有提示，正确密码进�
 	await page.getByLabel("访问密码").fill(PASSWORD);
 	await page.getByRole("button", { name: "登录" }).click();
 	await page.waitForURL("**/");
-	await expect(page.locator('[data-view="library"]')).toBeVisible();
+	await expect(page.getByTestId(NEXT_TESTIDS.shelfView)).toBeVisible();
 });

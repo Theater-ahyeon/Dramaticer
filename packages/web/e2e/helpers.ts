@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { type Page, expect } from "@playwright/test";
+import { NEXT_TESTIDS } from "../src/lib/testids";
 
 export const PASSWORD = "e2e-password";
 export const DB_PATH = join(
@@ -77,12 +78,12 @@ export async function sendTurn(
 	text: string,
 ): Promise<void> {
 	const before = await pathNodeCount(page, storyId);
-	await page.locator(".say textarea").fill(text);
-	await page.getByRole("button", { name: "发送" }).click();
+	await page.getByTestId(NEXT_TESTIDS.composerTextarea).fill(text);
+	await page.getByTestId(NEXT_TESTIDS.composerSendBtn).click();
 	await expect
 		.poll(() => pathNodeCount(page, storyId), { timeout: 30_000 })
 		.toBeGreaterThan(before + 1);
-	await expect(page.getByRole("button", { name: "停下" })).toHaveCount(0, {
+	await expect(page.getByTestId(NEXT_TESTIDS.composerStopBtn)).toHaveCount(0, {
 		timeout: 30_000,
 	});
 }
