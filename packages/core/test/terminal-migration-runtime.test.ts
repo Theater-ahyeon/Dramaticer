@@ -7,6 +7,7 @@ import {
 	readFileSync,
 	readdirSync,
 	rmSync,
+	symlinkSync,
 	truncateSync,
 	writeFileSync,
 } from "node:fs";
@@ -502,6 +503,112 @@ describe("输出数据库路径保护", () => {
 		).toThrow(/输出数据库.*媒体目录/);
 		expect(existsSync(outputDir)).toBe(false);
 		expect(existsSync(externalMedia)).toBe(false);
+		expect(fileSha256(source)).toBe(sourceHash);
+	});
+});
+
+describe("目标媒体路径边界", () => {
+	it("有源媒体时拒绝输出库位于显式目标媒体目录内", () => {
+		const sourceDir = tempDir();
+		const source = join(sourceDir, "legacy.sqlite");
+		const sourceImages = join(sourceDir, "images");
+		generateLegacyDatabase(source, 109, sourceImages);
+		const sourceHash = fileSha256(source);
+		const sourceFiles = mediaSnapshot(sourceImages);
+		const outputParent = join(tempDir(), "new");
+		const outputMedia = join(outputParent, "media");
+
+		expect(() =>
+			runMigrationCli(source, join(outputMedia, "new.db"), [
+				"--media-dir",
+				outputMedia,
+			]),
+		).toThrow(/输出数据库.*媒体目录/);
+		expect(existsSync(outputParent)).toBe(false);
+		expect(fileSha256(source)).toBe(sourceHash);
+		expect(mediaSnapshot(sourceImages)).toEqual(sourceFiles);
+	});
+
+	it("无源媒体时拒绝输出库位于显式目标媒体目录内", () => {
+		const sourceDir = tempDir();
+		const source = join(sourceDir, "legacy.sqlite");
+		generateLegacyDatabase(source, 1, join(sourceDir, "unused"));
+		const outputParent = join(tempDir(), "new");
+		const outputMedia = join(outputParent, "media");
+
+		expect(() =>
+			runMigrationCli(source, join(outputMedia, "new.db"), [
+				"--media-dir",
+				outputMedia,
+			]),
+		).toThrow(/输出数据库.*媒体目录/);
+		expect(existsSync(outputParent)).toBe(false);
+	});
+
+	it("Windows 大小写同路径不能绕过显式目标媒体校验", () => {
+		const sourceDir = tempDir();
+		const source = join(sourceDir, "legacy.sqlite");
+		generateLegacyDatabase(source, 1, join(sourceDir, "unused"));
+		const imagesParent = join(tempDir(), "images-case");
+		expect(() =>
+			runMigrationCli(source, join(imagesParent, "images"), [
+				"--media-dir",
+				join(imagesParent, "Images"),
+			]),
+		).toThrow(/输出数据库.*媒体目录/);
+		expect(existsSync(imagesParent)).toBe(false);
+
+		const mediaParent = join(tempDir(), "media-case");
+		expect(() =>
+			runMigrationCli(source, join(mediaParent, "media"), [
+				"--media-dir",
+				join(mediaParent, "Media"),
+			]),
+		).toThrow(/输出数据库.*媒体目录/);
+		expect(existsSync(mediaParent)).toBe(false);
+	});
+
+	it("Windows 大小写包含不能绕过源媒体树保护", () => {
+		const sourceDir = tempDir();
+		const source = join(sourceDir, "legacy.sqlite");
+		const sourceImages = join(sourceDir, "Images");
+		generateLegacyDatabase(source, 109, sourceImages);
+		const sourceHash = fileSha256(source);
+		const before = readdirSync(sourceImages, { recursive: true }).sort();
+
+		expect(() =>
+			runMigrationCli(source, join(sourceDir, "images", "sub", "new.db"), [
+				"--media-dir",
+				join(tempDir(), "external-media"),
+			]),
+		).toThrow(/输出数据库.*源媒体目录/);
+		expect(readdirSync(sourceImages, { recursive: true }).sort()).toEqual(
+			before,
+		);
+		expect(fileSha256(source)).toBe(sourceHash);
+	});
+
+	it("目录联接别名不能绕过源媒体树保护", () => {
+		const sourceDir = tempDir();
+		const source = join(sourceDir, "legacy.sqlite");
+		const sourceImages = join(sourceDir, "images");
+		generateLegacyDatabase(source, 109, sourceImages);
+		const sourceHash = fileSha256(source);
+		const before = readdirSync(sourceImages, { recursive: true }).sort();
+		const alias = join(sourceDir, "media-alias");
+		symlinkSync(sourceImages, alias, "junction");
+
+		expect(() =>
+			runMigrationCli(source, join(alias, "sub", "new.db"), [
+				"--source-media-dir",
+				alias,
+				"--media-dir",
+				join(tempDir(), "external-media"),
+			]),
+		).toThrow(/输出数据库.*源媒体目录/);
+		expect(readdirSync(sourceImages, { recursive: true }).sort()).toEqual(
+			before,
+		);
 		expect(fileSha256(source)).toBe(sourceHash);
 	});
 });

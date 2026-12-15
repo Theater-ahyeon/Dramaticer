@@ -85,6 +85,9 @@ jobs:
             updater_flag="--updater"
           fi
           node scripts/package-desktop.mjs --installer $updater_flag --targets "${{ matrix.targets }}" --skip-build
+      - name: Package Windows Portable Archive
+        if: matrix.os == 'windows-latest'
+        run: node scripts/package-release.mjs --skip-build
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}

@@ -200,7 +200,7 @@ export function prepareMigratedRestoreFile(
 	}
 	if (initial.schemaVersion > 1) {
 		throw new Error(
-			`备份 schema 版本 ${initial.schemaVersion} 需要使用 scripts/migrate-legacy-v109.ts 离线迁移`,
+			`检测到旧版数据库 v${initial.schemaVersion}（备份文件），请使用包内 migrate-legacy 启动器或 node --experimental-strip-types --experimental-transform-types --import ./scripts/ts-loader.mjs scripts/migrate-legacy-v109.ts 离线迁移；输出必须是尚不存在的新文件，迁移后用新库启动`,
 		);
 	}
 	copyFileSync(sourcePath, stagedDestPath);

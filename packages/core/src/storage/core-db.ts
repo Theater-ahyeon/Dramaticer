@@ -146,11 +146,10 @@ export class CoreDb {
 		const fileBacked = isFileBackedDatabasePath(path);
 		const db = openSqliteDatabase(path);
 		try {
-			configureSqliteConnection(db, fileBacked);
 			const version = Number(db.pragma("user_version", { simple: true }) ?? 0);
 			if (version > CORE_SCHEMA_VERSION && version <= LEGACY_SCHEMA_VERSION) {
 				throw new Error(
-					`检测到旧版数据库 v${version}，请使用 scripts/migrate-legacy-v109.ts 迁移后打开`,
+					`检测到旧版数据库 v${version}，请使用包内 migrate-legacy 启动器或 node --experimental-strip-types --experimental-transform-types --import ./scripts/ts-loader.mjs scripts/migrate-legacy-v109.ts 迁移；输出必须是尚不存在的新文件，迁移后用新库启动`,
 				);
 			}
 			if (version > CORE_SCHEMA_VERSION) {
@@ -158,6 +157,7 @@ export class CoreDb {
 					`数据库 schema 版本 ${version} 高于当前代码支持的版本 ${CORE_SCHEMA_VERSION}`,
 				);
 			}
+			configureSqliteConnection(db, fileBacked);
 			const vec0Available = tryLoadSqliteVec(db);
 			if (version === 0) {
 				applyMigrations(

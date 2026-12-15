@@ -64,7 +64,7 @@ export function applyMigrations(
 	if (current === CORE_SCHEMA_VERSION) return;
 	if (current !== 0) {
 		throw new Error(
-			`检测到旧版数据库 v${current}，请使用 scripts/migrate-legacy-v109.ts 迁移后打开`,
+			`检测到旧版数据库 v${current}，请使用包内 migrate-legacy 启动器或 node --experimental-strip-types --experimental-transform-types --import ./scripts/ts-loader.mjs scripts/migrate-legacy-v109.ts 迁移；输出必须是尚不存在的新文件，迁移后用新库启动`,
 		);
 	}
 	db.pragma("auto_vacuum = INCREMENTAL");

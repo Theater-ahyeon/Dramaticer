@@ -89,7 +89,6 @@ function createMigratedDatabaseAt(targetVersion: 103 | 104): string {
 	}
 	migrateLegacyDatabase(inputPath, path, {
 		mediaDir: join(directory, "media"),
-		sourceMediaDir: join(directory, "legacy-media"),
 	});
 	return path;
 }

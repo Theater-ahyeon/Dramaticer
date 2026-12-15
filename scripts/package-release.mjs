@@ -9,6 +9,7 @@ import {
 	readAppVersion,
 	repoRoot,
 	stageRuntime,
+	writeMigrationLaunchers,
 	writeSha256File,
 } from "./stage-runtime.mjs";
 
@@ -34,6 +35,7 @@ stageRuntime({
 });
 
 mkdirSync(join(bundleDir, "data"), { recursive: true });
+writeMigrationLaunchers(bundleDir);
 
 if (process.platform === "win32") {
 	console.log("[2/4] 编译内置 Win32 托盘与 Job Object 启动器 (Dramaticer.exe)...");
@@ -103,6 +105,8 @@ const startPs1 = [
 ].join("\n");
 writeFileSync(join(bundleDir, "start.ps1"), startPs1, "utf8");
 
+const migrationLauncher =
+	process.platform === "win32" ? "migrate-legacy.bat" : "migrate-legacy.sh";
 const quickReadme = [
 	`# Dramaticer v${version} 绿色便携版`,
 	"",
@@ -112,6 +116,11 @@ const quickReadme = [
 	"3. 首次运行若出现 Windows SmartScreen 蓝色提示（开源未签名构建），点击「更多信息」→「仍要运行」即可。",
 	"4. 首次打开后在网页「设置 · 模型与渠道」填入模型 API Key 即可开玩，所有故事数据与密钥均保存在同级 `data/` 目录中。",
 	"5. 退出请在右下角托盘图标右键点击「退出 Dramaticer」；即使异常强退，Windows Job Object 也会自动终止后台 Node 进程，不会锁坏数据库。",
+	"",
+	"## 旧版本存档升级",
+	"1. 先关闭程序，完整备份同级 `data/` 文件夹。",
+	`2. 在包目录打开命令提示符，运行 \`${migrationLauncher} --input data/dramaticer.db --output data/dramaticer-new.db\`；输出必须是尚不存在的新文件。`,
+	"3. 迁移成功后，将新库改名为 `dramaticer.db`，旧库保留为备份，再重新启动程序。",
 	"",
 ].join("\r\n");
 writeFileSync(join(bundleDir, "使用说明.txt"), quickReadme, "utf8");

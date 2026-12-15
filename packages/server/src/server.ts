@@ -148,27 +148,16 @@ export async function startServer(
 		path.join(path.dirname(options.dbPath), "images");
 	const sandboxAssetsDir = options.mediaDir ?? imagesMediaDir;
 	const bootNonce = randomBytes(16).toString("hex");
-	const [imagesConfig, { loadConfig, initialConfig }, vendorUrls] =
-		await Promise.all([
-			images === null
-				? Promise.resolve(emptyImagesConfig())
-				: loadImagesConfig(images.path, imagesEnv),
-			loadInitialChannelsState(channels, channelsEnv, log),
-			ensureVendorSandboxAssets(
-				sandboxAssetsDir,
-				bootNonce,
-				readStVendorAssets(),
-			),
-			AssistantDocsIndex.validateRoot(docsRoot),
-		]);
+	const [imagesConfig, { loadConfig, initialConfig }] = await Promise.all([
+		images === null
+			? Promise.resolve(emptyImagesConfig())
+			: loadImagesConfig(images.path, imagesEnv),
+		loadInitialChannelsState(channels, channelsEnv, log),
+		AssistantDocsIndex.validateRoot(docsRoot),
+	]);
 	const baseExtensions = withCanonHostExtensions(
 		options.extensions ?? createStCompatHostExtensions(),
 	);
-	const sandboxAssets: SandboxAssetsContext = {
-		dir: sandboxAssetsDir,
-		bootNonce,
-		vendorUrls,
-	};
 	const maintenanceState = createMaintenanceState();
 	const embeddingDimensions =
 		initialConfig?.embeddings.get("default")?.dimensions;
@@ -176,6 +165,16 @@ export async function startServer(
 		mediaDir: imagesMediaDir,
 		...(embeddingDimensions === undefined ? {} : { embeddingDimensions }),
 	});
+	const vendorUrls = await ensureVendorSandboxAssets(
+		sandboxAssetsDir,
+		bootNonce,
+		readStVendorAssets(),
+	);
+	const sandboxAssets: SandboxAssetsContext = {
+		dir: sandboxAssetsDir,
+		bootNonce,
+		vendorUrls,
+	};
 	const mediaPorts = createMcpMediaPorts({
 		store,
 		policy: resolveMcpPolicy({ serverHost: options.host, env: process.env }),

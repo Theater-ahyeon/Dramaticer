@@ -26,6 +26,7 @@ export const RUNTIME_PACKAGES = [
 	"protocol",
 	"canon",
 	"visual-stage",
+	"media-runtime",
 	"st-compat",
 	"server",
 ];
@@ -312,6 +313,37 @@ export function maybeSignExecutable(exePath) {
 	return true;
 }
 
+export function writeMigrationLaunchers(bundleDir) {
+	if (process.platform === "win32") {
+		writeFileSync(
+			join(bundleDir, "migrate-legacy.bat"),
+			[
+				"@echo off",
+				"chcp 65001 >nul",
+				"setlocal",
+				'cd /d "%~dp0"',
+				'".\\runtime\\node.exe" --experimental-strip-types --experimental-transform-types --import ./runtime/scripts/ts-loader.mjs ./runtime/scripts/migrate-legacy-v109.ts %*',
+				"exit /b %errorlevel%",
+				"",
+			].join("\r\n"),
+			"utf8",
+		);
+		return;
+	}
+	writeFileSync(
+		join(bundleDir, "migrate-legacy.sh"),
+		[
+			"#!/bin/sh",
+			"set -eu",
+			'SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)',
+			'cd "$SCRIPT_DIR"',
+			'exec ./runtime/node --experimental-strip-types --experimental-transform-types --import ./runtime/scripts/ts-loader.mjs ./runtime/scripts/migrate-legacy-v109.ts "$@"',
+			"",
+		].join("\n"),
+		{ encoding: "utf8", mode: 0o755 },
+	);
+}
+
 /**
  * 装配完整、自包含、零符号链接的扁平生产运行时目录（默认含内置 node 可执行文件）。
  */
@@ -340,7 +372,7 @@ export function stageRuntime(options) {
 	);
 	console.log(`  已收集 ${pkgCount} 个顶层生产依赖包`);
 
-	console.log("[runtime 3/4] 装配 6 个 @dramaticer/* 运行时包（零重复复制）、前端与文档...");
+	console.log(`[runtime 3/4] 装配 ${RUNTIME_PACKAGES.length} 个 @dramaticer/* 运行时包（零重复复制）、前端与文档...`);
 	// 仅将被 import 的库包放入 node_modules/@dramaticer/*；server 作为入口直接放 packages/server/ 避免重复打包。
 	for (const name of RUNTIME_PACKAGES) {
 		if (name === "server") continue;
@@ -350,6 +382,23 @@ export function stageRuntime(options) {
 		);
 	}
 	copyWorkspacePackageClean("server", join(targetDir, "packages", "server"));
+	mkdirSync(join(targetDir, "scripts"), { recursive: true });
+	for (const file of ["migrate-legacy-v109.ts", "ts-loader.mjs"]) {
+		cpSync(join(repoRoot, "scripts", file), join(targetDir, "scripts", file), {
+			dereference: true,
+		});
+	}
+	cpSync(
+		join(repoRoot, "scripts", "legacy-v109"),
+		join(targetDir, "scripts", "legacy-v109"),
+		{ recursive: true, dereference: true },
+	);
+	mkdirSync(join(targetDir, "packages", "core"), { recursive: true });
+	cpSync(
+		join(repoRoot, "packages", "core", "src"),
+		join(targetDir, "packages", "core", "src"),
+		{ recursive: true, dereference: true },
+	);
 	// 兼容旧 CLI 路径 `node packages/st-compat/dist/cli.js`，直接转发到单份 node_modules/@dramaticer/st-compat，不再整包复制第二份。
 	const stCompatStubDir = join(targetDir, "packages", "st-compat", "dist");
 	mkdirSync(stCompatStubDir, { recursive: true });
@@ -399,6 +448,8 @@ export function stageRuntime(options) {
 		scripts: {
 			start: "node packages/server/dist/cli.js",
 			dramaticer: "node packages/st-compat/dist/cli.js",
+			"migrate-legacy":
+				"node --experimental-strip-types --experimental-transform-types --import ./scripts/ts-loader.mjs scripts/migrate-legacy-v109.ts",
 		},
 	};
 	writeFileSync(

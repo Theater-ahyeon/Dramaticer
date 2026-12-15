@@ -73,22 +73,36 @@ function columnRows(db: Database, table: string): ColumnRow[] {
 }
 
 function sameFile(left: string, right: string): boolean {
-	if (!existsSync(left) || !existsSync(right)) return resolve(left) === resolve(right);
+	if (!existsSync(left) || !existsSync(right)) return isSamePath(left, right);
 	const leftStat = statSync(left);
 	const rightStat = statSync(right);
 	return (
-		resolve(left) === resolve(right) ||
+		isSamePath(left, right) ||
 		(leftStat.dev === rightStat.dev && leftStat.ino === rightStat.ino)
 	);
 }
 
-function canonicalDirectoryPath(path: string): string {
-	const absolute = resolve(path);
-	if (existsSync(absolute)) return realpathSync(absolute);
-	const parent = dirname(absolute);
-	return existsSync(parent)
-		? join(realpathSync(parent), basename(absolute))
-		: absolute;
+function canonicalPath(path: string): string {
+	let current = resolve(path);
+	const suffix: string[] = [];
+	while (!existsSync(current)) {
+		const parent = dirname(current);
+		if (parent === current) break;
+		suffix.unshift(basename(current));
+		current = parent;
+	}
+	const resolved = existsSync(current) ? realpathSync(current) : current;
+	const canonical = suffix.length > 0 ? join(resolved, ...suffix) : resolved;
+	return process.platform === "win32" ? canonical.toLowerCase() : canonical;
+}
+
+function isSamePath(left: string, right: string): boolean {
+	return canonicalPath(left) === canonicalPath(right);
+}
+
+function isPathWithin(path: string, directory: string): boolean {
+	const value = relative(canonicalPath(directory), canonicalPath(path));
+	return value === "" || (!isAbsolute(value) && value !== ".." && !value.startsWith(`..${sep}`));
 }
 
 function resolveSourceMediaDir(
@@ -350,24 +364,18 @@ export function migrateLegacyDatabase(
 	const targetMediaDir = options.mediaDir === undefined ? join(directory, "images") : resolve(options.mediaDir);
 	const hasSourceMedia = sourceMediaDir !== null;
 	const outputPath = resolve(output);
-	if (resolve(targetMediaDir) === outputPath || resolve(directory, "images") === outputPath) {
-		throw new Error("输出数据库不能与输出媒体目录同路径");
+	if (isSamePath(join(directory, "images"), outputPath) || isPathWithin(outputPath, targetMediaDir)) {
+		throw new Error("输出数据库不能与输出媒体目录同路径或位于其内");
 	}
-	if (sourceMediaDir !== null) {
-		const outputRelativeToSource = relative(canonicalDirectoryPath(sourceMediaDir), canonicalDirectoryPath(outputPath));
-		if (outputRelativeToSource === "" || (!isAbsolute(outputRelativeToSource) && outputRelativeToSource !== ".." && !outputRelativeToSource.startsWith(`..${sep}`))) {
-			throw new Error("输出数据库不能位于源媒体目录内");
-		}
+	if (sourceMediaDir !== null && isPathWithin(outputPath, sourceMediaDir)) {
+		throw new Error("输出数据库不能位于源媒体目录内");
 	}
 	let mediaAlreadyInPlace = false;
 	if (sourceMediaDir !== null) {
-		const sourceMediaPath = canonicalDirectoryPath(sourceMediaDir);
-		const targetMediaPath = canonicalDirectoryPath(targetMediaDir);
-		const targetRelativeToSource = relative(sourceMediaPath, targetMediaPath);
-		if (targetRelativeToSource === "") {
+		if (isSamePath(targetMediaDir, sourceMediaDir)) {
 			mediaAlreadyInPlace = true;
 		} else {
-			if (!isAbsolute(targetRelativeToSource) && targetRelativeToSource !== ".." && !targetRelativeToSource.startsWith(`..${sep}`)) {
+			if (isPathWithin(targetMediaDir, sourceMediaDir)) {
 				throw new Error("目标媒体目录不能位于源媒体目录内，请换到空目录");
 			}
 			if (existsSync(targetMediaDir)) {

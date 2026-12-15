@@ -108,6 +108,13 @@ public final class EngineManager {
         });
     }
 
+    private String legacyMigrationFailure(String detail) {
+        if (detail != null && detail.contains("检测到旧版数据库")) {
+            return "检测到旧版数据库。当前应用无法在设备内迁移，需要在电脑端使用桌面版或绿色便携版的迁移入口处理。";
+        }
+        return null;
+    }
+
     public void ensureStarted(Context appContext) {
         synchronized (lock) {
             if (state == State.RUNNING && isProcessAlive(childProcess) && runningUrl != null) {
@@ -380,10 +387,13 @@ public final class EngineManager {
                             synchronized (stderrTail) {
                                 errText = stderrTail.toString().trim();
                             }
+                            String legacyFailure = legacyMigrationFailure(errText);
                             updateState(
                                     State.FAILED,
-                                    "本地引擎已意外中止（退出码 " + exitCode + "）"
-                                            + (errText.isEmpty() ? "" : "\n" + errText),
+                                    legacyFailure != null
+                                            ? legacyFailure
+                                            : "本地引擎已意外中止（退出码 " + exitCode + "）"
+                                                    + (errText.isEmpty() ? "" : "\n" + errText),
                                     null);
                         }
                     }
@@ -395,7 +405,8 @@ public final class EngineManager {
             watcher.start();
         } catch (Exception e) {
             Log.e(TAG, "启动 Dramaticer 本地引擎失败", e);
-            updateState(State.FAILED, "启动失败：" + e.getMessage(), null);
+            String legacyFailure = legacyMigrationFailure(e.getMessage());
+            updateState(State.FAILED, legacyFailure != null ? legacyFailure : "启动失败：" + e.getMessage(), null);
         }
     }
 

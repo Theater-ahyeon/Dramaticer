@@ -1,4 +1,5 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
@@ -348,7 +349,13 @@ describe("CoreDb and synchronous UnitOfWork", () => {
 		const legacy = new Database(legacyPath);
 		legacy.pragma("user_version = 109");
 		legacy.close();
+		const legacyHash = createHash("sha256")
+			.update(readFileSync(legacyPath))
+			.digest("hex");
 		expect(() => CoreDb.open(legacyPath)).toThrow("migrate-legacy-v109.ts");
+		expect(
+			createHash("sha256").update(readFileSync(legacyPath)).digest("hex"),
+		).toBe(legacyHash);
 		const reopened = new Database(legacyPath);
 		expect(reopened.pragma("user_version", { simple: true })).toBe(109);
 		reopened.pragma("user_version = 110");

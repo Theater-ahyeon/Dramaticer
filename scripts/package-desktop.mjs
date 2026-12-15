@@ -20,6 +20,7 @@ import {
 	readAppVersion,
 	repoRoot,
 	stageRuntime,
+	writeMigrationLaunchers,
 	writeSha256File,
 } from "./stage-runtime.mjs";
 
@@ -350,7 +351,10 @@ maybeSignExecutable(targetExePath);
 mkdirSync(join(bundleDir, "data"), { recursive: true });
 // 数据目录以可执行文件为基准，供 sidecar.rs 的便携模式检测使用。
 writeFileSync(join(bundleDir, "portable.flag"), "", "utf8");
+writeMigrationLaunchers(bundleDir);
 
+const migrationLauncher =
+	process.platform === "win32" ? "migrate-legacy.bat" : "migrate-legacy.sh";
 const quickReadme = [
 	`# Dramaticer v${version} 桌面版（WebView）`,
 	"",
@@ -361,6 +365,11 @@ const quickReadme = [
 	"4. 首次打开后按引导在「设置 · 模型与渠道」填写模型 API Key 即可开玩；全部故事数据库与配置均保存在同级 `data/` 目录内（绿色便携，不写注册表）。",
 	"5. 局域网手机/平板联机：在「设置 · 局域网联机」一键开启并生成一次性配对码，手机输入配对码或连接地址即可登录（默认关闭，仅监听本机回环）。",
 	"6. 关闭窗口或右键系统托盘选择「退出 Dramaticer」即可安全退出；即使任务管理器强杀，Windows Job Object 也会自动终止内置 Node 服务，不会锁坏数据库。",
+	"",
+	"## 旧版本存档升级",
+	"1. 先关闭程序，完整备份同级 `data/` 文件夹。",
+	`2. 在包目录打开命令提示符，运行 \`${migrationLauncher} --input data/dramaticer.db --output data/dramaticer-new.db\`；输出必须是尚不存在的新文件。`,
+	"3. 迁移成功后，将新库改名为 `dramaticer.db`，旧库保留为备份，再重新启动程序。",
 	"",
 ].join("\r\n");
 writeFileSync(join(bundleDir, "使用说明.txt"), quickReadme, "utf8");
