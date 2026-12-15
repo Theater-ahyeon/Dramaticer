@@ -84,11 +84,17 @@ interface FakeWriter {
 		streams: number;
 		completes: number;
 		requests: LlmRequest[];
+		streamRequests: LlmRequest[];
 	};
 }
 
 function fakeWriter(): FakeWriter {
-	const stats = { streams: 0, completes: 0, requests: [] as LlmRequest[] };
+	const stats = {
+		streams: 0,
+		completes: 0,
+		requests: [] as LlmRequest[],
+		streamRequests: [] as LlmRequest[],
+	};
 	return {
 		stats,
 		client: {
@@ -111,6 +117,7 @@ function fakeWriter(): FakeWriter {
 			stream(request, _options?: LlmCallOptions) {
 				stats.streams += 1;
 				stats.requests.push(request);
+				stats.streamRequests.push(request);
 				const content = joined(request);
 				const round = roundOf(request);
 				if (content.includes("交稿前自查")) {
@@ -303,6 +310,66 @@ function compareOptions(input: {
 }
 
 describe("turn-mode-compare", () => {
+	it("写作请求按分支点和轮次派生种子，并随运行种子变化", async () => {
+		const dir = makeDir();
+		const source = buildSourceDb(dir);
+		const defaultWriter = fakeWriter();
+		const defaultReport = await runTurnModeCompare(
+			compareOptions({
+				dir: path.join(dir, "default-run"),
+				dbPath: source,
+				writer: defaultWriter,
+				judge: fakeJudge(),
+			}),
+		);
+
+		expect(defaultReport.seed).toBe(1);
+		const writingRequests = defaultWriter.stats.requests.filter((request) =>
+			defaultWriter.stats.streamRequests.includes(request),
+		);
+		expect(writingRequests.length).toBeGreaterThan(0);
+		const branch = defaultReport.branchPoints[0];
+		expect(branch).toBeDefined();
+		if (branch === undefined) throw new Error("缺少分支点");
+		for (const run of defaultReport.runs) {
+			for (const record of run.records) {
+				const requests = writingRequests.filter((request) =>
+					request.messages
+						.filter((message) => message.role === "user")
+						.at(-1)
+						?.content.includes(record.userText),
+				);
+				expect(requests.length).toBeGreaterThan(0);
+				for (const request of requests) {
+					expect(request.seed).toBe(run.seed + branch.floor + record.round);
+				}
+			}
+		}
+
+		const seededWriter = fakeWriter();
+		const seededReport = await runTurnModeCompare({
+			...compareOptions({
+				dir: path.join(dir, "seeded-run"),
+				dbPath: source,
+				writer: seededWriter,
+				judge: fakeJudge(),
+			}),
+			seed: 7,
+		});
+		const defaultSeeds = new Set(
+			writingRequests.map((request) => request.seed),
+		);
+		const seededSeeds = new Set(
+			seededWriter.stats.requests
+				.filter((request) =>
+					seededWriter.stats.streamRequests.includes(request),
+				)
+				.map((request) => request.seed),
+		);
+		expect(seededReport.seed).toBe(7);
+		expect(seededSeeds).not.toEqual(defaultSeeds);
+	});
+
 	it("三种写法给出胜率、矛盾率、每楼调用数与等待时间", async () => {
 		const dir = makeDir();
 		const source = buildSourceDb(dir);

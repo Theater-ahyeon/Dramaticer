@@ -441,6 +441,7 @@ async function runCandidate(
 					maxTokens: options.maxTokens ?? settings.maxTokens,
 					temperature: options.temperature ?? settings.temperature,
 					reasoning: options.reasoning ?? settings.reasoning,
+					seed: options.seed + options.branch.floor + round,
 					now: options.now,
 				});
 				// 探针请求不是这一楼的写作开销，先记账再出题。
