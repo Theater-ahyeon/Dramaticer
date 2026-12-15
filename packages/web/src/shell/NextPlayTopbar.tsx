@@ -1,6 +1,7 @@
 import type { CanonDirectionView, StorySettings } from "@dramaticer/protocol";
 import { memo, useCallback, useEffect, useState } from "react";
 import { useOverlay } from "../lib/overlay-stack";
+import { NextBackgroundNotice } from "./NextBackgroundNotice";
 import { NextTopbarCacheSlot } from "./NextTopbarCacheSlot";
 import { NextTopbarCapsule } from "./NextTopbarCapsule";
 import type { StageLayoutMode } from "./next-context";
@@ -348,6 +349,8 @@ export const NextPlayTopbar = memo(function NextPlayTopbar({
 			) : null}
 
 			{mobileCapsulePopoverNode}
+
+			<NextBackgroundNotice storyId={storyId} active={active} />
 
 			{alertMessage !== null ? (
 				<div

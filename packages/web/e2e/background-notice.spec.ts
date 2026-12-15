@@ -1,5 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import { type Page, expect, test } from "@playwright/test";
+import { NEXT_TESTIDS } from "../src/lib/testids";
 import { DB_PATH, login } from "./helpers";
 
 // refactor/03：后台连续因为渠道失败而出错时，故事页顶部显示可关闭的提示；
@@ -44,7 +45,7 @@ async function reloadAndWaitForHealth(page: Page, storyId: string) {
 	});
 	await page.reload();
 	expect((await health).ok()).toBe(true);
-	await expect(page.locator('[data-view="play"]')).toBeVisible();
+	await expect(page.getByTestId(NEXT_TESTIDS.playView)).toBeVisible();
 }
 
 test("后台暂停时故事页顶部提示原因，可以关掉，恢复后自动消失", async ({
@@ -63,7 +64,7 @@ test("后台暂停时故事页顶部提示原因，可以关掉，恢复后自�
 	]);
 
 	await page.goto(`/stories/${storyId}/play`);
-	const notice = page.locator(".bgnotice");
+	const notice = page.getByTestId(NEXT_TESTIDS.backgroundNotice);
 	await expect(notice).toBeVisible();
 	await expect(notice).toContainText("后台任务连续失败 3 次");
 	await expect(notice).toContainText("渠道 bg");
@@ -77,15 +78,15 @@ test("后台暂停时故事页顶部提示原因，可以关掉，恢复后自�
 	await notice.getByRole("button", { name: "关闭" }).click();
 	await expect(notice).toHaveCount(0);
 	await reloadAndWaitForHealth(page, storyId);
-	await expect(page.locator(".bgnotice")).toHaveCount(0);
+	await expect(page.getByTestId(NEXT_TESTIDS.backgroundNotice)).toHaveCount(0);
 
 	// 新开一个会话（没关过）时仍然显示；有一条任务成功后自动消失。
 	await page.evaluate(() => sessionStorage.clear());
 	await page.reload();
-	await expect(page.locator(".bgnotice")).toBeVisible();
+	await expect(page.getByTestId(NEXT_TESTIDS.backgroundNotice)).toBeVisible();
 	seedJobs(storyId, [
 		{ kind: "k4", status: "done", at: "2026-11-19T10:00:04.000Z" },
 	]);
 	await reloadAndWaitForHealth(page, storyId);
-	await expect(page.locator(".bgnotice")).toHaveCount(0);
+	await expect(page.getByTestId(NEXT_TESTIDS.backgroundNotice)).toHaveCount(0);
 });

@@ -61,6 +61,7 @@ export const NEXT_TESTIDS = Object.freeze({
 	branchCompareDialog: "next-branch-compare-dialog",
 	canonTrackBadge: "next-canon-track-badge",
 	healthAlertBanner: "next-health-alert-banner",
+	backgroundNotice: "next-background-notice",
 	stageToggleBook: "next-stage-book",
 	stageToggleTheater: "next-stage-theater",
 	stageToggleZen: "next-stage-zen",
