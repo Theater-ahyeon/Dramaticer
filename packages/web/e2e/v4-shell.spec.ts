@@ -1,6 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { crc32, deflateSync } from "node:zlib";
 import { type Locator, type Page, expect, test } from "@playwright/test";
+import { NEXT_TESTIDS } from "../src/lib/testids";
 import { DB_PATH, expectNoHorizontalOverflow, login } from "./helpers";
 
 const PNG_CARD = {
@@ -109,6 +110,8 @@ function seedHead(storyId: string, raw: string, createdAt: string): string {
 }
 
 async function expectImageLoaded(locator: Locator): Promise<void> {
+	// 封面是 `loading="lazy"`：先滚进视口，懒加载才会真的发请求。
+	await locator.scrollIntoViewIfNeeded();
 	await expect(locator).toBeVisible();
 	await expect
 		.poll(
@@ -172,17 +175,19 @@ test.describe("新界面外壳与书架", () => {
 		);
 
 		await page.goto("/");
-		const library = page.locator('[data-view="library"]');
+		const library = page.getByTestId(NEXT_TESTIDS.shelfView);
 		await expect(library).toBeVisible();
 
-		const hero = library.locator(".hero");
-		await expect(hero.locator("h1")).toHaveText(coverTitle);
-		await expect(hero.locator(".label")).toContainText("继续上次");
-		await expect(hero.locator(".label")).toContainText("第 1 章");
-		await expect(hero.locator(".recap")).toHaveText(recap);
-		await expect(hero.locator(".stats")).toContainText("1楼");
+		// 书架卡按楼层时间倒序，最新写入的 coverId 排在最前。
+		const coverCard = page.getByTestId(
+			`${NEXT_TESTIDS.shelfStoryCardPrefix}${coverId}`,
+		);
+		await expect(coverCard).toBeVisible();
+		await expect(coverCard).toContainText(coverTitle);
+		await expect(coverCard).toContainText(recap.slice(0, 88));
+		await expect(coverCard).toContainText("1 楼");
 		await expectImageLoaded(
-			hero.locator(`img.cover[alt="${coverTitle}的卡面图"]`),
+			page.getByTestId(`${NEXT_TESTIDS.shelfStoryCoverPrefix}${coverId}`),
 		);
 
 		const realCover = await page.request.get(
@@ -192,11 +197,8 @@ test.describe("新界面外壳与书架", () => {
 		expect(realCover.headers()["content-type"]).toBe("image/png");
 		expect(Buffer.from(await realCover.body())).toEqual(png);
 
-		const placeholderBook = library
-			.locator(".book")
-			.filter({ hasText: placeholderTitle });
-		const placeholderCover = placeholderBook.locator(
-			`img.cover[alt="${placeholderTitle}的卡面图"]`,
+		const placeholderCover = page.getByTestId(
+			`${NEXT_TESTIDS.shelfStoryCoverPrefix}${placeholderId}`,
 		);
 		await expectImageLoaded(placeholderCover);
 		await expect
@@ -237,23 +239,33 @@ test.describe("新界面外壳与书架", () => {
 		const width = viewport?.width ?? 0;
 		const height = viewport?.height ?? 0;
 
+		// 每次 goto 都会重跑 addInitScript，因此只在第一次写入主题。
+		await page.addInitScript(() => {
+			if (localStorage.getItem("dramaticer.theme") !== null) return;
+			localStorage.setItem("dramaticer.theme", "light");
+		});
 		const backgrounds: string[] = [];
 		for (const theme of ["light", "dark"] as const) {
-			await page.addInitScript((value) => {
-				localStorage.setItem("dramaticer.theme", value);
-			}, theme);
 			await page.goto("/");
-			await expect(page.locator('[data-view="library"]')).toBeVisible();
-			await expect(page.locator(".hero h1")).toHaveText(longTitle);
+			if (theme === "dark") {
+				await page.getByTestId(NEXT_TESTIDS.navSettings).click();
+				await expect(page.getByTestId(NEXT_TESTIDS.settingsView)).toBeVisible();
+				await page.getByRole("button", { name: "OLED 纯黑" }).click();
+				await page.getByTestId(NEXT_TESTIDS.navShelf).click();
+			}
+			await expect(page.getByTestId(NEXT_TESTIDS.shelfView)).toBeVisible();
+			await expect(
+				page.getByTestId(`${NEXT_TESTIDS.shelfStoryCardPrefix}${storyId}`),
+			).toContainText(longTitle);
 
 			const color = await htmlBackground(page);
 			expect(color).not.toBe("rgba(0, 0, 0, 0)");
 			backgrounds.push(color);
 			await expectNoHorizontalOverflow(page);
 
-			const rail = page.locator("nav.rail");
-			await expect(rail).toBeVisible();
-			const box = await rail.boundingBox();
+			const nav = page.getByTestId(NEXT_TESTIDS.navBar);
+			await expect(nav).toBeVisible();
+			const box = await nav.boundingBox();
 			expect(box).not.toBeNull();
 			if (width <= 760) {
 				// 手机：导航贴在底部，整条都在视口里。
@@ -267,9 +279,15 @@ test.describe("新界面外壳与书架", () => {
 				expect(box?.height ?? 0).toBeGreaterThan(height * 0.5);
 			}
 
-			const items = rail.locator("a.nav");
-			await expect(items).toHaveCount(4);
-			for (const item of await items.all()) {
+			// 3+1 主导航：书架、故事、资产、设置。
+			for (const id of [
+				NEXT_TESTIDS.navShelf,
+				NEXT_TESTIDS.navStory,
+				NEXT_TESTIDS.navAssets,
+				NEXT_TESTIDS.navSettings,
+			]) {
+				const item = page.getByTestId(id);
+				await expect(item).toBeVisible();
 				const itemBox = await item.boundingBox();
 				expect(itemBox).not.toBeNull();
 				expect(itemBox?.x ?? 0).toBeGreaterThanOrEqual(0);
@@ -284,21 +302,12 @@ test.describe("新界面外壳与书架", () => {
 		expect(brightness(dark ?? "")).toBeLessThan(brightness(light ?? ""));
 
 		if (width > 760) {
-			// 桌面上的主题按钮：点一下换到下一套颜色。
+			// 桌面：设置页的「纸与墨默认外观」切到亮色，整页底色随之变化。
 			const before = await htmlBackground(page);
-			await page.locator(".themebtn").click();
+			await page.goto("/settings");
+			await expect(page.getByTestId(NEXT_TESTIDS.settingsView)).toBeVisible();
+			await page.getByRole("button", { name: "亮色", exact: true }).click();
 			await expect.poll(() => htmlBackground(page)).not.toBe(before);
-			await expectNoHorizontalOverflow(page);
-
-			// 桌面侧栏可折叠（216px ↔ 56px）且无横向溢出。
-			const collapseBtn = page.locator(".rail-collapse-btn");
-			const railBoxBefore = await page.locator("nav.rail").boundingBox();
-			await collapseBtn.click();
-			const railBoxAfter = await page.locator("nav.rail").boundingBox();
-			expect(railBoxAfter?.width ?? 999).toBeLessThan(
-				railBoxBefore?.width ?? 0,
-			);
-			await collapseBtn.click();
 			await expectNoHorizontalOverflow(page);
 		}
 	});

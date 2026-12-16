@@ -2871,3 +2871,28 @@
 - **依据**：`packages/st-compat/src/runtime/quickjs-sandbox.ts:31-32` 固定默认 `200_000` ticks 与 `500ms` 超时，`:98` 提供 `memoryLimitBytes`，`:27` 与 `:330-334` 将内存上限钳制到 32MiB，`:162` 判定 OOM，`:225-245` 分类超时、ticks、OOM 与栈错误；`packages/st-compat/src/st-ejs/sandbox.ts:40-43` 定义 5s 沙箱预算、2s 回合钩子预算、历史 60s 空闲常量与 8MiB 响应上限，`:66-69` 明确两个兼容字段无子进程语义。`031f83d8` 的删除清单包括 `st-ejs/sandbox-worker.ts`、`st-helper-host/` 全部文件及旧 AST 子集测试。
 - **影响**：安全边界由 QuickJS 上下文与 ticks、超时、内存上限承担；不再有子进程权限模型；后续 EJS 隔离改动以 QuickJS 方案为准。
 - **同步**：只读核对 `docs/synthesis/02_architecture_v2_spec.md`，未发现仍描述 D12 `--permission` 热子进程的内容，无需修改；`docs/dev/HANDOFF.md` 不动。
+
+## ADR-0193 导览横幅与跨路由运行徽标不恢复，助手入口收敛到故事内抽屉（2026-12-15）
+
+- **背景**：`DemoTourBanner`（`data-testid="demo-tour-banner"`）与 `demo-tour-mini` 在 `packages/web/src` 零命中，现行壳没有任何首次运行导览组件；跨路由运行徽标 `.assistant-badge` 与 `.assistant-badge-count` 同样零命中，助手入口改为顶栏按钮（`NEXT_TESTIDS.topbarAssistantBtn`，文案 `助手 (N)`，手机端在「更多」菜单内）与工作台里的 `workbenchOpenAssistantBtn`。
+- **决定**：`DemoTourBanner` 不恢复；助手保持为故事内抽屉，待确认数量以助手入口的 `(N)` 文案呈现；跨路由运行徽标不恢复。
+- **理由**：现行壳的首次运行引导由书架的开局预览（`onboardingPreviewCard`、`onboardingStartBtn`）与首次运行向导（`next-onboarding-wizard-*`）承担，导览横幅与之重复；跨路由徽标需要在每个路由挂载助手状态轮询，与「抽屉只在故事内」的边界冲突。
+- **依据**：`packages/web/src/lib/testids.ts:111`（`topbarAssistantBtn`）、`packages/web/src/shell/NextPlayTopbar.tsx:196-208`（按钮与 `(N)` 文案）、`packages/web/src/shell/usePlayCockpitState.ts:35-36,58-60`（`assistantOpen` 与 `assistantBadgeCount`）、`packages/web/src/shell/NextWorkbenchSlots.tsx` 的 `workbenchOpenAssistantBtn`。
+- **影响**：`packages/web/e2e/assistant.spec.ts` 改为覆盖现行契约：抽屉开关、会话管理、待确认审阅与 `(N)` 文案；导览相关断言不再存在。
+
+## ADR-0194 v4 工作台面板、场景跳转快捷键与原著整页不搬回 NextShell（2026-12-15）
+
+- **背景**：v4 的 `#dock`「剧情走向 / 上下文」两签、`nav.rail`、`.sheet-head`、`.play-searchbar`、`#sheet`、`[data-view="direction"]` 等在 `packages/web/src` 零命中。现行壳把这些能力分散到统一工作台的五个标签页（`memory` / `director` / `timeline` / `lore` / `inspector`）、顶栏「更多」菜单与书架卡。
+- **决定**：v4 工作台面板不接回 NextShell，服务端能力保留并以接口层断言；场景跳转快捷键 `[` 与 `]` 不实现，注册表里的 `scene.prev` / `scene.next` 保留（`packages/web/test/w1-l-neutral-stores.test.ts:360-361,423-424` 是它们的契约测试），`playActionsRef.current.jumpScene` 恒为 `undefined`，派发时按 `?.` 静默无操作；原著整页、事件页与完整设置面板不搬回。
+- **理由**：五个标签页已覆盖同一批能力；`jumpScene` 需要新增服务端接口或给 `/floors` 加字段，属产品裁定，不在本批范围。
+- **依据**：`packages/web/src/shell/NextWorkbench.tsx`（五签）、`packages/web/src/lib/testids.ts:186-200`（`workbenchTabPrefix` 与面板前缀）、`packages/web/src/shell/play-actions.ts`（`swipeFocused` 已注册，`jumpScene` 未注册）、`packages/web/test/w1-l-neutral-stores.test.ts:360-361,423-424`（快捷键注册表单测契约）。
+- **影响**：`ux-wave3`、`v4-shell`、`wave-b-direct-manip`、`v5-ux-enhancements` 等 spec 改为按现行表面断言；v4 面板缺失的能力记入缺口清单。
+
+## ADR-0195 `GET /api/nodes/:id/run` 对「楼层存在但没有运行行」返回 200 与 `run: null`（2026-12-15）
+
+- **背景**：`docs/dev/TASKS.md:948` 记录的旧契约是「没有运行时 404」。该契约把合法空状态表达成错误：`turn_runs` 只由深回合写入，快回合与后台生成的楼层本来就没有运行行；浏览器对 404 响应会在 console 打一条 `Failed to load resource`，`w2-next-shell.spec.ts` 与 `w1-productization.spec.ts` 的零报错守卫因此恒红，而客户端只能把这条 404 当正常状态吞掉（`NextWorkbenchRunLog` 曾专门过滤 `status === 404`）。
+- **决定**：楼层存在但没有运行行时返回 `200` 与 `{ nodeId, run: null, events: [] }`；楼层本身不存在仍由 `requireNode` 返回 404。`NodeRunView.run` 改为 `TurnRunRecord | null`。
+- **理由**：合法空状态不应用 404 表达；让「有没有运行记录」成为可查询的正常结果，客户端就不必用吞错换取安静。
+- **依据**：`packages/server/src/routes-nodes.ts:171-189`（`requireNode` 保留 404，空状态返回 200）、`packages/protocol/src/panels.ts:210-220`（`run` 可空）、`packages/server/test/panels.test.ts:177-231`（新契约断言：有运行行、空状态 200、楼层不存在 404）。
+- **取代**：`docs/dev/TASKS.md:948` 的「没有运行时 404」被本决定取代；该条目作为历史记录保留不改写。
+- **影响**：`NextWorkbenchRunLog` 删掉 404 分支，按 `run === null` 渲染「暂无运行记录」，真实错误仍显示错误文案；常驻信号是 `packages/web/test/w1-m2-diagnostics.test.tsx` 的「运行记录在没有运行行时显示『暂无运行记录』而不是错误文案」。直接读 store 的 `getTurnRunForNode` 调用方（`packages/core/src/explain/explain.ts:76`、`packages/core/src/assistant/tools.ts:402`）本来就容忍 null，不受影响。

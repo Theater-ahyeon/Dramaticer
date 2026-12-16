@@ -78,17 +78,9 @@ function attachRuntimeErrorGuard(page: Page): {
 	});
 	// 记录 5xx 与 404 的真实 URL：只有它能把「Failed to load resource」定位到具体资源，
 	// 否则 404 只能看到一条没有地址的浏览器日志。
-	// `/api/nodes/:id/run` 的 404 是正常状态（快回合与后台生成的楼层不写 `turn_runs`），
-	// 这里排除它，其余 404 与全部 5xx 仍然算失败。
 	page.on("response", (response) => {
 		const status = response.status();
 		if (status < 400) return;
-		if (
-			status === 404 &&
-			/\/api\/nodes\/[^/]+\/run$/.test(new URL(response.url()).pathname)
-		) {
-			return;
-		}
 		failedRequests.push(`${status} ${response.url()}`);
 	});
 	return { consoleErrors, pageErrors, failedRequests };
@@ -252,17 +244,7 @@ test.describe("Waves 13-15 新特性双视口端到端闭环", () => {
 			);
 
 			expect(failedRequests).toEqual([]);
-			// `/run` 的 404 会让浏览器额外打一条没有地址的 resource 日志；
-			// `failedRequests` 已按 URL 精确排除它，这里只容忍与之数量相等的这类日志。
-			const resourceLogs = consoleErrors.filter((line) =>
-				line.includes("Failed to load resource"),
-			);
-			expect(resourceLogs).toHaveLength(1);
-			expect(
-				consoleErrors.filter(
-					(line) => !line.includes("Failed to load resource"),
-				),
-			).toEqual([]);
+			expect(consoleErrors).toEqual([]);
 			expect(pageErrors).toEqual([]);
 		} finally {
 			await cleanupStory(page, demoStoryId);

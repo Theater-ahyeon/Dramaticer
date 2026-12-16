@@ -459,6 +459,13 @@ test.describe("Wave 1 产品化全链路验收（M1–M4）", () => {
 			.getByTestId(NEXT_TESTIDS.syncPassphraseInput)
 			.fill("w1-e2e-sync-pass");
 
+		// 兼容模式的导出与导入在同一个折叠区里，默认收起；先展开一次。
+		await page
+			.getByTestId(NEXT_TESTIDS.syncPanel)
+			.locator("details > summary")
+			.click();
+		await expect(page.getByTestId(NEXT_TESTIDS.syncExportBtn)).toBeVisible();
+
 		const downloadPromise = page.waitForEvent("download");
 		await page.getByTestId(NEXT_TESTIDS.syncExportBtn).click();
 		const download = await downloadPromise;

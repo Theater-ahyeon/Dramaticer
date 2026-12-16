@@ -16,6 +16,7 @@ import { OverlayStackProvider } from "../src/lib/overlay-stack";
 import { ToastProvider } from "../src/lib/toast";
 import { NextPlayView } from "../src/shell/NextPlayView";
 import { NextWorkbench } from "../src/shell/NextWorkbench";
+import { NextWorkbenchRunLog } from "../src/shell/NextWorkbenchRunLog";
 import { NextWorkbenchDiagnosticsSlot } from "../src/shell/NextWorkbenchSlots";
 import { NextShellProvider } from "../src/shell/next-context";
 import { NEXT_TESTIDS } from "../src/shell/testids";
@@ -519,5 +520,26 @@ describe("W1-M2 检视器导入体检与 Cordis 模式热切换 UI", () => {
 		await waitFor(() => {
 			expect(screen.queryByTestId(NEXT_TESTIDS.heavyCardToggleBtn)).toBeNull();
 		});
+	});
+
+	it("运行记录在没有运行行时显示「暂无运行记录」而不是错误文案", async () => {
+		// 快回合与后台生成的楼层不写 `turn_runs`：服务端返回 200 与 run: null。
+		// 这条断言是「合法空状态不显示错误」的常驻信号，防止再把 404 当错误吞掉。
+		vi.spyOn(api, "getNodeRun").mockResolvedValue({
+			nodeId: "n-empty",
+			run: null,
+			events: [],
+		});
+		const view = render(<NextWorkbenchRunLog nodeId="n-empty" />);
+		await waitFor(() => {
+			expect(
+				screen.getByTestId(NEXT_TESTIDS.wbInspectorRunSection).textContent,
+			).toContain("暂无运行记录");
+		});
+		const sectionText =
+			screen.getByTestId(NEXT_TESTIDS.wbInspectorRunSection).textContent ?? "";
+		expect(sectionText).not.toContain("读取运行记录失败");
+		expect(screen.queryByTestId(NEXT_TESTIDS.wbInspectorRunStatus)).toBeNull();
+		view.unmount();
 	});
 });

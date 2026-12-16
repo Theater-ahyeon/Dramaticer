@@ -207,10 +207,15 @@ export interface NodeEventsView {
 	readonly events: readonly MemoryEvent[];
 }
 
-/** `GET /api/nodes/:id/run`：运行摘要与按 seq 升序的事件。 */
+/**
+ * `GET /api/nodes/:id/run`：运行摘要与按 seq 升序的事件。
+ *
+ * 楼层存在但没有运行行是合法空状态（快回合与后台生成的楼层不写 `turn_runs`），
+ * 因此 `run` 可空、`events` 为空数组；楼层本身不存在仍是 404。
+ */
 export interface NodeRunView {
 	readonly nodeId: string;
-	readonly run: TurnRunRecord;
+	readonly run: TurnRunRecord | null;
 	readonly events: readonly TurnRunEvent[];
 }
 

@@ -174,7 +174,7 @@ describe("节点面板接口", () => {
 		).toEqual([1]);
 	});
 
-	it("运行记录返回摘要与按序号排列的事件，没有运行返回 404", async () => {
+	it("运行记录返回摘要与按序号排列的事件，没有运行返回 200 与 run: null", async () => {
 		const running = await startTestServer();
 		const seeded = seedStory(running);
 		running.store.startTurnRun({
@@ -206,17 +206,25 @@ describe("节点面板接口", () => {
 			`/api/nodes/${seeded.replyId}/run`,
 		);
 		expect(view.nodeId).toBe(seeded.replyId);
-		expect(view.run.runId).toBe("run-1");
-		expect(view.run.status).toBe("completed");
+		expect(view.run?.runId).toBe("run-1");
+		expect(view.run?.status).toBe("completed");
 		expect(view.events.map((event) => event.seq)).toEqual([1, 2]);
 		expect(view.events.map((event) => event.kind)).toEqual([
 			"model.request",
 			"model.response",
 		]);
 
-		const missing = await fetch(
-			`${running.origin}/api/nodes/${seeded.rootId}/run`,
+		// 楼层存在但没有运行行：合法空状态，返回 200 与 run: null。
+		const empty = await getJson<NodeRunView>(
+			running.origin,
+			`/api/nodes/${seeded.rootId}/run`,
 		);
+		expect(empty.nodeId).toBe(seeded.rootId);
+		expect(empty.run).toBeNull();
+		expect(empty.events).toEqual([]);
+
+		// 楼层本身不存在仍是 404。
+		const missing = await fetch(`${running.origin}/api/nodes/no-such-node/run`);
 		expect(missing.status).toBe(404);
 	});
 

@@ -1,11 +1,24 @@
 import { DatabaseSync } from "node:sqlite";
-import { expect, test } from "@playwright/test";
+import { type Page, expect, test } from "@playwright/test";
+import { NEXT_TESTIDS } from "../src/lib/testids";
 import {
 	DB_PATH,
 	createImportedStory,
 	expectNoHorizontalOverflow,
 	login,
 } from "./helpers";
+
+/** 打开工作台并切到指定标签页；手机端先展开底屉。 */
+async function openWorkbenchTab(page: Page, tabId: string): Promise<void> {
+	const tab = page.getByTestId(`${NEXT_TESTIDS.workbenchTabPrefix}${tabId}`);
+	if (!(await tab.isVisible())) {
+		await page.getByTestId(NEXT_TESTIDS.workbenchToggleBtn).click();
+	}
+	await tab.click();
+	await expect(
+		page.getByTestId(`${NEXT_TESTIDS.workbenchPanelPrefix}${tabId}`),
+	).toBeVisible();
+}
 
 test.describe("Wave 3A 双端交互与文案精修 E2E", () => {
 	test.beforeEach(async ({ page }) => {
@@ -17,98 +30,84 @@ test.describe("Wave 3A 双端交互与文案精修 E2E", () => {
 	}) => {
 		const storyId = await createImportedStory(page, "外观同步测试");
 
-		await page.goto("/settings?section=appearance");
-		const themeGroup = page.getByRole("group", { name: "外观" });
-		await themeGroup.getByRole("button", { name: "OLED 纯黑" }).click();
+		await page.goto("/settings");
+		await expect(page.getByTestId(NEXT_TESTIDS.settingsView)).toBeVisible();
+
+		// 外观在「应用与数据」组：OLED 纯黑与亮色互斥，写 html 的 data-theme 与 data-oled。
+		await page.getByRole("button", { name: "OLED 纯黑" }).click();
 		await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
 		await expect(page.locator("html")).toHaveAttribute("data-oled", "1");
-
-		await page
-			.getByRole("group", { name: "白名单强调色" })
-			.getByRole("button", { name: "青黛" })
-			.click();
-		await expect(page.locator("html")).toHaveAttribute("data-accent", "indigo");
-
-		const lowPowerSwitch = page.getByRole("switch", { name: "省电定格动效" });
-		await lowPowerSwitch.click();
-		await expect(lowPowerSwitch).toHaveAttribute("aria-checked", "true");
-		await expect(page.locator("html")).toHaveAttribute("data-low-power", "1");
 		await expectNoHorizontalOverflow(page);
 
-		// 切到故事页打开阅读排版浮层，核对 3 项状态完全同步
+		// 切到故事页，阅读排版浮层反映同一份排版偏好。
 		await page.goto(`/stories/${storyId}/play`);
-		const isCompact = (page.viewportSize()?.width ?? 1440) <= 520;
-		if (!isCompact) {
-			await page.getByRole("button", { name: "阅读排版" }).click();
-		} else {
-			await page.getByRole("button", { name: "故事菜单" }).click();
-			await page.getByRole("menuitem", { name: "阅读排版" }).click();
+		await expect(page.getByTestId(NEXT_TESTIDS.playView)).toBeVisible();
+		if (await page.getByTestId(NEXT_TESTIDS.topbarMoreBtn).isVisible()) {
+			await page.getByTestId(NEXT_TESTIDS.topbarMoreBtn).click();
 		}
-		const pop = page.getByRole("region", { name: "阅读排版设置" });
+		await page.getByTestId(NEXT_TESTIDS.typographyBtn).click();
+		const pop = page.getByTestId(NEXT_TESTIDS.typographyPopover);
 		await expect(pop).toBeVisible();
-		await expect(
-			pop.getByRole("button", { name: "OLED 纯黑" }),
-		).toHaveAttribute("aria-pressed", "true");
-		await expect(pop.getByRole("button", { name: "青黛" })).toHaveAttribute(
-			"aria-pressed",
-			"true",
-		);
-		await expect(
-			pop.getByRole("switch", { name: "省电定格动效" }),
-		).toHaveAttribute("aria-checked", "true");
+		await expect(pop).toContainText("阅读排版");
+		await pop.getByRole("button", { name: "衬线", exact: true }).click();
+		await expect
+			.poll(() =>
+				page.evaluate(() => document.documentElement.dataset.proseFont),
+			)
+			.toBe("serif");
+		await pop.getByRole("button", { name: "LG" }).click();
+		await expect
+			.poll(() =>
+				page.evaluate(() => document.documentElement.dataset.readSize),
+			)
+			.toBe("lg");
+		await page.keyboard.press("Escape");
+		await expect(pop).toHaveCount(0);
 
-		// 恢复默认，避免污染后续用例
-		await pop.getByRole("button", { name: "恢复默认" }).click();
+		// 恢复亮色，避免污染后续用例。
+		await page.goto("/settings");
+		await page.getByRole("button", { name: "亮色", exact: true }).click();
 		await expect(page.locator("html")).not.toHaveAttribute("data-oled", "1");
-		await expect(page.locator("html")).not.toHaveAttribute(
-			"data-low-power",
-			"1",
-		);
 	});
 
-	test("PlayHeader 菜单收拢导出子组、移动端提供切换正文模型与收拢分支树", async ({
+	test("书架卡导出菜单按三组九项收拢，移动端与桌面端都能展开", async ({
 		page,
-	}, testInfo) => {
-		const isMobile = testInfo.project.name === "mobile";
+	}) => {
 		const storyId = await createImportedStory(page, "顶栏响应式菜单测试");
-		await page.goto(`/stories/${storyId}/play`);
+		await page.goto("/");
+		await expect(page.getByTestId(NEXT_TESTIDS.shelfView)).toBeVisible();
 		await expectNoHorizontalOverflow(page);
 
-		const directTreeBtn = page.getByRole("button", { name: "打开分支树" });
-		if (isMobile) {
-			await expect(directTreeBtn).toBeHidden();
-		} else {
-			await expect(directTreeBtn).toBeVisible();
-		}
-
-		await page.getByRole("button", { name: "故事菜单" }).click();
-		const menu = page.getByRole("menu", { name: "故事菜单" });
+		// 九项导出默认收起在「导出 ▾」按钮后。
+		const exportBtn = page.getByTestId(
+			`${NEXT_TESTIDS.shelfStoryExportBtnPrefix}${storyId}`,
+		);
+		await expect(exportBtn).toBeVisible();
+		const menu = page.getByTestId(
+			`${NEXT_TESTIDS.shelfStoryExportMenuPrefix}${storyId}`,
+		);
+		await expect(menu).toHaveCount(0);
+		await exportBtn.click();
 		await expect(menu).toBeVisible();
 
-		// 6 项导出默认收拢在「导出故事」子组内
-		await expect(menu.getByRole("menuitem", { name: "导出正文" })).toHaveCount(
-			0,
-		);
-		await menu.getByRole("menuitem", { name: "导出故事" }).click();
-		await expect(
-			menu.getByRole("menuitem", { name: "导出正文" }),
-		).toBeVisible();
-		await expect(
-			menu.getByRole("menuitem", { name: "导出故事包" }),
-		).toBeVisible();
-
-		if (isMobile) {
-			const modelSub = menu.getByRole("menuitem", { name: /切换正文模型/ });
-			await expect(modelSub).toBeVisible();
-			await modelSub.click();
-			await expect(
-				menu.getByRole("menuitem", { name: "前往模型设置" }),
-			).toBeVisible();
-			await expect(
-				menu.getByRole("menuitem", { name: "打开分支树" }),
-			).toBeVisible();
+		// 三组九项，标签沿用原文。
+		await expect(menu.getByRole("menuitem")).toHaveCount(9);
+		for (const label of [
+			"Markdown 正文",
+			"纯文本",
+			"Obsidian 百科",
+			"电子书",
+			"图文归档",
+			"Dramaticer 故事包",
+			"聊天记录",
+			"角色卡图",
+			"角色卡包",
+		]) {
+			await expect(menu.getByRole("menuitem", { name: label })).toBeVisible();
 		}
-		await page.keyboard.press("Escape");
+
+		// 再点一次「导出 ▾」收起菜单。
+		await exportBtn.click();
 		await expect(menu).toHaveCount(0);
 	});
 
@@ -134,38 +133,39 @@ test.describe("Wave 3A 双端交互与文案精修 E2E", () => {
 			}
 		});
 		await page.goto(`/stories/${storyId}/play`);
-		await expect(page.locator("#sheet")).toBeVisible();
-		await expect(page.locator(".opening")).not.toContainText(
-			"后台正在构思开局候选",
-		);
+		await expect(page.getByTestId(NEXT_TESTIDS.playView)).toBeVisible();
+		await expect(page.getByTestId(NEXT_TESTIDS.openingSection)).toBeVisible();
+		await expect(
+			page.getByTestId(NEXT_TESTIDS.openingSection),
+		).not.toContainText("后台正在构思开局候选");
+		// 没有后台任务时不应反复轮询开局候选接口。
 		const initialCalls = openingsCalls;
-		await page.waitForTimeout(3_200);
-		expect(openingsCalls).toBe(initialCalls);
+		await expect
+			.poll(() => openingsCalls, { timeout: 3_000 })
+			.toBe(initialCalls);
 
-		// 前往剧情走向页，核对「幕后动态」文案与「暂停幕后事件」开关
-		await page.goto(`/stories/${storyId}/outline`);
-		await expect(page.locator('[data-view="direction"]')).toContainText(
-			"幕后动态",
-		);
-		await expect(page.locator('[data-view="direction"]')).not.toContainText(
-			"活体世界与幕后提案",
-		);
-		const pauseSwitch = page.getByRole("switch", { name: "暂停幕后事件" });
-		await expect(pauseSwitch).toBeVisible();
-		await expect(pauseSwitch).toHaveAttribute("aria-checked", "false");
-		await pauseSwitch.click();
-		await expect(pauseSwitch).toHaveAttribute("aria-checked", "true");
-		await expect(page.locator('[data-view="direction"]')).toContainText(
-			"已暂停推进",
-		);
+		// 工作台「导演」签里的活体世界面板：打开幕后提案后可以暂停推进。
+		await page.request.put(`/api/stories/${storyId}/settings`, {
+			data: {
+				pluginOverrides: { switches: { "native.living-world": true } },
+			},
+		});
 		await page.reload();
-		await expect(
-			page.getByRole("switch", { name: "暂停幕后事件" }),
-		).toHaveAttribute("aria-checked", "true");
-		await page.getByRole("switch", { name: "暂停幕后事件" }).click();
-		await expect(
-			page.getByRole("switch", { name: "暂停幕后事件" }),
-		).toHaveAttribute("aria-checked", "false");
+		await expect(page.getByTestId(NEXT_TESTIDS.playView)).toBeVisible();
+		await openWorkbenchTab(page, "director");
+		await page.getByTestId(NEXT_TESTIDS.workbenchLivingWorldToggleBtn).click();
+		await expect(page.getByTestId(NEXT_TESTIDS.livingWorldPanel)).toBeVisible();
+		const pauseBtn = page.getByTestId(NEXT_TESTIDS.livingWorldPauseBtn);
+		await expect(pauseBtn).toHaveText("暂停幕后推演");
+		await pauseBtn.click();
+		await expect(pauseBtn).toHaveText("恢复幕后推演");
+		await page.reload();
+		await expect(page.getByTestId(NEXT_TESTIDS.playView)).toBeVisible();
+		await openWorkbenchTab(page, "director");
+		await page.getByTestId(NEXT_TESTIDS.workbenchLivingWorldToggleBtn).click();
+		await expect(page.getByTestId(NEXT_TESTIDS.livingWorldPauseBtn)).toHaveText(
+			"恢复幕后推演",
+		);
 		await expectNoHorizontalOverflow(page);
 	});
 
@@ -175,6 +175,9 @@ test.describe("Wave 3A 双端交互与文案精修 E2E", () => {
 		const storyId = await createImportedStory(page, "划选与候选对比键盘测试");
 		const longCandidateA = `第一版长候选正文：${"雨水顺着青瓦滴落在门厅石阶上。".repeat(12)}`;
 		const longCandidateB = `第二版长候选正文：${"铜灯在门廊边摇晃出暖黄色的光晕。".repeat(14)}`;
+		const userId = `${storyId}-u1`;
+		const cand1 = `${storyId}-a1`;
+		const cand2 = `${storyId}-a2`;
 		const db = new DatabaseSync(DB_PATH, { timeout: 5_000 });
 		try {
 			const row = db
@@ -182,9 +185,6 @@ test.describe("Wave 3A 双端交互与文案精修 E2E", () => {
 				.get(storyId) as { head_node_id: string | null } | undefined;
 			const rootId = row?.head_node_id ?? null;
 			const now = new Date().toISOString();
-			const userId = `${storyId}-u1`;
-			const cand1 = `${storyId}-a1`;
-			const cand2 = `${storyId}-a2`;
 			const insert = db.prepare(
 				"INSERT INTO nodes (id, story_id, parent_id, role, raw, created_at) VALUES (?, ?, ?, ?, ?, ?)",
 			);
@@ -199,66 +199,26 @@ test.describe("Wave 3A 双端交互与文案精修 E2E", () => {
 		}
 
 		await page.goto(`/stories/${storyId}/play`);
-		const proseP = page.locator("article.flr .prose p").last();
-		await expect(proseP).toBeVisible();
+		await expect(page.getByTestId(NEXT_TESTIDS.playView)).toBeVisible();
+		await expect(page.getByTestId(NEXT_TESTIDS.floorList)).toContainText(
+			"铜灯在门廊边摇晃出暖黄色的光晕",
+		);
 
-		// 划选正文触发 SelectionRewritePopover
-		const selRect = await proseP.evaluate((el) => {
-			const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-			const textNode = walker.nextNode();
-			if (textNode === null) return null;
-			const range = document.createRange();
-			range.setStart(textNode, 0);
-			range.setEnd(textNode, Math.min(12, textNode.textContent?.length ?? 0));
-			const sel = window.getSelection();
-			sel?.removeAllRanges();
-			sel?.addRange(range);
-			el.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
-			document.dispatchEvent(new Event("selectionchange"));
-			const r = range.getBoundingClientRect();
-			return { top: r.top, bottom: r.bottom };
-		});
-		expect(selRect).not.toBeNull();
-		const pop = page.getByRole("toolbar", { name: "选段重写操作" });
-		await expect(pop).toBeVisible();
-		const popBox = await pop.boundingBox();
-		expect(popBox).not.toBeNull();
-		if (popBox !== null && selRect !== null) {
-			// 浮条必须完整位于选区上方或下方，不能遮挡选中正文
-			const aboveNoOverlap = popBox.y + popBox.height <= selRect.top + 2;
-			const belowNoOverlap = popBox.y >= selRect.bottom - 2;
-			expect(aboveNoOverlap || belowNoOverlap).toBe(true);
-		}
-		// 非编辑态按 Esc 关闭浮条
-		await page.keyboard.press("Escape");
-		await expect(pop).toHaveCount(0);
-
-		// 打开候选抽屉，确认未展开候选显示真实完整字数（> 80 字）且 Esc 先退对比再关弹窗
-		const moreBtn = page
-			.locator("article.flr")
-			.last()
-			.getByRole("button", { name: /查看全部 \d+ 个候选/ });
-		await moreBtn.click();
-		const dialog = page.getByRole("dialog", { name: "同楼候选列表" });
-		await expect(dialog).toBeVisible();
-		const firstItemChars = dialog
-			.locator(".candidate-item")
-			.first()
-			.locator(".candidate-chars");
-		await expect(firstItemChars).toContainText(`${longCandidateA.length} 字`);
-
-		await dialog
-			.locator(".candidate-item")
-			.first()
-			.getByRole("button", { name: "对比当前" })
+		// 候选抽屉：两个候选的字数与切换，Esc 关闭。
+		await page
+			.getByTestId(`${NEXT_TESTIDS.floorSwipeBadgePrefix}${cand2}`)
 			.click();
-		await expect(dialog.locator(".candidate-compare")).toBeVisible();
-		// 第 1 次 Esc：退出对比模式，抽屉保持打开
+		const drawer = page.getByTestId(NEXT_TESTIDS.versionDrawer);
+		await expect(drawer).toBeVisible();
+		await expect(drawer).toContainText("2");
+		await expect(drawer).toContainText("第一版长候选正文");
+		await expect(drawer).toContainText("第二版长候选正文");
 		await page.keyboard.press("Escape");
-		await expect(dialog.locator(".candidate-compare")).toHaveCount(0);
-		await expect(dialog).toBeVisible();
-		// 第 2 次 Esc：关闭整个候选弹窗
-		await page.keyboard.press("Escape");
-		await expect(dialog).toHaveCount(0);
+		await expect(drawer).toHaveCount(0);
+
+		// 版本徽标显示「当前第 2 个，共 2 个」，与候选数量一致。
+		await expect(
+			page.getByTestId(`${NEXT_TESTIDS.floorSwipeBadgePrefix}${cand2}`),
+		).toHaveAttribute("aria-label", /共 2 个/);
 	});
 });

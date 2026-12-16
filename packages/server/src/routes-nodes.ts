@@ -175,14 +175,16 @@ export function handleNodeRun(
 ): void {
 	requireNode(options.store, nodeId);
 	const run = options.store.getTurnRunForNode(nodeId);
-	if (run === null) {
-		throw new HttpError(404, "not_found", `楼层 ${nodeId} 没有运行记录`);
-	}
-	const view: NodeRunView = {
-		nodeId,
-		run,
-		events: options.store.listTurnRunEvents(run.runId),
-	};
+	// 楼层存在但没有运行行是合法空状态：快回合与后台生成的楼层都不写 `turn_runs`。
+	// 用 404 表达会让浏览器打一条 resource 错误，零报错门禁因此失效。
+	const view: NodeRunView =
+		run === null
+			? { nodeId, run: null, events: [] }
+			: {
+					nodeId,
+					run,
+					events: options.store.listTurnRunEvents(run.runId),
+				};
 	sendJson(res, 200, view);
 }
 
