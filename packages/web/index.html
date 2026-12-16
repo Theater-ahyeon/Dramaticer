@@ -12,9 +12,41 @@
 		<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
 		<link rel="manifest" href="/manifest.webmanifest" />
 		<title>Dramaticer</title>
+		<style>
+			/* 入口模块或依赖未下载时，仍能在原地址恢复。首屏正常挂载会替换这段内容。 */
+			#startup {
+				max-width: 26rem;
+				margin: 14vh auto 0;
+				padding: 0 1.5rem;
+				font: 1rem/1.65 var(--f-ui, system-ui, sans-serif);
+				animation: startup-delay 1.2s step-end;
+			}
+			#startup h1 {
+				font: 600 1.4rem/1.4 var(--f-serif, serif);
+			}
+			#startup a {
+				display: inline-block;
+				padding: 0.6rem 1.2rem;
+				border-radius: 0.4rem;
+				background: var(--cinnabar, #b83b2e);
+				color: var(--on-cinnabar, white);
+				text-decoration: none;
+			}
+			@keyframes startup-delay {
+				from { visibility: hidden; }
+				to { visibility: visible; }
+			}
+		</style>
 	</head>
 	<body>
-		<div id="root"></div>
+		<div id="root">
+			<main id="startup">
+				<h1>Dramaticer 尚未加载完成</h1>
+				<p>如果页面一直停在这里，请检查与服务器的连接，然后重新加载。</p>
+				<noscript><p>请先在浏览器中启用 JavaScript。</p></noscript>
+				<a href="">重新加载</a>
+			</main>
+		</div>
 		<script type="module" src="/src/main.tsx"></script>
 	</body>
 </html>
