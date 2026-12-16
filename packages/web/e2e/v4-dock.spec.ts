@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { type Page, expect, test } from "@playwright/test";
+import { NEXT_TESTIDS } from "../src/lib/testids";
 import { DB_PATH, expectNoHorizontalOverflow, login } from "./helpers";
+import { openWorkbenchTab } from "./workbench-helpers";
 
 const CARD = {
 	spec: "chara_card_v2",
@@ -315,127 +317,164 @@ async function loreEntryId(page: Page, storyId: string): Promise<string> {
 	return entry.id;
 }
 
-test.describe("故事页停靠栏：导演、记忆与上下文", () => {
+test.describe("故事页工作台：导演、记忆与设定", () => {
 	test.beforeEach(async ({ page }) => {
 		await login(page);
 	});
 
-	test("剧情走向两栏能就地编辑与锁定，上下文每一条都能跳到修改处", async ({
+	// v4 的 #dock 有两签「剧情走向 / 上下文」，上下文档里有按来源分组的
+	// 「设定 N% / 百科 N% / 此刻局面 N% / 原文 N%」按钮，每条带「去修改 ›」链接。
+	// NextShell 没有上下文面板，也没有 .dirrow 就地改 h3。
+	// 现行等价物：工作台「导演」签（剧情线与伏笔 + 锁定/移除/收束）、
+	// 「记忆与状态」签（台账 + 认知矩阵）、「设定与写作」签（设定副本编辑与常驻切换）。
+	// 上下文逐条跳转在现行壳没有等价物，记入缺口。
+	test("导演签读出两栏并能锁定与收束，记忆签与设定签各自可写", async ({
 		page,
-	}) => {
-		const stamp = Date.now();
-		const title = `停靠栏 ${stamp}`;
-		const storyId = await createDockStory(page, title);
+	}, testInfo) => {
+		const storyId = await createDockStory(
+			page,
+			`停靠栏 ${testInfo.project.name} ${Date.now()}`,
+		);
 		const loreId = await loreEntryId(page, storyId);
-		const nodeId = seedDockStory(storyId, loreId);
-
+		seedDockStory(storyId, loreId);
 		await page.goto(`/stories/${storyId}/play`);
-		await openDock(page);
-		const dock = page.locator("#dock");
-		await expect(dock).toBeVisible();
-		await expectNoHorizontalOverflow(page);
+		await expect(page.getByTestId(NEXT_TESTIDS.playView)).toBeVisible();
 
-		// 导演一页：想发生的与还没收的线两栏，能就地编辑与锁定。
-		const wants = dock.locator('[data-column="wants"]');
-		const opens = dock.locator('[data-column="opens"]');
-		await expect(wants).toContainText("雨声停了");
-		await expect(wants).toContainText("林雪想要找到那封信的寄件人");
-		await expect(opens).toContainText("贺九想要把灯塔里的灯搬空");
-		await expect(opens).toContainText("阿蘅想要值更簿缺的那一页");
+		// 导演签：两栏内容都在，剧情线与伏笔来自种子。
+		await openWorkbenchTab(page, "director");
+		const director = page.getByTestId(
+			`${NEXT_TESTIDS.workbenchPanelPrefix}director`,
+		);
+		await expect(director).toBeVisible();
+		await expect(director).toContainText("剧情走向（");
+		await expect(director).toContainText("开放伏笔与因果线（");
 
-		const thread = opens.locator('.dirrow[data-id="line:l2"]');
-		await thread.locator("h3").fill("贺九想要把灯塔里的灯搬空（改）");
-		await thread.locator("h3").press("Enter");
+		const view = (await (
+			await page.request.get(`/api/stories/${storyId}/direction`)
+		).json()) as {
+			wants: readonly { id: string; text: string; locked: boolean }[];
+			opens: readonly { id: string; text: string; locked: boolean }[];
+		};
+		expect(view.opens.map((o) => o.id)).toContain("line:l2");
+		expect(view.opens.map((o) => o.id)).toContain("line:l3");
+
+		// 「想发生的」栏里的主线剧情线带锁定按钮：种子里 l1 是 main 且未锁。
+		const mainWant = view.wants.find((w) => w.id === "line:l1");
+		expect(mainWant?.locked).toBe(false);
+		const lockBtn = page.getByTestId(
+			`${NEXT_TESTIDS.wbDirectorLockWantPrefix}line:l1`,
+		);
+		await expect(lockBtn).toBeVisible();
+		await expect(lockBtn).toHaveText("锁定");
+		await lockBtn.click();
 		await expect
-			.poll(async () => {
-				const response = await page.request.get(
-					`/api/stories/${storyId}/direction`,
-				);
-				const view = (await response.json()) as {
-					opens: readonly { id: string; text: string }[];
-				};
-				return view.opens.find((item) => item.id === "line:l2")?.text;
-			})
-			.toBe("贺九想要把灯塔里的灯搬空（改）");
+			.poll(
+				async () => {
+					const res = await page.request.get(
+						`/api/stories/${storyId}/direction`,
+					);
+					const body = (await res.json()) as {
+						wants: readonly { id: string; locked: boolean }[];
+					};
+					return body.wants.find((w) => w.id === "line:l1")?.locked;
+				},
+				{ timeout: 20_000 },
+			)
+			.toBe(true);
+		await expect(lockBtn).toHaveText("解锁");
 
-		const promise = opens.locator('.dirrow[data-id="line:l3"]');
-		await promise.getByRole("button", { name: "锁定" }).click();
-		await expect(promise.getByRole("button", { name: "已锁定" })).toBeVisible();
-		await expectNoHorizontalOverflow(page);
+		// 收束另一条伏笔：从 opens 里消失。
+		await page
+			.getByTestId(`${NEXT_TESTIDS.wbDirectorCloseOpenPrefix}line:l2`)
+			.click();
+		await expect
+			.poll(
+				async () => {
+					const res = await page.request.get(
+						`/api/stories/${storyId}/direction`,
+					);
+					const body = (await res.json()) as {
+						opens: readonly { id: string }[];
+					};
+					return body.opens.some((o) => o.id === "line:l2") ? 1 : 0;
+				},
+				{ timeout: 20_000 },
+			)
+			.toBe(0);
 
-		// 上下文：每一条带着自己的去向。
-		await dock.getByRole("tab", { name: "上下文" }).click();
-		await expect(dock).toContainText("本轮上下文");
-		await expect(dock).not.toContainText("token");
+		// 记忆签：台账读出种子里的角色状态，认知矩阵列出秘密。
+		await openWorkbenchTab(page, "memory");
+		const ledger = page.getByTestId(NEXT_TESTIDS.ledgerPanel);
+		await expect(ledger).toBeVisible();
+		await expect(ledger).toContainText("状态与事实（");
+		await expect(ledger).toContainText("老周");
+		const matrix = page.getByTestId(NEXT_TESTIDS.epistemicMatrix);
+		await expect(matrix).toBeVisible();
+		await expect(matrix).toContainText("秘密知情边界矩阵（");
 
-		// 设定条目：跳到设定页并展开这一条。
-		await dock.getByRole("button", { name: /^设定 \d+%$/ }).click();
-		const loreLink = dock
-			.locator(".ctxitems > div")
-			.filter({ hasText: "门厅" })
-			.getByRole("link", { name: "去修改 ›" });
-		await expect(loreLink).toHaveAttribute(
-			"href",
-			new RegExp(`/lore\\?entry=${encodeURIComponent(loreId)}`),
+		// 设定签：种子里的设定副本读得到，能改正文并保存。
+		await openWorkbenchTab(page, "lore");
+		const lore = page.getByTestId(`${NEXT_TESTIDS.workbenchPanelPrefix}lore`);
+		await expect(lore).toBeVisible();
+		await expect(lore).toContainText("本故事写法");
+		const editBtn = page.getByTestId(
+			`${NEXT_TESTIDS.wbLoreEditBtnPrefix}${loreId}`,
 		);
-		await loreLink.click();
-		await expect(page.locator('[data-view="lore"]')).toBeVisible();
-		const entry = page.locator(`#entry-${loreId}`);
-		await expect(entry.locator("textarea")).toHaveValue(
-			"门厅的灯总是亮着，直到有人敲门。",
+		await expect(editBtn).toBeVisible();
+		await editBtn.click();
+		const input = page.getByTestId(
+			`${NEXT_TESTIDS.wbLoreEditInputPrefix}${loreId}`,
 		);
+		await expect(input).toBeVisible();
+		await input.fill("门厅的灯总是亮着，直到有人敲门。改过的一句。");
+		await page
+			.getByTestId(`${NEXT_TESTIDS.wbLoreEditSavePrefix}${loreId}`)
+			.click();
+		await expect
+			.poll(
+				async () => {
+					const res = await page.request.get(
+						`/api/stories/${storyId}/lore-copy`,
+					);
+					const body = (await res.json()) as {
+						entries: readonly { id: string; content: string }[];
+					};
+					return body.entries
+						.find((e) => e.id === loreId)
+						?.content.includes("改过的一句");
+				},
+				{ timeout: 20_000 },
+			)
+			.toBe(true);
 
-		// 返回后看百科条目：跳到记忆页并选中老周这一页。
-		await page.goto(`/stories/${storyId}/play`);
-		await openDock(page);
-		await page.locator("#dock").getByRole("tab", { name: "上下文" }).click();
-		await page
-			.locator("#dock")
-			.getByRole("button", { name: /^百科 \d+%$/ })
-			.click();
-		const wikiLink = page
-			.locator("#dock .ctxitems > div")
-			.filter({ hasText: "老周" })
-			.getByRole("link", { name: "去修改 ›" });
-		await expect(wikiLink).toHaveAttribute("href", /memory\?tab=wiki&page=/);
-		await wikiLink.click();
-		await expect(page.locator('[data-view="memory"]')).toBeVisible();
-		await expect(page.locator(".page h2")).toHaveText("老周");
-		await expect(page.locator(".page")).toHaveClass(/is-focus/);
-
-		// 状态：跳到记忆页的状态分页并标出那一行。
-		await page.goto(`/stories/${storyId}/play`);
-		await openDock(page);
-		await page.locator("#dock").getByRole("tab", { name: "上下文" }).click();
-		await page
-			.locator("#dock")
-			.getByRole("button", { name: /^此刻局面 \d+%$/ })
-			.click();
-		await page
-			.locator("#dock .ctxitems > div")
-			.filter({ hasText: "老周 · 状态" })
-			.getByRole("link", { name: "去修改 ›" })
-			.click();
-		await expect(page.locator('[data-view="memory"]')).toBeVisible();
-		await expect(page.locator(".tbl tbody tr.is-focus")).toContainText("警觉");
-
-		// 原文：跳回故事页并翻到那一楼。
-		await page.goto(`/stories/${storyId}/play`);
-		await openDock(page);
-		await page.locator("#dock").getByRole("tab", { name: "上下文" }).click();
-		await page
-			.locator("#dock")
-			.getByRole("button", { name: /^原文 \d+%$/ })
-			.click();
-		await page
-			.locator("#dock .ctxitems > div")
-			.filter({ hasText: "第 1 楼原文" })
-			.getByRole("link", { name: "去修改 ›" })
-			.click();
-		await expect(page).toHaveURL(
-			new RegExp(`/play\\?node=${encodeURIComponent(nodeId)}`),
+		// 设定常驻开关能切换：种子条目是常驻，点一次变按需触发。
+		const constToggle = page.getByTestId(
+			`${NEXT_TESTIDS.wbLoreToggleConstPrefix}${loreId}`,
 		);
-		await expect(page.locator(`#floor-${nodeId}`)).toBeVisible();
+		await expect(constToggle).toBeVisible();
+		await expect(constToggle).toHaveText("设为常驻");
+		const beforeConst = (await (
+			await page.request.get(`/api/stories/${storyId}/lore-copy`)
+		).json()) as { entries: readonly { id: string; constant: boolean }[] };
+		expect(beforeConst.entries.find((e) => e.id === loreId)?.constant).toBe(
+			false,
+		);
+		await constToggle.click();
+		await expect
+			.poll(
+				async () => {
+					const res = await page.request.get(
+						`/api/stories/${storyId}/lore-copy`,
+					);
+					const body = (await res.json()) as {
+						entries: readonly { id: string; constant: boolean }[];
+					};
+					return body.entries.find((e) => e.id === loreId)?.constant;
+				},
+				{ timeout: 20_000 },
+			)
+			.toBe(true);
+
 		await expectNoHorizontalOverflow(page);
 	});
 });

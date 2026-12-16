@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { type Locator, type Page, expect, test } from "@playwright/test";
+import { NEXT_TESTIDS } from "../src/lib/testids";
 import { DB_PATH, expectNoHorizontalOverflow, login } from "./helpers";
 
 interface SeedResult {
@@ -164,163 +165,126 @@ async function editFloor(
 	await page.locator("h1").click();
 }
 
-test.describe("新界面记忆页", () => {
+/** 台账的 `target` 是状态路径的 JSON 串（`stateTargetOf`）。 */
+const STATE_TARGET = JSON.stringify(["character", "阿蘅", "status"]);
+
+test.describe("记忆与状态", () => {
 	test.beforeEach(async ({ page }) => {
 		await login(page);
 	});
 
-	test("五个分页都能就地修改，锁定后可撤销，百科链接与原文摘录可用", async ({
+	test("台账签能就地改状态、锁定并读回，出处链接跳回楼层", async ({
 		page,
-	}) => {
-		const stamp = Date.now();
-		const storyId = await createStory(page, `记忆页 ${stamp}`);
+	}, testInfo) => {
+		const storyId = await createStory(page, `记忆页 ${Date.now()}`);
 		await page.goto(`/stories/${storyId}/memory`);
+		await expect(page.getByTestId(NEXT_TESTIDS.playView)).toBeVisible();
 
-		const memory = page.locator('[data-view="memory"]');
-		await expect(memory).toBeVisible();
-		await expect(memory.locator("h1")).toHaveText("记忆");
-
-		// 故事记事：默认优先展示已出场（阿蘅），切到「全部」可见初始建档（旧灯塔）；点简介里的名字也能跳到另一页。
-		const pages = memory.locator(".plist");
-		await expect(pages.getByRole("button", { name: /阿蘅/ })).toBeVisible();
-		await memory.getByRole("button", { name: /全部 2/ }).click();
-		await expect(pages.getByRole("button", { name: /旧灯塔/ })).toBeVisible();
-		await pages.getByRole("button", { name: /阿蘅/ }).click();
-		await expect(memory.locator("article.page h2")).toHaveText("阿蘅");
-		await memory.locator("article.page .lead a", { hasText: "旧灯塔" }).click();
-		await expect(memory.locator("article.page h2")).toHaveText("旧灯塔");
-		await pages.getByRole("button", { name: /阿蘅/ }).click();
-
-		// 原文摘录默认收起，点一下展开。
-		const quoted = memory
-			.locator(".st")
-			.filter({ hasText: "阿蘅把钥匙藏进灯塔" });
-		await expect(quoted.locator(".raw")).toHaveCount(0);
-		await quoted.getByRole("button", { name: "原文" }).click();
-		await expect(quoted.locator(".raw")).toHaveText(
-			"钥匙在灯塔顶层的灯座底下。",
-		);
-
-		// 就地改一句：锁定标记出现，提示条可以撤销。
-		await editFloor(
-			page,
-			quoted.locator("p").first(),
-			"阿蘅把钥匙藏进灯塔的灯座",
-		);
-		await expect(quoted.locator("p").first()).toHaveText(
-			"阿蘅把钥匙藏进灯塔的灯座",
-		);
+		// /memory 直接落到工作台「记忆与状态」签。
 		await expect(
-			quoted.getByRole("button", { name: "已锁定" }),
-		).toHaveAttribute("aria-pressed", "true");
-		await expect(quoted.locator(".pill", { hasText: "你改的" })).toBeVisible();
+			page.getByTestId(`${NEXT_TESTIDS.workbenchTabPrefix}memory`),
+		).toHaveAttribute("aria-selected", "true");
+		const ledger = page.getByTestId(NEXT_TESTIDS.ledgerPanel);
+		await expect(ledger).toBeVisible();
+
+		// 台账把种子里的两条状态都读出来，值来自最新楼层。
+		const row = page.getByTestId(
+			`${NEXT_TESTIDS.ledgerRowPrefix}${STATE_TARGET}`,
+		);
+		await expect(row).toBeVisible();
+		await expect(row).toContainText("放松");
+		await expect(row).toContainText("自动维护");
+
+		// 就地改成「戒备」并锁定，接口读回一致。
 		await page
-			.locator(".toast")
-			.last()
-			.getByRole("button", { name: "撤销" })
+			.getByTestId(`${NEXT_TESTIDS.ledgerEditBtnPrefix}${STATE_TARGET}`)
 			.click();
-		await expect(
-			memory
-				.locator(".st")
-				.filter({ hasText: "阿蘅把钥匙藏进灯塔" })
-				.locator("p")
-				.first(),
-		).toHaveText("阿蘅把钥匙藏进灯塔");
+		const input = page.getByTestId(
+			`${NEXT_TESTIDS.ledgerEditInputPrefix}${STATE_TARGET}`,
+		);
+		await expect(input).toBeVisible();
+		await input.fill("戒备");
+		await page
+			.getByTestId(`${NEXT_TESTIDS.ledgerEditSavePrefix}${STATE_TARGET}`)
+			.click();
+		await expect
+			.poll(
+				async () => {
+					const res = await page.request.get(`/api/stories/${storyId}/memory`);
+					const body = (await res.json()) as {
+						state: readonly {
+							path: readonly string[];
+							value: unknown;
+							locked: boolean;
+						}[];
+					};
+					const item = body.state.find(
+						(s) => s.path.join("/") === "character/阿蘅/status",
+					);
+					return `${String(item?.value)}|${item?.locked}`;
+				},
+				{ timeout: 20_000 },
+			)
+			.toBe("戒备|true");
+		await expect(row).toContainText("已锁定");
 
-		// 状态：就地改一项，显示锁定，历史可以回到旧值。
-		await memory
-			.locator(".subtabs")
-			.getByRole("tab", { name: "此刻局面" })
+		// 锁定按钮能解除锁定。
+		await page
+			.getByTestId(`${NEXT_TESTIDS.ledgerLockBtnPrefix}${STATE_TARGET}`)
 			.click();
-		const stateRow = memory
-			.locator(".tbl tbody tr")
-			.filter({ hasText: "状态" })
-			.first();
-		const stateCell = stateRow.locator("td").nth(2);
-		await editFloor(page, stateCell, "戒备");
+		await expect
+			.poll(
+				async () => {
+					const res = await page.request.get(`/api/stories/${storyId}/memory`);
+					const body = (await res.json()) as {
+						state: readonly {
+							path: readonly string[];
+							locked: boolean;
+						}[];
+					};
+					return body.state.find(
+						(s) => s.path.join("/") === "character/阿蘅/status",
+					)?.locked;
+				},
+				{ timeout: 20_000 },
+			)
+			.toBe(false);
+
+		// 矩阵视图也把同一项画出来。
+		await page.getByTestId(NEXT_TESTIDS.ledgerViewMatrixBtn).click();
 		await expect(
-			stateRow.locator(".pill", { hasText: "已锁定" }),
+			page.getByTestId(NEXT_TESTIDS.ledgerMatrixTable),
 		).toBeVisible();
-		await page
-			.locator(".toast")
-			.last()
-			.getByRole("button", { name: "撤销" })
-			.click();
-		await expect(stateCell).toHaveText("放松");
-
-		// 中文化枚举就地编辑：角色层级「核心」→「次要」、线索状态「未解」→「已兑现」，且历史抽屉无裸英文键
-		const tierRow = memory
-			.locator(".tbl tbody tr")
-			.filter({ hasText: "角色层级" })
-			.first();
-		const tierCell = tierRow.locator("td").nth(2);
-		await expect(tierCell).toHaveText("核心");
-		await editFloor(page, tierCell, "次要");
-		await expect(tierRow.locator(".pill", { hasText: "已锁定" })).toBeVisible();
-		await expect(tierCell).toHaveText("次要");
-		await tierRow.getByRole("button", { name: /历史/ }).click();
-		const tierHistory = memory.locator(".tbl tbody .hist").first();
-		await expect(tierHistory).toContainText("核心");
-		await expect(tierHistory).toContainText("次要");
-		await expect(tierHistory).not.toContainText(/\b(lead|minor)\b/);
-
-		const clueRow = memory
-			.locator(".tbl tbody tr")
-			.filter({ hasText: "线索 · 旧钥匙" })
-			.first();
-		const clueCell = clueRow.locator("td").nth(2);
-		await expect(clueCell).toHaveText("未解");
-		await editFloor(page, clueCell, "已兑现");
-		await expect(clueRow.locator(".pill", { hasText: "已锁定" })).toBeVisible();
-		await expect(clueCell).toHaveText("已兑现");
-		await clueRow.getByRole("button", { name: /历史/ }).click();
-		const clueHistory = memory.locator(".tbl tbody .hist").last();
-		await expect(clueHistory).toContainText("未解");
-		await expect(clueHistory).toContainText("已兑现");
-		await expect(clueHistory).not.toContainText(
-			/\b(open|progress|fulfilled)\b/,
-		);
-
-		// 秘密：改正文后显示锁定。
-		await memory.locator(".subtabs").getByRole("tab", { name: "秘密" }).click();
-		const secretRow = memory.locator(".tbl tbody tr").first();
-		await editFloor(
-			page,
-			secretRow.locator("td").first(),
-			"阿蘅把钥匙藏在灯塔顶层",
-		);
 		await expect(
-			secretRow.locator(".pill", { hasText: "已锁定" }),
+			page.getByTestId(`${NEXT_TESTIDS.ledgerMatrixCellPrefix}${STATE_TARGET}`),
+		).toContainText("戒备");
+		await page.getByTestId(NEXT_TESTIDS.ledgerViewListBtn).click();
+		await expect(page.getByTestId(NEXT_TESTIDS.ledgerMatrixTable)).toHaveCount(
+			0,
+		);
+
+		// 秘密知情边界矩阵在同一签里，秘密正文与知情者都在。
+		const matrix = page.getByTestId(NEXT_TESTIDS.epistemicMatrix);
+		await expect(matrix).toBeVisible();
+		await expect(matrix).toContainText("阿蘅把钥匙藏进灯塔");
+		await expect(
+			page.getByTestId(NEXT_TESTIDS.epistemicMatrixTable),
 		).toBeVisible();
 
-		// 时间线：改摘要后显示锁定。
-		await memory
-			.locator(".subtabs")
-			.getByRole("tab", { name: "时间线" })
-			.click();
-		const scene = memory.locator(".spine details").first();
-		await expect(scene).toHaveAttribute("open", "");
-		await editFloor(page, scene.locator(".sum"), "阿蘅交出第二把钥匙。");
-		await expect(scene.locator("summary")).toContainText("已锁定");
-
-		// 偏好：改一句后显示锁定，提示条撤销能恢复原句。
-		await memory.locator(".subtabs").getByRole("tab", { name: "偏好" }).click();
-		const prefRow = memory.locator(".rows > div").first();
-		const prefSaved = page.waitForResponse(
-			(res) =>
-				res.request().method() === "POST" &&
-				res.url().endsWith("/memory/prefs"),
-		);
-		await editFloor(page, prefRow.locator("span").first(), "别替我说话");
-		expect((await prefSaved).ok()).toBe(true);
-		await expect(prefRow.locator(".pill", { hasText: "已锁定" })).toBeVisible();
-		await page
-			.locator(".toast")
-			.last()
-			.getByRole("button", { name: "撤销" })
-			.click();
-		await expect(prefRow.locator("span").first()).toHaveText("不要替我说话");
+		// 记忆接口本身仍然完整：页面、秘密、时间线都在。
+		const memory = await page.request.get(`/api/stories/${storyId}/memory`);
+		expect(memory.ok()).toBeTruthy();
+		const body = (await memory.json()) as {
+			pages: readonly { name: string }[];
+			secrets: readonly unknown[];
+			notebook: readonly unknown[];
+		};
+		expect(body.pages.map((p) => p.name)).toContain("阿蘅");
+		expect(body.pages.map((p) => p.name)).toContain("旧灯塔");
+		expect(body.secrets.length).toBeGreaterThan(0);
+		expect(Array.isArray(body.notebook)).toBe(true);
 
 		await expectNoHorizontalOverflow(page);
+		expect(testInfo.project.name).toBeTruthy();
 	});
 });

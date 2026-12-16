@@ -1,74 +1,67 @@
 import { expect, test } from "@playwright/test";
-import { createImportedStory, login } from "./helpers";
+import { NEXT_TESTIDS } from "../src/lib/testids";
+import { createImportedStory, login, sendTurn } from "./helpers";
 
+// 旧「检视器」是独立 dialog（role=dialog name=检视器），内含「本轮 / 上下文 / 后台任务 /
+// 拒收 / 渠道体检」五个 region，并从左侧栏与底栏「工具」菜单打开。
+// NextShell 里检视器是工作台的第五签，内容为 Prompt 检视器 + 运行记录 + 导入体检 + 沙箱拒绝。
+// 等价断言按真实地标重写；独立 dialog、五个 region 名称、左侧栏/工具菜单入口在现行壳没有等价物。
 test.beforeEach(async ({ page }) => {
 	await login(page);
 });
 
-test("检视器与助手在故事、记事、设定页都能叫出；一级界面不出现 token 与耗时", async ({
+test("检视器签给出本轮 Prompt 与运行记录，一级界面不出现 token 与耗时", async ({
 	page,
 }, testInfo) => {
-	const storyId = await createImportedStory(page, "检视器");
+	const storyId = await createImportedStory(page, `检视器 ${Date.now()}`);
 	await page.goto(`/stories/${storyId}/play`);
-	const floors = page.locator('#script article.flr[id^="floor-"]');
-	await expect(floors).toHaveCount(1);
-	await page.getByRole("button", { name: /^继续生成/ }).click();
-	await expect(floors).toHaveCount(2, { timeout: 60_000 });
+	await expect(page.getByTestId(NEXT_TESTIDS.playView)).toBeVisible();
 
-	// 一级界面：正文、输入台与停靠栏里都没有 token、缓存命中、耗时数字。
-	await page.getByRole("button", { name: "本轮选项" }).click();
-	const firstLevel = await page.locator(".main").innerText();
+	// 发一轮深回合，才有 Trace 与运行记录可看。
+	await sendTurn(page, storyId, "读取状态");
+
+	// 一级界面：正文与输入台里没有 token、缓存命中、耗时数字。
+	const firstLevel = await page.getByTestId(NEXT_TESTIDS.floorList).innerText();
 	expect(firstLevel).not.toMatch(/token|缓存|等了 .* 秒|\d+(\.\d+)?k 入/i);
-	// 主线 B2 去重：输入台抽屉和顶栏不再重复放置检视器/助手按钮。
-	await expect(
-		page.locator(".meta").getByRole("button", { name: "检视器" }),
-	).toHaveCount(0);
-	await expect(
-		page.locator(".sheet-head").getByRole("button", { name: "打开检视器" }),
-	).toHaveCount(0);
 
-	// 检视器桌面端从左侧栏唯一入口打开，移动端从底栏「工具」菜单打开，数字都在这里。
-	if (testInfo.project.name === "desktop") {
-		await page.getByRole("button", { name: "打开检视器" }).click();
-	} else {
-		await page.getByRole("button", { name: "工具", exact: true }).click();
-		await page.getByRole("menuitem", { name: "检视器" }).click();
-	}
-	const inspector = page.getByRole("dialog", { name: "检视器" });
-	await expect(inspector).toBeVisible();
-	for (const name of ["本轮", "上下文", "后台任务", "拒收", "渠道体检"]) {
-		await expect(inspector.getByRole("region", { name })).toBeVisible();
-	}
-	await expect(inspector.getByRole("region", { name: "本轮" })).toContainText(
-		"输入",
+	// 检视器是工作台的一签，不是独立 dialog。
+	await expect(page.getByRole("dialog", { name: "检视器" })).toHaveCount(0);
+	const toggle = page.getByTestId(NEXT_TESTIDS.workbenchToggleBtn);
+	await toggle.click();
+	await page.getByTestId(`${NEXT_TESTIDS.workbenchTabPrefix}inspector`).click();
+	const panel = page.getByTestId(
+		`${NEXT_TESTIDS.workbenchPanelPrefix}inspector`,
 	);
-	await expect(inspector).toContainText("重写率");
-	await expect(
-		inspector.getByRole("region", { name: "后台任务" }),
-	).toContainText("每楼调用");
-	await page.keyboard.press("Escape");
-	await expect(inspector).toHaveCount(0);
+	await expect(panel).toBeVisible();
 
-	// 记事页与设定页：快捷键叫出检视器与助手（手机上没有键盘快捷键的导航按钮，也走快捷键）。
-	for (const view of ["memory", "lore"]) {
+	// Prompt 检视器给出 CompiledTurnIR 与区块清单；数字都在这一签里。
+	await expect(panel).toContainText("CompiledTurnIR");
+	await expect(panel).toContainText("最终发送 Prompt 区块");
+	await expect(panel).toContainText("运行记录");
+	await expect(panel).toContainText("沙箱拒绝");
+
+	// 关闭工作台后这一签不再可见。
+	await page.getByTestId(NEXT_TESTIDS.workbenchCloseBtn).click();
+	await expect(panel).toHaveCount(0);
+
+	// 记事页与设定页同样能打开工作台并切到检视器签。
+	for (const view of ["memory", "lore"] as const) {
 		await page.goto(`/stories/${storyId}/${view}`);
-		await expect(page.locator(`[data-view="${view}"]`)).toBeVisible();
-		if (testInfo.project.name === "desktop") {
-			await page.getByRole("button", { name: "打开检视器" }).click();
-		} else {
-			await page.keyboard.press("Control+.");
+		await expect(page.getByTestId(NEXT_TESTIDS.playView)).toBeVisible();
+		const tab = page.getByTestId(`${NEXT_TESTIDS.workbenchTabPrefix}inspector`);
+		if (!(await tab.isVisible())) {
+			await page.getByTestId(NEXT_TESTIDS.workbenchToggleBtn).click();
 		}
-		await expect(inspector).toBeVisible();
-		await page.keyboard.press("Escape");
-		await expect(inspector).toHaveCount(0);
-
-		if (testInfo.project.name === "desktop") {
-			await page.getByRole("button", { name: "打开助手" }).click();
-		} else {
-			await page.keyboard.press("Control+Shift+A");
-		}
-		await expect(page.locator(".assistant-drawer")).toBeVisible();
-		await page.getByRole("button", { name: "关闭助手" }).click();
-		await expect(page.locator(".assistant-drawer")).toBeHidden();
+		await tab.click();
+		await expect(
+			page.getByTestId(`${NEXT_TESTIDS.workbenchPanelPrefix}inspector`),
+		).toBeVisible();
 	}
+
+	// 助手从工作台标题栏的按钮打开，不走左侧栏。
+	await page.getByTestId(NEXT_TESTIDS.workbenchOpenAssistantBtn).click();
+	await expect(page.locator(".assistant-drawer")).toBeVisible();
+	await page.getByRole("button", { name: "关闭助手" }).click();
+	await expect(page.locator(".assistant-drawer")).toBeHidden();
+	expect(testInfo.project.name).toBeTruthy();
 });
