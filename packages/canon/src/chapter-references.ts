@@ -1,5 +1,20 @@
 import type { SqliteExtensionPort } from "@dramaticer/core";
 
+/** 无原文导入包不能重新抽取：没有可切块的原文，任何清理都只会抹掉已有结果。 */
+export class CanonNoTextExtractionError extends Error {
+	readonly code = "canon_no_text_extraction";
+	readonly status = 409;
+	readonly bookId: string;
+	readonly bookTitle: string;
+
+	constructor(bookId: string, bookTitle: string) {
+		super(`原著《${bookTitle}》是不含原文的导入包，不能抽取或重新抽取`);
+		this.name = "CanonNoTextExtractionError";
+		this.bookId = bookId;
+		this.bookTitle = bookTitle;
+	}
+}
+
 export interface CanonBlockedChapterReference {
 	readonly chapterId: string;
 	readonly chapterTitle: string;

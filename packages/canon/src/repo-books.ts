@@ -205,7 +205,20 @@ export function mergeCanonChapterWithNext(
 	}
 	const next = rowToChapterRecord(nextRow);
 	const paragraphs = [...current.paragraphs, ...next.paragraphs];
-	const currentParagraphCount = current.paragraphs.length;
+	const currentParagraphCount =
+		current.paragraphs.length > 0
+			? current.paragraphs.length
+			: current.paragraphCount;
+	const nextParagraphCount =
+		next.paragraphs.length > 0 ? next.paragraphs.length : next.paragraphCount;
+	const mergedParagraphCount =
+		paragraphs.length > 0
+			? paragraphs.length
+			: currentParagraphCount + nextParagraphCount;
+	const mergedCharCount =
+		paragraphs.length > 0
+			? countCanonChars(paragraphs)
+			: current.charCount + next.charCount;
 	db.transaction(() => {
 		mergeChapterExtractionRows(
 			db,
@@ -257,8 +270,8 @@ export function mergeCanonChapterWithNext(
 			WHERE book_id = ? AND id = ?`,
 		).run(
 			JSON.stringify(paragraphs),
-			paragraphs.length,
-			countCanonChars(paragraphs),
+			mergedParagraphCount,
+			mergedCharCount,
 			bookId,
 			chapterId,
 		);

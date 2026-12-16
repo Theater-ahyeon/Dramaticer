@@ -8,13 +8,15 @@ import type {
 	CanonPackageView,
 } from "@dramaticer/protocol";
 import { canonStore } from "./canon-store.js";
-import { CanonChapterInUseError } from "./chapter-references.js";
+import {
+	CanonChapterInUseError,
+	CanonNoTextExtractionError,
+} from "./chapter-references.js";
 import { buildCanonStartingPages, buildCanonWorldIndex } from "./compile.js";
 import { estimateCanonExtraction } from "./estimate.js";
 import {
 	assertCanonBookExtractionAllowed,
 	assertCanonChapterExtractionAllowed,
-	beginCanonExtraction,
 } from "./extract.js";
 import { canonPackageFilename, exportCanonPackage } from "./package.js";
 import {
@@ -239,6 +241,9 @@ export async function handleCanonExtractBookRoute(
 			sendCanonChapterInUse(res, error);
 			return;
 		}
+		if (error instanceof CanonNoTextExtractionError) {
+			throw new CanonHttpError(409, "conflict", error.message);
+		}
 		throw error;
 	}
 	const worker = requireCanonWorker(ctx);
@@ -250,15 +255,7 @@ export async function handleCanonExtractBookRoute(
 			"没有可用的后台模型：在设置里配置 background 或 settler 角色",
 		);
 	}
-	try {
-		beginCanonExtraction(ctx.store, bookId, model);
-	} catch (error) {
-		if (error instanceof CanonChapterInUseError) {
-			sendCanonChapterInUse(res, error);
-			return;
-		}
-		throw error;
-	}
+	db.markCanonExtractionRunning(bookId, model);
 	worker.startBook(bookId);
 	sendJson(res, 202, canonExtractionView(ctx, bookId));
 }
@@ -288,6 +285,9 @@ export async function handleCanonChapterExtractRoute(
 		if (error instanceof CanonChapterInUseError) {
 			sendCanonChapterInUse(res, error);
 			return;
+		}
+		if (error instanceof CanonNoTextExtractionError) {
+			throw new CanonHttpError(409, "conflict", error.message);
 		}
 		throw error;
 	}
