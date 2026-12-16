@@ -22,7 +22,7 @@ const MODEL_DIR = path.join(SKILL_DIR, "model");
 const SPEC_PATH = path.join(MODEL_DIR, "ReplayProtocol.tla");
 const CFG_PATH = path.join(MODEL_DIR, "ReplayProtocol.cfg");
 
-export const SYNC_COMMIT = "988d1b5675fda111c081e7ffe11415135200820f";
+export const SYNC_COMMIT = "4feaff84d62f6933b2d47c383bf43d6853fd7849";
 
 /** Covered source files and their verified SHA-256 hashes at last model sync. */
 export const COVERED_FILES = {
@@ -63,7 +63,7 @@ export const COVERED_FILES = {
 	"packages/server/src/turns.ts":
 		"43a17c2d2c6d7a0d7d65b0b23b510affa571379372815b2b4bd50453b2e24ed4",
 	"packages/server/src/server.ts":
-		"5bc15fe9ac3fdf11ab690cd36a8c66ca0df4f708678e549da1074ec73468e5fc",
+		"14fd2179b1424c149a40d2e455709de38133cc350fd4adbf9bc01c4aedf18b69",
 	"packages/server/src/background.ts":
 		"8dc533c1ad7fde66e44071c99dac51f2304086fca82ab209819ae4140e1f1721",
 };
