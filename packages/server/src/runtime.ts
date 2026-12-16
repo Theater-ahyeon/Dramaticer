@@ -25,6 +25,7 @@ import {
 	emptyHostExtensions,
 	readGlobalPluginSettings,
 	readPluginsScopeRevision,
+	readWritingRevision,
 	resolveDefaultMaxTokens,
 	resolveModelForRole,
 	resolveSupportsPrefill,
@@ -183,7 +184,8 @@ export class StoryRuntimeManager {
 			}
 			throw error;
 		}
-		const scopeKey = `${settings.updatedAt}\u0000${scopeRevision}\u0000${JSON.stringify(mergedGlobals)}`;
+		const writingRevision = readWritingRevision(this.#store, storyId);
+		const scopeKey = `${settings.updatedAt}\u0000${scopeRevision}\u0000${writingRevision}\u0000${JSON.stringify(mergedGlobals)}`;
 		const key = `${scopeKey}\u0000${configFingerprint(config)}`;
 		const cached = this.#cache.get(storyId);
 		if (cached?.key === key) {
@@ -228,7 +230,8 @@ export class StoryRuntimeManager {
 			...readGlobalPluginSettings(this.#store),
 			...this.#globalPluginDefaults,
 		};
-		const scopeKey = `${settings.updatedAt}\u0000${scopeRevision}\u0000${JSON.stringify(mergedGlobals)}`;
+		const writingRevision = readWritingRevision(this.#store, storyId);
+		const scopeKey = `${settings.updatedAt}\u0000${scopeRevision}\u0000${writingRevision}\u0000${JSON.stringify(mergedGlobals)}`;
 		const cachedRuntime = this.#cache.get(storyId);
 		if (cachedRuntime?.scopeKey === scopeKey) {
 			this.#cache.delete(storyId);

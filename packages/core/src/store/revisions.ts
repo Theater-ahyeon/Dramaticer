@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type Database from "better-sqlite3";
 import { ROLLING_REVISION_KV_KEY } from "../domain/compiled-turn.js";
 import type { JsonValue } from "../json.js";
@@ -14,6 +15,45 @@ export const WRITING_REVISION_KV_KEY = "context.writing_revision";
 export const CODEX_REVISION_KV_KEY = "context.codex_revision";
 export const PLUGINS_SCOPE_OVERRIDES_KV_KEY = "plugins.scope_overrides";
 export const PLUGINS_SCOPE_REVISION_KV_KEY = "plugins.scope_revision";
+export const WRITING_PRESET_SOURCE_DIGEST_KV_KEY =
+	"writing.preset_source_digest";
+
+function canonicalizePresetValue(value: unknown): unknown {
+	if (Array.isArray(value)) return value.map(canonicalizePresetValue);
+	if (typeof value === "object" && value !== null) {
+		const sorted: Record<string, unknown> = {};
+		for (const key of Object.keys(value).sort()) {
+			sorted[key] = canonicalizePresetValue(
+				(value as Record<string, unknown>)[key],
+			);
+		}
+		return sorted;
+	}
+	return value;
+}
+
+/** 预设原件的内容指纹（键顺序与空白不影响结果），用于确认绑定是否仍指向同一份副本。 */
+export function writingPresetSourceDigest(source: unknown): string {
+	const canonical =
+		JSON.stringify(canonicalizePresetValue(source)) ?? "undefined";
+	return createHash("sha256").update(canonical).digest("hex");
+}
+
+export function writingPresetJsonSourceDigest(
+	rawJson: string,
+	label = "预设内容",
+): string {
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(rawJson);
+	} catch {
+		throw new Error(`${label} 不是合法的 JSON`);
+	}
+	if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+		throw new Error(`${label} 必须是 JSON 对象`);
+	}
+	return writingPresetSourceDigest(parsed);
+}
 export { ROLLING_REVISION_KV_KEY };
 
 export type StoryRevisionKey =

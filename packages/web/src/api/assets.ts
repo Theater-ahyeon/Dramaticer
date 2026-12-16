@@ -82,7 +82,11 @@ export function createAssetsApi(http: HttpTransport) {
 
 		async applyStoryPreset(
 			storyId: string,
-			request: { readonly preset: string; readonly name?: string },
+			request: {
+				readonly preset: string;
+				readonly name?: string;
+				readonly presetLibraryId?: string | null;
+			},
 		): Promise<ImportWritingPresetResult> {
 			return http.json<ImportWritingPresetResult>(
 				"POST",

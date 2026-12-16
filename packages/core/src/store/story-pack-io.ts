@@ -3,7 +3,11 @@ import type Database from "better-sqlite3";
 import type { NewMediaBlobInput } from "../domain/assets.js";
 import { isSandboxStorageScope } from "../domain/sandbox.js";
 import type { TimelineNode, TimelineRole } from "../timeline.js";
-import { ALL_STORY_REVISION_KEYS, bumpStoryRevisionByDb } from "./revisions.js";
+import {
+	ALL_STORY_REVISION_KEYS,
+	bumpStoryRevisionByDb,
+	writingPresetJsonSourceDigest,
+} from "./revisions.js";
 import {
 	writeStoryPackCastMembers,
 	writeStoryPackPostStoryAssets,
@@ -59,6 +63,126 @@ function remapVal(
 ): string | null {
 	if (typeof value !== "string" || value.length === 0) return null;
 	return map.get(value) ?? value;
+}
+
+function parseKvJsonString(value: unknown): string | null {
+	if (typeof value !== "string") return null;
+	try {
+		const parsed: unknown = JSON.parse(value);
+		return typeof parsed === "string" && parsed.trim().length > 0
+			? parsed.trim()
+			: null;
+	} catch {
+		return null;
+	}
+}
+
+function presetRawDigest(rawJson: unknown): string | null {
+	if (typeof rawJson !== "string") return null;
+	try {
+		return writingPresetJsonSourceDigest(rawJson);
+	} catch {
+		return null;
+	}
+}
+
+function samePresetRaw(left: unknown, right: unknown): boolean {
+	const leftDigest = presetRawDigest(left);
+	const rightDigest = presetRawDigest(right);
+	if (leftDigest !== null && rightDigest !== null) {
+		return leftDigest === rightDigest;
+	}
+	return left === right;
+}
+
+function prepareStoryPackWritingPreset(
+	db: Database.Database,
+	snapshot: StoryPackDbSnapshot,
+): {
+	readonly storyKv: readonly RawSqlRow[];
+	readonly boundWritingPreset: RawSqlRow | null;
+} {
+	const storyKv = snapshot.storyKv;
+	const bindingRow = storyKv.find(
+		(row) => row.key === "writing.preset_library_id",
+	);
+	const bindingId =
+		bindingRow === undefined ? null : parseKvJsonString(bindingRow.value);
+	let resolvedBound = snapshot.boundWritingPreset ?? null;
+	let nextKv: readonly RawSqlRow[] = storyKv;
+	let stripBinding = bindingRow !== undefined && bindingId === null;
+	const hasPresetTable = tableExists(db, "writing_presets");
+
+	if (resolvedBound !== null) {
+		const boundId =
+			typeof resolvedBound.id === "string" && resolvedBound.id.length > 0
+				? resolvedBound.id
+				: null;
+		if (boundId === null || !hasPresetTable) {
+			resolvedBound = null;
+			if (bindingRow !== undefined) stripBinding = true;
+		} else if (bindingRow !== undefined) {
+			if (bindingId !== boundId) {
+				resolvedBound = null;
+				stripBinding = true;
+			} else {
+				const existing = db
+					.prepare("SELECT * FROM writing_presets WHERE id = ?")
+					.get(boundId) as RawSqlRow | undefined;
+				if (
+					existing !== undefined &&
+					!samePresetRaw(existing.raw_json, resolvedBound.raw_json)
+				) {
+					let nextId = randomUUID();
+					while (
+						db
+							.prepare("SELECT 1 FROM writing_presets WHERE id = ?")
+							.get(nextId) !== undefined
+					) {
+						nextId = randomUUID();
+					}
+					resolvedBound = {
+						...resolvedBound,
+						id: nextId,
+						is_default: 0,
+					};
+					nextKv = storyKv.map((row) =>
+						row === bindingRow
+							? { ...row, value: JSON.stringify(nextId) }
+							: row,
+					);
+				}
+			}
+		} else {
+			const existing = db
+				.prepare("SELECT * FROM writing_presets WHERE id = ?")
+				.get(boundId) as RawSqlRow | undefined;
+			if (
+				existing !== undefined &&
+				!samePresetRaw(existing.raw_json, resolvedBound.raw_json)
+			) {
+				let nextId = randomUUID();
+				while (
+					db
+						.prepare("SELECT 1 FROM writing_presets WHERE id = ?")
+						.get(nextId) !== undefined
+				) {
+					nextId = randomUUID();
+				}
+				resolvedBound = { ...resolvedBound, id: nextId, is_default: 0 };
+			}
+		}
+	} else if (bindingRow !== undefined) {
+		stripBinding = true;
+	}
+
+	const finalKv = stripBinding
+		? nextKv.filter((row) => row.key !== "writing.preset_library_id")
+		: nextKv;
+	return {
+		storyKv: finalKv,
+		boundWritingPreset: resolvedBound,
+	};
 }
 
 function isPlainJsonRecord(value: unknown): value is Record<string, unknown> {
@@ -162,6 +286,12 @@ export function writeStoryPackDbSnapshot(
 		snapshot,
 		options,
 	);
+	const presetImport = prepareStoryPackWritingPreset(db, snapshot);
+	const writeSnapshot: StoryPackDbSnapshot = {
+		...snapshot,
+		storyKv: presetImport.storyKv,
+		boundWritingPreset: presetImport.boundWritingPreset,
+	};
 	// 1. 先创建故事记录（head_node_id 暂置 NULL，插入节点后再更新，满足 FK 与 stories_head_same_story）。
 	const hasEditRevision = (
 		db.pragma("table_info(stories)") as { readonly name: string }[]
@@ -205,7 +335,7 @@ export function writeStoryPackDbSnapshot(
 			story_id: newStoryId,
 		});
 	}
-	for (const kv of snapshot.storyKv) {
+	for (const kv of writeSnapshot.storyKv) {
 		const value =
 			kv.key === "story.checkpoints"
 				? remapStoryCheckpointsKvValue(kv.value, options.nodeIdMap)
@@ -682,7 +812,7 @@ export function writeStoryPackDbSnapshot(
 	}
 
 	// 7.5 导演规划树、百科修订、章末清点、代码插件安装记录及绑定预设快照。
-	writeStoryPackExtendedTables(db, snapshot, {
+	writeStoryPackExtendedTables(db, writeSnapshot, {
 		newStoryId,
 		nodeIdMap: options.nodeIdMap,
 		entityIdMap: options.entityIdMap,

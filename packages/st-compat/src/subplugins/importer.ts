@@ -31,6 +31,7 @@ import {
 	type TextTransformTestInput,
 	type TextTransformTestResult,
 	type TextTransformTester,
+	WRITING_PRESET_SOURCE_DIGEST_KV_KEY,
 	classifySandboxDomainHint,
 	isGlobalPluginEnabled,
 	isJsonObject,
@@ -44,6 +45,7 @@ import {
 	writeAssistantPrefill,
 	writeStyleExemplars,
 	writeWritingEntries,
+	writingPresetSourceDigest,
 } from "@dramaticer/core";
 import { exportStoryCharacterCard } from "../card-export.js";
 import {
@@ -709,6 +711,11 @@ export function createStPresetContentCodec(): PresetContentCodec<StoryStore> {
 				storyId,
 				result.mapping,
 				result.dials,
+			);
+			store.setStoryValue(
+				storyId,
+				WRITING_PRESET_SOURCE_DIGEST_KV_KEY,
+				writingPresetSourceDigest(preset.raw),
 			);
 			return { view, report: result.report };
 		},

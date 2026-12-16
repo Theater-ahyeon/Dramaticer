@@ -44,6 +44,9 @@ export function PromptPresetStudio() {
 	const [selectedStoryId, setSelectedStoryId] = useState("");
 	const [scopeFilter, setScopeFilter] = useState("all");
 	const [draft, setDraft] = useState<PresetDraft>(emptyPreset);
+	const [presetOrigin, setPresetOrigin] = useState<[string, string] | null>(
+		null,
+	);
 	const [activePromptId, setActivePromptId] = useState<string | null>("main");
 	const [dragId, setDragId] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
@@ -75,6 +78,7 @@ export function PromptPresetStudio() {
 				detail.rawJson,
 			);
 			setDraft(next);
+			setPresetOrigin([detail.id, detail.rawJson]);
 			setActivePromptId(next.prompts[0]?.identifier ?? null);
 		} catch (err) {
 			setNotice({ text: readErrorMessage(err), error: true });
@@ -97,6 +101,7 @@ export function PromptPresetStudio() {
 			if (moved) next.splice(toIndex, 0, moved);
 			return { ...prev, prompts: next };
 		});
+		setPresetOrigin(null);
 	};
 
 	const patchPrompt = (patch: Partial<PromptItem>) => {
@@ -107,10 +112,12 @@ export function PromptPresetStudio() {
 				p.identifier === activePrompt.identifier ? { ...p, ...patch } : p,
 			),
 		}));
+		setPresetOrigin(null);
 	};
 
 	const patchSampling = (patch: Partial<SamplingDraft>) => {
 		setDraft((prev) => ({ ...prev, sampling: { ...prev.sampling, ...patch } }));
+		setPresetOrigin(null);
 	};
 
 	const handleSave = async () => {
@@ -139,6 +146,7 @@ export function PromptPresetStudio() {
 				id: saved.id,
 				isDefault: saved.isDefault,
 			}));
+			setPresetOrigin([saved.id, rawJson]);
 			store.invalidate(STUDIO_RESOURCE_KEYS.presets, true);
 			setNotice({ text: `已保存预设「${saved.name}」` });
 		} catch (err) {
@@ -171,6 +179,7 @@ export function PromptPresetStudio() {
 		try {
 			await api.deletePreset(draft.id);
 			setDraft(emptyPreset());
+			setPresetOrigin(null);
 			store.invalidate(STUDIO_RESOURCE_KEYS.presets, true);
 			setNotice({ text: "预设已删除" });
 		} catch (err) {
@@ -200,6 +209,7 @@ export function PromptPresetStudio() {
 					detail.rawJson,
 				);
 				setDraft(next);
+				setPresetOrigin([detail.id, detail.rawJson]);
 				setActivePromptId(next.prompts[0]?.identifier ?? null);
 			}
 			setNotice({ text: `已导入 ${incoming.length} 个写作预设` });
@@ -215,13 +225,13 @@ export function PromptPresetStudio() {
 		setBusy(true);
 		setNotice(null);
 		try {
-			const rawJson = serializePresetJson({
-				...draft,
-				name: draft.name.trim() || "未命名预设",
-			});
+			const name = draft.name.trim() || "未命名预设";
+			const rawJson =
+				presetOrigin?.[1] ?? serializePresetJson({ ...draft, name });
 			const result = await api.applyStoryPreset(selectedStoryId, {
 				preset: rawJson,
-				name: draft.name.trim() || "未命名预设",
+				name,
+				presetLibraryId: presetOrigin?.[0] ?? null,
 			});
 			setNotice({
 				text: `已绑定并应用到当前故事（导入 ${result.report.inHistory} 条写作条目）`,
@@ -258,6 +268,7 @@ export function PromptPresetStudio() {
 						className="studio-btn studio-btn-primary"
 						onClick={() => {
 							setDraft(emptyPreset());
+							setPresetOrigin(null);
 							setActivePromptId("main");
 							setNotice(null);
 						}}
@@ -324,7 +335,10 @@ export function PromptPresetStudio() {
 						aria-label="预设名称"
 						placeholder="预设名称"
 						value={draft.name}
-						onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))}
+						onChange={(e) => {
+							setDraft((d) => ({ ...d, name: e.target.value }));
+							setPresetOrigin(null);
+						}}
 					/>
 					{draft.id ? (
 						<>
@@ -377,6 +391,7 @@ export function PromptPresetStudio() {
 								...prev,
 								prompts: [...prev.prompts, nextItem],
 							}));
+							setPresetOrigin(null);
 							setActivePromptId(id);
 						}}
 					>
@@ -405,7 +420,7 @@ export function PromptPresetStudio() {
 								type="checkbox"
 								aria-label={`启用 ${item.name}`}
 								checked={item.enabled}
-								onChange={(e) =>
+								onChange={(e) => {
 									setDraft((prev) => ({
 										...prev,
 										prompts: prev.prompts.map((p) =>
@@ -413,8 +428,9 @@ export function PromptPresetStudio() {
 												? { ...p, enabled: e.target.checked }
 												: p,
 										),
-									}))
-								}
+									}));
+									setPresetOrigin(null);
+								}}
 							/>
 							<button
 								type="button"
@@ -457,14 +473,15 @@ export function PromptPresetStudio() {
 								triggerTestId={NEXT_TESTIDS.studioPresetsPromptDeleteBtn}
 								confirmTestId={NEXT_TESTIDS.studioPresetsPromptDeleteConfirm}
 								cancelTestId={NEXT_TESTIDS.studioPresetsPromptDeleteCancel}
-								onConfirm={() =>
+								onConfirm={() => {
 									setDraft((prev) => ({
 										...prev,
 										prompts: prev.prompts.filter(
 											(p) => p.identifier !== item.identifier,
 										),
-									}))
-								}
+									}));
+									setPresetOrigin(null);
+								}}
 							/>
 						</div>
 					))}

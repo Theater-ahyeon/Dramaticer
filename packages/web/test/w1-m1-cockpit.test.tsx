@@ -378,6 +378,7 @@ describe("W1-M1 30秒开玩驾驶舱与工作室故事绑定", () => {
 			expect(applyPresetSpy).toHaveBeenCalledWith("s-1", {
 				preset: SAMPLE_PRESET_DETAIL.rawJson,
 				name: "长篇悬疑预设",
+				presetLibraryId: SAMPLE_PRESET_DETAIL.id,
 			});
 			expect(getSettingsSpy).toHaveBeenCalledWith("s-1");
 		});
