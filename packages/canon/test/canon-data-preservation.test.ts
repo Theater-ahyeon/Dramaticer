@@ -160,6 +160,42 @@ function fakeResponse(): {
 	};
 }
 
+function bindStoryToEvent(
+	store: StoryStore,
+	input: {
+		readonly bookId: string;
+		readonly eventId: number;
+		readonly chapterOrdinal: number;
+	},
+): { readonly storyId: string; readonly nodeId: string } {
+	const story = store.createStory({ title: "续抽绑定故事" });
+	const node = store.appendNode({
+		storyId: story.id,
+		parentId: null,
+		role: "assistant",
+		raw: "开局楼层",
+	});
+	store.setHead(story.id, node.id);
+	const canon = canonStore(store);
+	canon.saveStoryCanonBinding({
+		storyId: story.id,
+		bookId: input.bookId,
+		startEventId: input.eventId,
+		startChapterOrdinal: input.chapterOrdinal,
+		identityKind: "custom",
+		playerEntityName: "旅人",
+		playerPage: null,
+	});
+	canon.saveCanonCursor({
+		storyId: story.id,
+		nodeId: node.id,
+		eventId: input.eventId,
+		eventOrdinal: 1,
+		chapterOrdinal: input.chapterOrdinal,
+	});
+	return { storyId: story.id, nodeId: node.id };
+}
+
 function makeTextBook(
 	store: StoryStore,
 	chapters: readonly (readonly string[])[],
@@ -565,6 +601,255 @@ describe("原著数据保留复验", () => {
 		expect(canon.listCanonEvents(bookId)).toHaveLength(2);
 		expect(canon.listCanonVoices(bookId)).toHaveLength(2);
 		expect(canon.listCanonFacts(bookId)).toHaveLength(2);
+	});
+
+	it("红相：拆分后保留章与后半章都缺少抽取进度行", async () => {
+		const { store } = openTempStore();
+		const { bookId, chapterIds } = makeTextBook(store, [
+			["p1", "p2", "p3", "p4"],
+		]);
+		const chapterId = chapterIds[0] ?? "";
+		const canon = canonStore(store);
+		canon.ensureCanonExtraction(bookId);
+		canon.markCanonExtractionRunning(bookId, "fake-background");
+		await extractCanonChapter({
+			store,
+			client: emptyClient(),
+			model: "fake-background",
+			bookId,
+			chapterId,
+			mode: "resume",
+		});
+		canon.splitCanonChapter(bookId, chapterId, 2);
+		const chapters = canon.listCanonChapterRecords(bookId);
+		expect(chapters).toHaveLength(2);
+		for (const chapter of chapters) {
+			expect(
+				canon.getCanonChapterExtraction(chapter.id),
+				`第 ${chapter.ordinal} 章应有与拆分后段落对应的抽取进度行`,
+			).not.toBeNull();
+		}
+	});
+
+	it("红相：拆分后单章 resume 不应因缺进度行把绑定章判成 409", async () => {
+		const { store } = openTempStore();
+		const { bookId, chapterIds } = makeTextBook(store, [
+			["p1", "p2", "p3", "p4"],
+		]);
+		const chapterId = chapterIds[0] ?? "";
+		const canon = canonStore(store);
+		canon.ensureCanonExtraction(bookId);
+		canon.markCanonExtractionRunning(bookId, "fake-background");
+		let calls = 0;
+		await extractCanonChapter({
+			store,
+			client: {
+				async complete(request: LlmRequest): Promise<LlmResult> {
+					calls += 1;
+					const range = chunkRangeFromRequest(request);
+					return result(
+						JSON.stringify({
+							events: [
+								{
+									title: "后半绑定事件",
+									summary: "摘要",
+									digest: "第一句。",
+									participants: [],
+									location: null,
+									time: null,
+									paragraphStart: range.end - 1,
+									paragraphEnd: range.end,
+									isInterlude: false,
+								},
+							],
+							voices: [],
+							facts: [],
+						}),
+					);
+				},
+			},
+			model: "fake-background",
+			bookId,
+			chapterId,
+			mode: "resume",
+		});
+		expect(calls).toBe(1);
+		const originalEvent = canon.listCanonEvents(bookId)[0];
+		expect(originalEvent).toBeDefined();
+		if (originalEvent === undefined) return;
+		const { storyId, nodeId } = bindStoryToEvent(store, {
+			bookId,
+			eventId: originalEvent.id,
+			chapterOrdinal: 1,
+		});
+		const split = canon.splitCanonChapter(bookId, chapterId, 2);
+		const second = split?.second;
+		expect(second).toBeDefined();
+		if (second === undefined) return;
+		const eventInSecond = canon.listCanonEvents(bookId, {
+			chapterId: second.id,
+		});
+		expect(eventInSecond).toHaveLength(1);
+		const boundEventId = eventInSecond[0]?.id;
+		expect(boundEventId).toBe(originalEvent.id);
+
+		await expect(
+			extractCanonChapter({
+				store,
+				client: emptyClient(),
+				model: "fake-background",
+				bookId,
+				chapterId: second.id,
+				mode: "resume",
+			}),
+		).resolves.toBeDefined();
+		expect(
+			canon.listCanonEvents(bookId, { chapterId: second.id }),
+		).toHaveLength(1);
+		expect(canon.getStoryCanonBinding(storyId)?.startEventId).toBe(
+			boundEventId,
+		);
+		expect(canon.getCanonCursor(storyId, nodeId)?.eventId).toBe(boundEventId);
+	});
+
+	it("红相：拆分后整书抽取不与保留的绑定事件并存重复事件", async () => {
+		const { store } = openTempStore();
+		const { bookId, chapterIds } = makeTextBook(store, [
+			["少年一", "少年二", "少年三", "少年四"],
+		]);
+		const chapterId = chapterIds[0] ?? "";
+		const canon = canonStore(store);
+		canon.ensureCanonExtraction(bookId);
+		canon.markCanonExtractionRunning(bookId, "fake-background");
+		await extractCanonChapter({
+			store,
+			client: {
+				async complete(request: LlmRequest): Promise<LlmResult> {
+					const range = chunkRangeFromRequest(request);
+					return result(
+						JSON.stringify({
+							events: [
+								{
+									title: "后半绑定事件",
+									summary: "摘要",
+									digest: "第一句。",
+									participants: [],
+									location: null,
+									time: null,
+									paragraphStart: range.end - 1,
+									paragraphEnd: range.end,
+									isInterlude: false,
+								},
+							],
+							voices: [],
+							facts: [],
+						}),
+					);
+				},
+			},
+			model: "fake-background",
+			bookId,
+			chapterId,
+			mode: "resume",
+		});
+		const originalEvent = canon.listCanonEvents(bookId)[0];
+		expect(originalEvent).toBeDefined();
+		if (originalEvent === undefined) return;
+		const { storyId } = bindStoryToEvent(store, {
+			bookId,
+			eventId: originalEvent.id,
+			chapterOrdinal: 1,
+		});
+		const split = canon.splitCanonChapter(bookId, chapterId, 2);
+		const second = split?.second;
+		expect(second).toBeDefined();
+		if (second === undefined) return;
+
+		let calls = 0;
+		const retryClient: LlmClient = {
+			async complete(request: LlmRequest): Promise<LlmResult> {
+				calls += 1;
+				return result(extractionTextFor(request));
+			},
+		};
+		const ran = await runCanonBookExtraction({
+			store,
+			client: retryClient,
+			model: "fake-background",
+			bookId,
+		});
+		expect(calls).toBe(2);
+		expect(ran.doneChapters).toBe(2);
+		const secondEvents = canon.listCanonEvents(bookId, {
+			chapterId: second.id,
+		});
+		expect(secondEvents).toHaveLength(1);
+		expect(secondEvents[0]?.id).toBe(originalEvent.id);
+		expect(canon.getStoryCanonBinding(storyId)?.startEventId).toBe(
+			originalEvent.id,
+		);
+	});
+
+	it("红相：合并后续抽必须补跑失败范围并保留已完成事件 id 与绑定", async () => {
+		const { store } = openTempStore();
+		const { bookId, chapterIds } = makeTextBook(store, [
+			["少年推门。"],
+			["少年坐下。"],
+		]);
+		const firstChapterId = chapterIds[0] ?? "";
+		const canon = canonStore(store);
+		let firstCalls = 0;
+		const first = await runCanonBookExtraction({
+			store,
+			client: {
+				async complete(request: LlmRequest): Promise<LlmResult> {
+					firstCalls += 1;
+					if (chapterOrdinalFromRequest(request) === 2) {
+						throw new Error("第二块模型故意失败");
+					}
+					return result(extractionTextFor(request));
+				},
+			},
+			model: "fake-background",
+			bookId,
+		});
+		expect(firstCalls).toBe(2);
+		expect(first.status).toBe("failed");
+		const firstChapterEvents = canon.listCanonEvents(bookId, {
+			chapterId: firstChapterId,
+		});
+		expect(firstChapterEvents).toHaveLength(1);
+		const keptEventId = firstChapterEvents[0]?.id;
+		expect(keptEventId).toBeDefined();
+		if (keptEventId === undefined) return;
+		const { storyId } = bindStoryToEvent(store, {
+			bookId,
+			eventId: keptEventId,
+			chapterOrdinal: 1,
+		});
+		const merged = canon.mergeCanonChapterWithNext(bookId, firstChapterId);
+		expect(merged?.paragraphCount).toBe(2);
+
+		let retryCalls = 0;
+		const retried = await runCanonBookExtraction({
+			store,
+			client: {
+				async complete(request: LlmRequest): Promise<LlmResult> {
+					retryCalls += 1;
+					return result(extractionTextFor(request));
+				},
+			},
+			model: "fake-background",
+			bookId,
+		});
+		expect(retried.status).toBe("done");
+		expect(retryCalls).toBe(1);
+		const eventsAfter = canon.listCanonEvents(bookId, {
+			chapterId: firstChapterId,
+		});
+		expect(eventsAfter.some((event) => event.id === keptEventId)).toBe(true);
+		expect(eventsAfter.length).toBeGreaterThanOrEqual(2);
+		expect(canon.getStoryCanonBinding(storyId)?.startEventId).toBe(keptEventId);
 	});
 
 	it("抽取挂起时拆分更前章，迟到结果不写入过期章号", async () => {
