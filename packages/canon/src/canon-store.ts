@@ -1,4 +1,5 @@
 import type { SqliteExtensionPort } from "@dramaticer/core";
+import { getCanonChapterExtraction } from "./chapter-progress.js";
 import {
 	type CanonBookBindingReferenceCounts,
 	countCanonBookBindingReferences,
@@ -34,7 +35,6 @@ import {
 	ensureCanonChapterExtraction,
 	ensureCanonExtraction,
 	finishCanonExtraction,
-	getCanonChapterExtraction,
 	getCanonExtraction,
 	insertCanonChunkResults,
 	listCanonChapterExtractions,

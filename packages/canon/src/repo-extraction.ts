@@ -1,5 +1,9 @@
 import type { SqliteExtensionPort } from "@dramaticer/core";
 import {
+	getCanonChapterExtraction,
+	saveCanonChapterProgress,
+} from "./chapter-progress.js";
+import {
 	canonChapterCount,
 	requireCanonBook,
 	syncCanonBookStatus,
@@ -230,16 +234,6 @@ export function ensureCanonChapterExtraction(
 	return record;
 }
 
-export function getCanonChapterExtraction(
-	db: SqliteExtensionPort,
-	chapterId: string,
-): CanonChapterExtractionRecord | null {
-	const row = db
-		.prepare("SELECT * FROM canon_chapter_extractions WHERE chapter_id = ?")
-		.get(chapterId) as CanonChapterExtractionRow | undefined;
-	return row === undefined ? null : rowToChapterExtraction(row);
-}
-
 export function listCanonChapterExtractions(
 	db: SqliteExtensionPort,
 	bookId: string,
@@ -292,20 +286,10 @@ export function resetCanonChapterExtraction(
 		error: null,
 		tokens: 0,
 	}));
-	db.prepare(
-		`INSERT INTO canon_chapter_extractions
-		(chapter_id, book_id, chapter_ordinal, status, chunks,
-		 last_error, tokens, updated_at)
-		VALUES (?, ?, ?, 'pending', ?, NULL, 0, ?)
-		ON CONFLICT(chapter_id) DO UPDATE SET
-			status = 'pending', chunks = excluded.chunks,
-			last_error = NULL, tokens = 0, updated_at = excluded.updated_at`,
-	).run(
-		chapterId,
-		bookId,
-		defaults.chapterOrdinal,
-		JSON.stringify(chunks),
-		new Date().toISOString(),
+	saveCanonChapterProgress(
+		db,
+		{ id: chapterId, bookId, ordinal: defaults.chapterOrdinal },
+		{ status: "pending", chunks, lastError: null, tokens: 0 },
 	);
 	const record = getCanonChapterExtraction(db, chapterId);
 	if (record === null) {
@@ -328,6 +312,13 @@ export function insertCanonChunkResults(
 				)
 				.get(input.chapterId) as { readonly seq: number }
 		).seq;
+		const existingEvent = db.prepare(
+			`SELECT 1 FROM canon_events
+			WHERE chapter_id = ? AND paragraph_start = ? AND paragraph_end = ?
+				AND title = ? AND summary = ? AND digest = ? AND participants = ?
+				AND location IS ? AND time_text IS ? AND is_interlude = ?
+			LIMIT 1`,
+		);
 		const insertEvent = db.prepare(
 			`INSERT INTO canon_events
 			(book_id, chapter_id, chapter_ordinal, seq, title, summary, digest,
@@ -336,6 +327,24 @@ export function insertCanonChunkResults(
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		);
 		for (const event of input.events) {
+			const participants = JSON.stringify(event.participants);
+			const interlude = event.isInterlude ? 1 : 0;
+			// 缺进度的旧结果可与新事件共用段落，只有逐项相同才复用旧记录。
+			if (
+				existingEvent.get(
+					input.chapterId,
+					event.paragraphStart,
+					event.paragraphEnd,
+					event.title,
+					event.summary,
+					event.digest,
+					participants,
+					event.location,
+					event.timeText,
+					interlude,
+				) !== undefined
+			)
+				continue;
 			seq += 1;
 			insertEvent.run(
 				input.bookId,
@@ -345,12 +354,12 @@ export function insertCanonChunkResults(
 				event.title,
 				event.summary,
 				event.digest,
-				JSON.stringify(event.participants),
+				participants,
 				event.location,
 				event.timeText,
 				event.paragraphStart,
 				event.paragraphEnd,
-				event.isInterlude ? 1 : 0,
+				interlude,
 				now,
 			);
 		}
@@ -398,18 +407,29 @@ export function insertCanonChunkResults(
 			`INSERT INTO canon_facts
 			(book_id, chapter_id, chapter_ordinal, entity_name, aliases,
 			 entity_kind, fact, created_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			SELECT ?, ?, ?, ?, ?, ?, ?, ?
+			WHERE NOT EXISTS (
+				SELECT 1 FROM canon_facts
+				WHERE chapter_id = ? AND entity_name = ? AND aliases = ?
+					AND entity_kind = ? AND fact = ?
+			)`,
 		);
 		for (const fact of input.facts) {
+			const aliases = JSON.stringify(fact.aliases);
 			insertFact.run(
 				input.bookId,
 				input.chapterId,
 				input.chapterOrdinal,
 				fact.name,
-				JSON.stringify(fact.aliases),
+				aliases,
 				fact.kind,
 				fact.fact,
 				now,
+				input.chapterId,
+				fact.name,
+				aliases,
+				fact.kind,
+				fact.fact,
 			);
 		}
 	})();
