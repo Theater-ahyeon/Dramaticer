@@ -8,21 +8,51 @@ import {
 	type CanonStore,
 	canonStore,
 } from "./canon-store.js";
-import { planCanonChunks } from "./estimate.js";
+import {
+	reconcileCanonChunkRanges,
+	saveCanonChapterProgress,
+	settledCanonChapterProgress,
+} from "./chapter-progress.js";
+import {
+	CanonNoTextExtractionError,
+	assertChaptersExtractable,
+} from "./chapter-references.js";
 import {
 	canonicalizeExtraction,
-	chunkPlanMatches,
 	parseCanonExtractionResponse,
 	validateCanonChunkExtraction,
 } from "./extract-parse.js";
 import { buildCanonExtractionPrompt } from "./prompt.js";
 import type {
 	CanonChapterExtractionRecord,
+	CanonChapterRecord,
 	CanonChunkProgress,
 	CanonEntityKind,
 	CanonEntityRecord,
 	CanonExtractionRecord,
 } from "./types.js";
+
+function assertBookHasText(db: CanonStore, bookId: string): void {
+	const book = db.getCanonBook(bookId);
+	if (book === null) throw new Error(`原著 ${bookId} 不存在`);
+	if (!book.hasText) {
+		throw new CanonNoTextExtractionError(bookId, book.title);
+	}
+}
+
+function chapterStructureMatches(
+	db: CanonStore,
+	bookId: string,
+	chapterId: string,
+	snapshot: CanonChapterRecord,
+): boolean {
+	const current = db.getCanonChapter(bookId, chapterId);
+	if (current === null || current.ordinal !== snapshot.ordinal) return false;
+	if (current.paragraphs.length !== snapshot.paragraphs.length) return false;
+	return current.paragraphs.every(
+		(paragraph, index) => paragraph === snapshot.paragraphs[index],
+	);
+}
 
 export {
 	type CanonChunkValidationContext,
@@ -61,6 +91,80 @@ export interface CanonChapterExtractionResult {
 	readonly tokens: number;
 }
 
+interface ChapterExtractionPreparation {
+	readonly chapter: CanonChapterRecord;
+	readonly existing: CanonChapterExtractionRecord | null;
+	readonly clearResults: boolean;
+}
+
+function chapterExtractionPreparation(
+	db: CanonStore,
+	chapter: CanonChapterRecord,
+	mode: CanonChapterExtractionOptions["mode"],
+): ChapterExtractionPreparation {
+	const existing = db.getCanonChapterExtraction(chapter.id);
+	return {
+		chapter,
+		existing,
+		// 历史上仅有 done 标记和空块列表的行仍按整章重建处理。
+		clearResults:
+			mode === "full" ||
+			(existing?.status === "done" && existing.chunks.length === 0),
+	};
+}
+
+function assertChapterPreparationsAllowed(
+	db: CanonStore,
+	bookId: string,
+	preparations: readonly ChapterExtractionPreparation[],
+): void {
+	assertChaptersExtractable(
+		db.db,
+		bookId,
+		preparations
+			.filter(({ existing, clearResults }) => clearResults || existing === null)
+			.map(({ chapter }) => ({
+				chapterId: chapter.id,
+				chapterTitle: chapter.title,
+			})),
+	);
+}
+
+function prepareCanonChapter(
+	db: CanonStore,
+	{ chapter, existing, clearResults }: ChapterExtractionPreparation,
+): void {
+	if (clearResults) db.clearCanonChapterResults(chapter.id);
+	const chunks = reconcileCanonChunkRanges(
+		chapter.paragraphs,
+		clearResults ? [] : existing?.chunks,
+	);
+	saveCanonChapterProgress(
+		db.db,
+		chapter,
+		settledCanonChapterProgress(
+			chunks,
+			clearResults ? 0 : (existing?.tokens ?? 0),
+		),
+	);
+}
+
+/** 整书抽取的引用预检，路由用它提前返回 409。 */
+export function assertCanonBookExtractionAllowed(
+	store: CanonDbSource,
+	bookId: string,
+): void {
+	const db = canonStore(store);
+	assertBookHasText(db, bookId);
+	assertChapterPreparationsAllowed(
+		db,
+		bookId,
+		db
+			.listCanonChapterRecords(bookId)
+			.map((chapter) => chapterExtractionPreparation(db, chapter, "resume")),
+	);
+}
+
 /** 开始或继续：把任务标成 running，并为每章补齐块进度。 */
 export function beginCanonExtraction(
 	store: CanonDbSource,
@@ -68,22 +172,19 @@ export function beginCanonExtraction(
 	model: string | null,
 ): CanonExtractionRecord {
 	const db = canonStore(store);
-	db.ensureCanonExtraction(bookId);
-	const chapters = db.listCanonChapterRecords(bookId);
-	for (const chapter of chapters) {
-		const existing = db.getCanonChapterExtraction(chapter.id);
-		if (existing !== null && chunkPlanMatches(existing.chunks, chapter))
-			continue;
-		if (existing !== null) {
-			db.clearCanonChapterResults(chapter.id);
-		}
-		db.resetCanonChapterExtraction(bookId, chapter.id, {
-			chapterOrdinal: chapter.ordinal,
-			chunks: planCanonChunks(chapter.paragraphs),
-		});
-	}
-	db.refreshCanonExtraction(bookId);
-	return db.markCanonExtractionRunning(bookId, model);
+	const run = db.db.transaction(() => {
+		assertBookHasText(db, bookId);
+		const preparations = db
+			.listCanonChapterRecords(bookId)
+			.map((chapter) => chapterExtractionPreparation(db, chapter, "resume"));
+		assertChapterPreparationsAllowed(db, bookId, preparations);
+		db.ensureCanonExtraction(bookId);
+		for (const preparation of preparations)
+			prepareCanonChapter(db, preparation);
+		db.refreshCanonExtraction(bookId);
+		return db.markCanonExtractionRunning(bookId, model);
+	});
+	return run();
 }
 
 /** 从头跑到尾：跳过已完成章，失败章会重试；暂停或中断时保留已完成章。 */
@@ -101,11 +202,8 @@ export async function runCanonBookExtraction(
 		) {
 			return db.pauseCanonExtraction(bookId);
 		}
-		const existing = db.getCanonChapterExtraction(chapter.id);
-		if (
-			existing?.status === "done" &&
-			chunkPlanMatches(existing.chunks, chapter)
-		) {
+		if (db.getCanonChapter(bookId, chapter.id) === null) continue;
+		if (db.getCanonChapterExtraction(chapter.id)?.status === "done") {
 			options.onProgress?.(db.refreshCanonExtraction(bookId));
 			continue;
 		}
@@ -129,69 +227,100 @@ export async function runCanonBookExtraction(
 	return finalizeCanonExtraction(options.store, bookId);
 }
 
+/** 单章抽取的引用预检使用和整书抽取相同的判据。 */
+export function assertCanonChapterExtractionAllowed(
+	store: CanonDbSource,
+	bookId: string,
+	chapterId: string,
+	mode: "resume" | "full",
+): void {
+	const db = canonStore(store);
+	assertBookHasText(db, bookId);
+	const chapter = db.getCanonChapter(bookId, chapterId);
+	if (chapter === null) throw new Error(`章节不存在：${chapterId}`);
+	assertChapterPreparationsAllowed(db, bookId, [
+		chapterExtractionPreparation(db, chapter, mode),
+	]);
+}
+
 /** 单章重跑；resume 只补没完成的块，full 清掉旧结果与名册后整章重来。 */
 export async function extractCanonChapter(
 	options: CanonChapterExtractionOptions,
 ): Promise<CanonChapterExtractionResult> {
 	const db = canonStore(options.store);
 	const { bookId, chapterId } = options;
+	assertBookHasText(db, bookId);
 	const chapter = db.getCanonChapter(bookId, chapterId);
 	if (chapter === null) throw new Error(`章节不存在：${chapterId}`);
-	db.ensureCanonExtraction(bookId);
-	const plan = planCanonChunks(chapter.paragraphs);
-	const existing = db.getCanonChapterExtraction(chapterId);
-	const stale =
-		options.mode === "full" ||
-		existing === null ||
-		!chunkPlanMatches(existing.chunks, chapter);
-	if (stale) {
-		db.clearCanonChapterResults(chapterId);
+	const progress = db.db.transaction(() => {
+		const preparation = chapterExtractionPreparation(db, chapter, options.mode);
+		assertChapterPreparationsAllowed(db, bookId, [preparation]);
+		db.ensureCanonExtraction(bookId);
+		prepareCanonChapter(db, preparation);
 		if (options.mode === "full")
 			rebuildCanonEntityRoster(options.store, bookId);
-	}
-	const progress = stale
-		? db.resetCanonChapterExtraction(bookId, chapterId, {
-				chapterOrdinal: chapter.ordinal,
-				chunks: plan,
-			})
-		: existing;
-	if (progress === null) {
-		throw new Error(`章节 ${chapterId} 的抽取进度创建失败`);
-	}
-	const base = progress;
-	const chunks = plan.map(
-		(chunk, index) =>
-			base.chunks[index] ?? {
-				...chunk,
-				status: "pending" as const,
-				error: null,
-				tokens: 0,
-			},
-	);
-	db.setCanonChapterExtraction(bookId, chapterId, {
-		status: "running",
-		chunks,
-		lastError: null,
-		tokens: base.tokens,
-	});
+		return requireChapterExtraction(db, chapterId);
+	})();
+	if (progress.status === "done")
+		return { chapter: progress, calls: 0, tokens: progress.tokens };
+	const chunks = [...progress.chunks];
 	let calls = 0;
 	let tokens = progress.tokens;
 	let firstError: string | null = null;
-	for (let index = 0; index < plan.length; index += 1) {
-		const chunk = plan[index];
-		const current = chunks[index];
-		if (chunk === undefined || current === undefined) continue;
-		if (current.status === "done") continue;
+	const abortStaleChunk = (
+		chunkIndex: number,
+		started: CanonChapterExtractionRecord,
+	): CanonChapterExtractionResult => {
+		const currentExtraction = db.getCanonChapterExtraction(chapterId);
+		if (currentExtraction !== null) {
+			let restored = currentExtraction;
+			if (
+				currentExtraction.updatedAt === started.updatedAt &&
+				currentExtraction.chunks[chunkIndex]?.status === "running"
+			) {
+				const restoredChunks = currentExtraction.chunks.map((item, index) =>
+					index === chunkIndex ? { ...item, status: "pending" as const } : item,
+				);
+				restored = db.setCanonChapterExtraction(
+					bookId,
+					chapterId,
+					settledCanonChapterProgress(restoredChunks, tokens),
+				);
+				db.refreshCanonExtraction(bookId);
+			}
+			return {
+				chapter: restored,
+				calls,
+				tokens,
+			};
+		}
+		const currentChapter = db.getCanonChapter(bookId, chapterId);
+		return {
+			chapter: {
+				chapterId,
+				bookId,
+				chapterOrdinal: currentChapter?.ordinal ?? chapter.ordinal,
+				status: "pending",
+				chunks: [],
+				lastError: "章节结构在抽取期间发生变化，本次结果未写入",
+				tokens: 0,
+				updatedAt: new Date().toISOString(),
+			},
+			calls,
+			tokens,
+		};
+	};
+	for (const [index, chunk] of chunks.entries()) {
+		if (chunk.status === "done") continue;
 		if (
 			db.getCanonExtraction(bookId)?.status !== "running" ||
 			options.signal?.aborted
 		) {
-			db.setCanonChapterExtraction(bookId, chapterId, {
-				status: hasFailed(chunks) ? "failed" : "pending",
-				chunks,
-				lastError: firstError,
-				tokens,
-			});
+			db.setCanonChapterExtraction(
+				bookId,
+				chapterId,
+				settledCanonChapterProgress(chunks, tokens),
+			);
 			db.refreshCanonExtraction(bookId);
 			return {
 				chapter: requireChapterExtraction(db, chapterId),
@@ -199,13 +328,25 @@ export async function extractCanonChapter(
 				tokens,
 			};
 		}
-		chunks[index] = { ...current, status: "running", error: null };
-		db.setCanonChapterExtraction(bookId, chapterId, {
+		chunks[index] = { ...chunk, status: "running", error: null };
+		const started = db.setCanonChapterExtraction(bookId, chapterId, {
 			status: "running",
 			chunks,
 			lastError: firstError,
 			tokens,
 		});
+		const canWrite = () => {
+			if (
+				options.signal?.aborted ||
+				!chapterStructureMatches(db, bookId, chapterId, chapter)
+			)
+				return false;
+			const active = db.getCanonChapterExtraction(chapterId);
+			return (
+				active?.updatedAt === started.updatedAt &&
+				active.chunks[index]?.status === "running"
+			);
+		};
 		const roster = db.listCanonEntities(bookId);
 		const prompt = buildCanonExtractionPrompt({
 			bookTitle: db.getCanonBook(bookId)?.title ?? "原著",
@@ -243,6 +384,7 @@ export async function extractCanonChapter(
 				},
 				NO_CONTINUATION,
 			);
+			if (!canWrite()) return abortStaleChunk(index, started);
 			usedTokens += recordUsage(result);
 			if (isLengthTruncated(result) && !options.signal?.aborted) {
 				activeMaxTokens = CANON_EXTRACT_RETRY_MAX_TOKENS;
@@ -257,6 +399,7 @@ export async function extractCanonChapter(
 					},
 					NO_CONTINUATION,
 				);
+				if (!canWrite()) return abortStaleChunk(index, started);
 				usedTokens += recordUsage(result);
 			}
 			let extracted: ReturnType<typeof parseCanonExtractionResponse>;
@@ -281,39 +424,36 @@ export async function extractCanonChapter(
 				roster,
 				chapter.ordinal,
 			);
-			db.insertCanonChunkResults({
-				bookId,
-				chapterId,
-				chapterOrdinal: chapter.ordinal,
-				events: canonical.events,
-				voices: canonical.voices,
-				facts: canonical.facts,
-			});
-			db.upsertCanonEntities(bookId, canonical.entities);
-			chunks[index] = {
-				...chunkStatus(chunks[index], "done"),
-				error: null,
-				tokens: (chunks[index]?.tokens ?? 0) + usedTokens,
-			};
-		} catch (error) {
-			if (options.signal?.aborted) {
+			let staleAtCommit = false;
+			db.db.transaction(() => {
+				if (!canWrite()) {
+					staleAtCommit = true;
+					return;
+				}
+				db.insertCanonChunkResults({
+					bookId,
+					chapterId,
+					chapterOrdinal: chapter.ordinal,
+					events: canonical.events,
+					voices: canonical.voices,
+					facts: canonical.facts,
+				});
+				db.upsertCanonEntities(bookId, canonical.entities);
 				chunks[index] = {
-					...chunkStatus(chunks[index], "pending"),
+					...chunkStatus(chunks[index], "done"),
 					error: null,
+					tokens: (chunks[index]?.tokens ?? 0) + usedTokens,
 				};
 				db.setCanonChapterExtraction(bookId, chapterId, {
-					status: "pending",
+					status: "running",
 					chunks,
 					lastError: firstError,
 					tokens,
 				});
-				db.refreshCanonExtraction(bookId);
-				return {
-					chapter: requireChapterExtraction(db, chapterId),
-					calls,
-					tokens,
-				};
-			}
+			})();
+			if (staleAtCommit) return abortStaleChunk(index, started);
+		} catch (error) {
+			if (!canWrite()) return abortStaleChunk(index, started);
 			const message = error instanceof Error ? error.message : String(error);
 			firstError ??= message;
 			chunks[index] = {
@@ -329,13 +469,11 @@ export async function extractCanonChapter(
 		});
 		db.refreshCanonExtraction(bookId);
 	}
-	const status = hasFailed(chunks) ? "failed" : "done";
-	db.setCanonChapterExtraction(bookId, chapterId, {
-		status,
-		chunks,
-		lastError: firstError,
-		tokens,
-	});
+	db.setCanonChapterExtraction(
+		bookId,
+		chapterId,
+		settledCanonChapterProgress(chunks, tokens),
+	);
 	db.refreshCanonExtraction(bookId);
 	return {
 		chapter: requireChapterExtraction(db, chapterId),
@@ -428,14 +566,10 @@ function isLengthTruncated(
 
 function chunkStatus(
 	chunk: CanonChunkProgress | undefined,
-	status: "pending" | "done" | "failed",
+	status: "done" | "failed",
 ): CanonChunkProgress {
 	if (chunk === undefined) throw new Error("块进度丢失");
 	return { ...chunk, status };
-}
-
-function hasFailed(chunks: readonly CanonChunkProgress[]): boolean {
-	return chunks.some((chunk) => chunk.status === "failed");
 }
 
 function requireChapterExtraction(

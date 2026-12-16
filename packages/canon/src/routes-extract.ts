@@ -8,9 +8,16 @@ import type {
 	CanonPackageView,
 } from "@dramaticer/protocol";
 import { canonStore } from "./canon-store.js";
+import {
+	CanonChapterInUseError,
+	CanonNoTextExtractionError,
+} from "./chapter-references.js";
 import { buildCanonStartingPages, buildCanonWorldIndex } from "./compile.js";
 import { estimateCanonExtraction } from "./estimate.js";
-import { beginCanonExtraction } from "./extract.js";
+import {
+	assertCanonBookExtractionAllowed,
+	assertCanonChapterExtractionAllowed,
+} from "./extract.js";
 import { canonPackageFilename, exportCanonPackage } from "./package.js";
 import {
 	CanonHttpError,
@@ -23,6 +30,7 @@ import {
 	requireCanonChapter,
 	requireCanonWorker,
 	requireMethod,
+	sendCanonChapterInUse,
 	sendJson,
 } from "./routes-common.js";
 
@@ -226,6 +234,18 @@ export async function handleCanonExtractBookRoute(
 		sendJson(res, 200, canonExtractionView(ctx, bookId));
 		return;
 	}
+	try {
+		assertCanonBookExtractionAllowed(ctx.store, bookId);
+	} catch (error) {
+		if (error instanceof CanonChapterInUseError) {
+			sendCanonChapterInUse(res, error);
+			return;
+		}
+		if (error instanceof CanonNoTextExtractionError) {
+			throw new CanonHttpError(409, "conflict", error.message);
+		}
+		throw error;
+	}
 	const worker = requireCanonWorker(ctx);
 	const model = await worker.modelAlias();
 	if (model === null) {
@@ -235,7 +255,7 @@ export async function handleCanonExtractBookRoute(
 			"没有可用的后台模型：在设置里配置 background 或 settler 角色",
 		);
 	}
-	beginCanonExtraction(ctx.store, bookId, model);
+	db.markCanonExtractionRunning(bookId, model);
 	worker.startBook(bookId);
 	sendJson(res, 202, canonExtractionView(ctx, bookId));
 }
@@ -258,6 +278,18 @@ export async function handleCanonChapterExtractRoute(
 			throw fieldError("mode", "mode 只能是 resume 或 full");
 		}
 		mode = body.mode;
+	}
+	try {
+		assertCanonChapterExtractionAllowed(ctx.store, bookId, chapterId, mode);
+	} catch (error) {
+		if (error instanceof CanonChapterInUseError) {
+			sendCanonChapterInUse(res, error);
+			return;
+		}
+		if (error instanceof CanonNoTextExtractionError) {
+			throw new CanonHttpError(409, "conflict", error.message);
+		}
+		throw error;
 	}
 	const worker = requireCanonWorker(ctx);
 	const model = await worker.modelAlias();

@@ -5,7 +5,7 @@ Play stage & turn execution lets a user read rich story floors (Markdown, persis
 ## Sub-features
 
 - `play-rich-turn-and-cache` sends a live SSE turn (`next-composer-textarea` + `next-composer-send-btn`), renders streaming thinking (`next-streaming-thinking`) and rich floor content (`next-rich-body-<nodeId>`), and updates `next-topbar-cache-slot` / `next-topbar-cache-open`.
-- `play-topbar-capsule-and-stage` opens `next-topbar-capsule-popover` (`model`/`channel`/`temperature`/`maxTokens`/`preset`/`persona`), toggles `书卷`/`剧场排版`/`禅模式` (`data-zen="1"`), and opens `支线 ▾` (`next-branch-dropdown-menu`).
+- `play-topbar-capsule-and-stage` opens `next-topbar-capsule-popover` (`model`/`channel`（只读文本 `next-capsule-channel-readonly`）/`temperature`/`maxTokens`/`preset`/`persona`), toggles `书卷`/`剧场排版`/`禅模式` (`data-zen="1"`), and opens `支线 ▾` (`next-branch-dropdown-menu`).
 - `play-swipe-edit-retract-i4-undo` generates a candidate (`next-floor-add-candidate-btn`), exercises 3-part inline swipe (`next-floor-swipe-prev-<id>`, `next-floor-swipe-<id>` → `next-version-drawer`, `next-floor-swipe-next-<id>`), edits inline (`E` → `next-floor-inline-editor` + `next-floor-inline-save`), retracts tail floor (`next-floor-retract-btn`), undoes via `next-undo-btn`, and proves original SQLite `raw` is untouched (I4).
 - `play-workbench-5tabs-and-assistant` cycles all 5 tabs of `next-workbench` (`memory`, `director`, `timeline`, `lore`, `inspector` with `next-prompt-inspector` & `next-workbench-diagnostics-card`) and opens standalone lazy `AssistantDrawer` (`aside.assistant-drawer[role="dialog"]`).
 - `play-virtual-window` activates `next-floor-window-viewport` and `next-floor-window-toolbar` jump controls automatically when a story exceeds 80 floors.
@@ -37,5 +37,5 @@ Preconditions:
 - `next-workbench` has **5 tabs** (`memory`, `director`, `timeline`, `lore`, `inspector`); `next-workbench-tab-settings` and `next-workbench-tab-assistant` do not exist.
 - Topbar labels are `支线 ▾` (`next-branch-dropdown-btn`, replaced by `next-canon-track-badge` on Canon stories) and `原卡交互面板` (`next-heavy-card-toggle`).
 - `next-composer-steer-btn` only renders while generating (`runId !== null`) in `plan` / `deep` modes, and `plan` mode requires `native.plan-mode` enabled.
-- `NextFloorWindow` virtual scroll activates only when `nodes.length > 80`; test it by importing a >80-message `.jsonl` chat.
+- `NextFloorWindow` virtual scroll activates only when `nodes.length > 80` (`packages/web/src/lib/virtual-window.ts:1`), but the first path page loads at most 60 floors (`PLAY_PATH_DEFAULT_PAGE = 60`, `packages/web/src/lib/play-path-paging.ts:6`). After importing a >80-message `.jsonl` chat, click `next-floor-load-older` until the cumulative path exceeds 80 floors before asserting `next-floor-window-viewport` and `next-floor-window-toolbar`.
 - With the fake channel enabled, assistant prose is deterministic synthetic text; do not claim live LLM quality.

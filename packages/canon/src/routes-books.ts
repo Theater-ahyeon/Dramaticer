@@ -8,6 +8,7 @@ import type {
 	ImportCanonPackageResult,
 } from "@dramaticer/protocol";
 import { canonStore } from "./canon-store.js";
+import { CanonChapterInUseError } from "./chapter-references.js";
 import { canonBookTitle, decodeCanonBytes } from "./decode.js";
 import { isEpubZipBytes, parseEpubToCanonChapters } from "./epub-import.js";
 import { importCanonPackage } from "./package.js";
@@ -23,6 +24,7 @@ import {
 	requireCanonBook,
 	requireCanonChapter,
 	requireMethod,
+	sendCanonChapterInUse,
 	sendEmpty,
 	sendJson,
 	toBadRequest,
@@ -180,10 +182,16 @@ export function handleCanonBookItem(
 ): void {
 	const db = canonStore(ctx.store);
 	if (method === "DELETE") {
+		const bindings = db.countCanonBookBindingReferences(bookId);
 		if (!db.deleteCanonBook(bookId)) {
 			throw new CanonHttpError(404, "not_found", `原著不存在：${bookId}`);
 		}
-		sendEmpty(res, 204);
+		ctx.log?.(
+			`[canon] 删除原著 ${bookId} 级联删除引用：story_canon=${bindings.storyCanon} canon_cursors=${bindings.cursors} canon_event_edits=${bindings.eventEdits} total=${bindings.total}`,
+		);
+		sendEmpty(res, 204, {
+			"X-Canon-Deleted-Bindings": String(bindings.total),
+		});
 		return;
 	}
 	requireMethod(method, ["GET"]);
@@ -287,6 +295,10 @@ export async function handleCanonChapterMutation(
 		try {
 			result = db.splitCanonChapter(bookId, chapterId, paragraphIndex);
 		} catch (error) {
+			if (error instanceof CanonChapterInUseError) {
+				sendCanonChapterInUse(res, error);
+				return;
+			}
 			throw toBadRequest(error, "paragraphIndex");
 		}
 		if (result === null) {

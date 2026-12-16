@@ -118,7 +118,7 @@ test.describe("原著导入与分章", () => {
 		await expect(paras).toHaveCount(3);
 		await expect(paras.nth(1)).toContainText("第三天，雨停了。");
 
-		// 章节编辑：接口层（正文标题与类型），界面不再提供就地改标题。
+		// 章节编辑：在预览区改标题与类型，刷新后读回。
 		const detail = (await (
 			await page.request.get(`/api/canon/books/${bookId}`)
 		).json()) as {
@@ -126,18 +126,58 @@ test.describe("原著导入与分章", () => {
 		};
 		const second = detail.chapters.find((c) => c.ordinal === 2);
 		expect(second).toBeDefined();
-		const patched = await page.request.patch(
-			`/api/canon/books/${bookId}/chapters/${second?.id}`,
-			{ data: { title: "第一章 e2e 改名", kind: "extra" } },
-		);
-		expect(patched.status()).toBe(200);
-		const patchedBody = (await patched.json()) as {
-			chapter: { title: string; kind: string };
-		};
-		expect(patchedBody.chapter.title).toBe("第一章 e2e 改名");
-		expect(patchedBody.chapter.kind).toBe("extra");
+		await page
+			.getByTestId(NEXT_TESTIDS.canonChapterTitleInput)
+			.fill("第一章 e2e 改名");
+		await page
+			.getByTestId(NEXT_TESTIDS.canonChapterKindSelect)
+			.selectOption("extra");
+		await page.getByTestId(NEXT_TESTIDS.canonChapterSaveBtn).click();
+		await expect(
+			chapterButtons(page).filter({ hasText: /第一章 e2e 改名/ }),
+		).not.toHaveCount(0);
+		await page.reload();
+		await expect(chapterButtons(page)).toHaveCount(8);
+		await selectChapter(page, /第一章 e2e 改名/);
+		await expect(
+			page.getByTestId(NEXT_TESTIDS.canonChapterTitleInput),
+		).toHaveValue("第一章 e2e 改名");
+		await expect(
+			page.getByTestId(NEXT_TESTIDS.canonChapterKindSelect),
+		).toHaveValue("extra");
 
-		// 合并下一章：章数减一，段落并入。
+		// 界面合并下一章：后果说明可见，章数减一，下一章内容并入。
+		await expect(
+			page.getByText("合并会删除下一章并把它的内容并入当前章，且不可撤销。"),
+		).toBeVisible();
+		await page.getByTestId(NEXT_TESTIDS.canonChapterMergeBtn).click();
+		await expect(chapterButtons(page)).toHaveCount(7);
+		await expect(
+			chapterButtons(page).filter({ hasText: /第二章 旧信/ }),
+		).toHaveCount(0);
+
+		// 界面在第 2 段后拆分：出现「（续）」章且刷新后仍在。
+		await expect(
+			page.getByText("拆分会生成「（续）」章，且不可撤销。"),
+		).toBeVisible();
+		await page.getByTestId(NEXT_TESTIDS.canonChapterSplitIndexInput).fill("2");
+		await page.getByTestId(NEXT_TESTIDS.canonChapterSplitBtn).click();
+		await expect(chapterButtons(page)).toHaveCount(8);
+		await expect(
+			chapterButtons(page).filter({ hasText: /第一章 e2e 改名（续）/ }),
+		).not.toHaveCount(0);
+		await selectChapter(page, /第一章 e2e 改名（续）/);
+		const splitParas = page
+			.getByTestId(NEXT_TESTIDS.canonChapterPreview)
+			.locator(".canon-preview-para");
+		await expect(splitParas).toHaveCount(2);
+		await page.reload();
+		await expect(chapterButtons(page)).toHaveCount(8);
+		await expect(
+			chapterButtons(page).filter({ hasText: /第一章 e2e 改名（续）/ }),
+		).not.toHaveCount(0);
+
+		// 既有接口层回归：合并下一章后章数减一，拆分后出现「（续）」。
 		const merged = await page.request.post(
 			`/api/canon/books/${bookId}/chapters/${second?.id}/merge-next`,
 		);
@@ -147,7 +187,6 @@ test.describe("原著导入与分章", () => {
 		};
 		expect(mergedBody.chapters).toHaveLength(7);
 
-		// 在第 1 段后拆分：章数加一，出现「（续）」。
 		const split = await page.request.post(
 			`/api/canon/books/${bookId}/chapters/${second?.id}/split`,
 			{ data: { paragraphIndex: 1 } },
@@ -261,12 +300,69 @@ test.describe("原著导入与分章", () => {
 		const view = (await (
 			await page.request.get(`/api/canon/books/${bookId}/extract`)
 		).json()) as {
-			events: readonly { title: string; isInterlude: boolean }[];
+			events: readonly {
+				id: number;
+				title: string;
+				chapterId: string;
+				paragraphStart: number;
+				isInterlude: boolean;
+			}[];
 			voices: readonly { text: string }[];
 		};
 		expect(view.events.length).toBeGreaterThan(0);
 		expect(view.events.some((ev) => ev.isInterlude)).toBe(true);
 		expect(view.voices.length).toBeGreaterThan(0);
+
+		// 被 409 拒绝的拆分路径：先让故事绑定该章前半事件，再点拆分。
+		const chapterDetail = (await (
+			await page.request.get(`/api/canon/books/${bookId}`)
+		).json()) as {
+			chapters: readonly {
+				id: string;
+				ordinal: number;
+				title: string;
+				paragraphCount: number;
+			}[];
+		};
+		const boundChapter = chapterDetail.chapters.find((c) => c.ordinal === 2);
+		expect(boundChapter).toBeDefined();
+		const boundEvent = view.events.find(
+			(ev) => ev.chapterId === boundChapter?.id && ev.paragraphStart <= 1,
+		);
+		expect(boundEvent).toBeDefined();
+		const boundStory = await page.request.post("/api/canon/start-story", {
+			data: {
+				title: `绑定拦截 e2e ${testInfo.project.name}`,
+				bookId,
+				startEventId: boundEvent?.id,
+				identityKind: "custom",
+				playerName: "旅人",
+			},
+		});
+		expect(boundStory.status()).toBe(201);
+		const boundStoryBody = (await boundStory.json()) as {
+			story: { id: string };
+		};
+		await page.reload();
+		await openCanonShelf(page);
+		await expect(chapterButtons(page)).toHaveCount(8);
+		await selectChapter(page, /第一章 山门的清晨/);
+		await page.getByTestId(NEXT_TESTIDS.canonChapterSplitIndexInput).fill("1");
+		await page.getByTestId(NEXT_TESTIDS.canonChapterSplitBtn).click();
+		const inUseAlert = page.getByTestId(NEXT_TESTIDS.canonChapterInUseAlert);
+		await expect(inUseAlert).toBeVisible();
+		await expect(inUseAlert).toContainText("第一章 山门的清晨");
+		await expect(inUseAlert).toContainText(boundStoryBody.story.id);
+		await expect(chapterButtons(page)).toHaveCount(8);
+		await expect(
+			chapterButtons(page).filter({ hasText: /第一章 山门的清晨（续）/ }),
+		).toHaveCount(0);
+		await expect(page.getByText(/已在第 1 段后拆分章节/)).toHaveCount(0);
+		await expect(
+			page
+				.getByTestId(NEXT_TESTIDS.canonChapterPreview)
+				.locator(".canon-preview-para"),
+		).toHaveCount(3);
 
 		// 章节预览仍可打开。
 		await selectChapter(page, /番外 师父的茶/);

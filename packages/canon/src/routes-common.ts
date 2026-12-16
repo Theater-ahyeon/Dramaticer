@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { type Story, type StoryStore, isJsonObject } from "@dramaticer/core";
 import type { ApiErrorCode, StoryView } from "@dramaticer/protocol";
 import { canonStore } from "./canon-store.js";
+import type { CanonChapterInUseError } from "./chapter-references.js";
 import type { CanonBookRecord, CanonChapterRecord } from "./types.js";
 import type { CanonExtractionWorker } from "./worker.js";
 
@@ -52,6 +53,26 @@ export interface CanonRouteContext {
 	readonly maxJsonBodyBytes: number;
 	readonly worker: CanonExtractionWorker | null;
 	readonly startStorySupport?: CanonStartStoryHostSupport;
+	readonly log?: (line: string) => void;
+}
+
+/** 章节事件被故事引用时统一返回 409 与结构化字段。 */
+export function sendCanonChapterInUse(
+	res: ServerResponse,
+	error: CanonChapterInUseError,
+): void {
+	const body: Record<string, unknown> = {
+		code: error.code,
+		message: error.message,
+		bookId: error.bookId,
+		chapterId: error.chapterId,
+		chapterTitle: error.chapterTitle,
+		storyIds: error.storyIds,
+	};
+	if (error.blockedChapters.length > 1) {
+		body.blockedChapters = error.blockedChapters;
+	}
+	sendJson(res, 409, { error: body });
 }
 
 export function sendJson(

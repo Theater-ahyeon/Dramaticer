@@ -1,6 +1,15 @@
 import { randomUUID } from "node:crypto";
 import type { SqliteExtensionPort } from "@dramaticer/core";
 import {
+	getCanonChapterExtraction,
+	mergeCanonChapterProgress,
+	reconcileCanonChunkRanges,
+	saveCanonChapterProgress,
+	settledCanonChapterProgress,
+	sliceCanonChunkRanges,
+} from "./chapter-progress.js";
+import { assertChapterEventsUnreferencedById } from "./chapter-references.js";
+import {
 	type CanonBookRow,
 	type CanonChapterRow,
 	type CanonChapterSplitResult,
@@ -202,15 +211,66 @@ export function mergeCanonChapterWithNext(
 	}
 	const next = rowToChapterRecord(nextRow);
 	const paragraphs = [...current.paragraphs, ...next.paragraphs];
+	const currentParagraphCount =
+		current.paragraphs.length > 0
+			? current.paragraphs.length
+			: current.paragraphCount;
+	const nextParagraphCount =
+		next.paragraphs.length > 0 ? next.paragraphs.length : next.paragraphCount;
+	const mergedParagraphCount =
+		paragraphs.length > 0
+			? paragraphs.length
+			: currentParagraphCount + nextParagraphCount;
+	const mergedCharCount =
+		paragraphs.length > 0
+			? countCanonChars(paragraphs)
+			: current.charCount + next.charCount;
 	db.transaction(() => {
+		mergeCanonChapterProgress(db, current, next, currentParagraphCount);
+		const maxSeqRow = db
+			.prepare(
+				"SELECT COALESCE(MAX(seq), 0) AS seq FROM canon_events WHERE chapter_id = ?",
+			)
+			.get(chapterId) as { readonly seq: number } | undefined;
+		const maxSeq = maxSeqRow?.seq ?? 0;
+		db.prepare(
+			`UPDATE canon_events
+			SET chapter_id = ?, chapter_ordinal = ?, seq = seq + ?,
+				paragraph_start = paragraph_start + ?, paragraph_end = paragraph_end + ?
+			WHERE book_id = ? AND chapter_id = ?`,
+		).run(
+			chapterId,
+			current.ordinal,
+			maxSeq,
+			currentParagraphCount,
+			currentParagraphCount,
+			bookId,
+			next.id,
+		);
+		const maxVoiceOrdinalRow = db
+			.prepare(
+				"SELECT COALESCE(MAX(ordinal), 0) AS ordinal FROM canon_voices WHERE chapter_id = ?",
+			)
+			.get(chapterId) as { readonly ordinal: number } | undefined;
+		const maxVoiceOrdinal = maxVoiceOrdinalRow?.ordinal ?? 0;
+		db.prepare(
+			`UPDATE canon_voices
+			SET chapter_id = ?, chapter_ordinal = ?, ordinal = ordinal + ?
+			WHERE book_id = ? AND chapter_id = ?`,
+		).run(chapterId, current.ordinal, maxVoiceOrdinal, bookId, next.id);
+		db.prepare(
+			`UPDATE canon_facts
+			SET chapter_id = ?, chapter_ordinal = ?
+			WHERE book_id = ? AND chapter_id = ?`,
+		).run(chapterId, current.ordinal, bookId, next.id);
 		db.prepare(
 			`UPDATE canon_chapters
 			SET paragraphs = ?, paragraph_count = ?, char_count = ?
 			WHERE book_id = ? AND id = ?`,
 		).run(
 			JSON.stringify(paragraphs),
-			paragraphs.length,
-			countCanonChars(paragraphs),
+			mergedParagraphCount,
+			mergedCharCount,
 			bookId,
 			chapterId,
 		);
@@ -218,11 +278,11 @@ export function mergeCanonChapterWithNext(
 			bookId,
 			next.id,
 		);
-		dropChapterExtraction(db, chapterId);
 		renumberChapters(db, bookId);
 		syncChapterOrdinals(db, bookId);
+		syncStoryAndCursorChapterOrdinals(db, bookId);
+		afterMutate(bookId);
 	})();
-	afterMutate(bookId);
 	return getCanonChapter(db, bookId, chapterId);
 }
 
@@ -250,8 +310,18 @@ export function splitCanonChapter(
 	const firstParagraphs = current.paragraphs.slice(0, paragraphIndex);
 	const secondParagraphs = current.paragraphs.slice(paragraphIndex);
 	const secondId = randomUUID();
-	const secondTitle = `${current.title}（续）`;
 	db.transaction(() => {
+		const crossing = db
+			.prepare(
+				`SELECT 1 FROM canon_events
+			WHERE chapter_id = ? AND paragraph_start <= ? AND paragraph_end > ? LIMIT 1`,
+			)
+			.get(chapterId, paragraphIndex, paragraphIndex);
+		if (crossing !== undefined) {
+			assertChapterEventsUnreferencedById(db, chapterId);
+			throw new Error("有事件横跨拆分位置，请选择事件范围之外的段落");
+		}
+		const progress = getCanonChapterExtraction(db, chapterId);
 		db.prepare(
 			"UPDATE canon_chapters SET ordinal = ordinal + ? WHERE book_id = ?",
 		).run(RENUMBER_OFFSET, bookId);
@@ -265,7 +335,7 @@ export function splitCanonChapter(
 			bookId,
 			RENUMBER_OFFSET * 2,
 			current.volumeTitle,
-			secondTitle,
+			`${current.title}（续）`,
 			current.kind,
 			JSON.stringify(secondParagraphs),
 			secondParagraphs.length,
@@ -295,11 +365,55 @@ export function splitCanonChapter(
 		const position = ids.indexOf(chapterId);
 		ids.splice(position + 1, 0, secondId);
 		assignOrdinals(db, bookId, ids);
+		const secondOrdinal = ids.indexOf(secondId) + 1;
+		db.prepare(
+			`UPDATE canon_events
+			SET chapter_id = ?, chapter_ordinal = ?,
+				paragraph_start = paragraph_start - ?, paragraph_end = paragraph_end - ?
+			WHERE book_id = ? AND chapter_id = ? AND paragraph_start > ?`,
+		).run(
+			secondId,
+			secondOrdinal,
+			paragraphIndex,
+			paragraphIndex,
+			bookId,
+			chapterId,
+			paragraphIndex,
+		);
+		if (progress === null || progress.chunks.length === 0) {
+			assertChapterEventsUnreferencedById(db, chapterId);
+		}
+		// 话术与事实没有段落锚点，沿用原章归属。
+		const stored = reconcileCanonChunkRanges(
+			current.paragraphs,
+			progress?.chunks,
+		);
+		const firstChunks = sliceCanonChunkRanges(stored, firstParagraphs, 1);
+		const secondChunks = sliceCanonChunkRanges(
+			stored,
+			secondParagraphs,
+			paragraphIndex + 1,
+		);
+		const tokens = progress?.tokens ?? 0;
+		const secondTokens = Math.min(
+			tokens,
+			secondChunks.reduce((sum, chunk) => sum + chunk.tokens, 0),
+		);
+		saveCanonChapterProgress(
+			db,
+			current,
+			settledCanonChapterProgress(firstChunks, tokens - secondTokens),
+		);
+		saveCanonChapterProgress(
+			db,
+			{ id: secondId, bookId, ordinal: secondOrdinal },
+			settledCanonChapterProgress(secondChunks, secondTokens),
+		);
 		recountBook(db, bookId);
-		dropChapterExtraction(db, chapterId);
 		syncChapterOrdinals(db, bookId);
+		syncStoryAndCursorChapterOrdinals(db, bookId);
+		afterMutate(bookId);
 	})();
-	afterMutate(bookId);
 	const first = getCanonChapter(db, bookId, chapterId);
 	const second = getCanonChapter(db, bookId, secondId);
 	if (first === null || second === null) {
@@ -350,6 +464,7 @@ export function clearCanonChapterResults(
 	db: SqliteExtensionPort,
 	chapterId: string,
 ): void {
+	assertChapterEventsUnreferencedById(db, chapterId);
 	db.transaction(() => {
 		db.prepare("DELETE FROM canon_events WHERE chapter_id = ?").run(chapterId);
 		db.prepare("DELETE FROM canon_voices WHERE chapter_id = ?").run(chapterId);
@@ -357,14 +472,27 @@ export function clearCanonChapterResults(
 	})();
 }
 
-function dropChapterExtraction(
+/** 章节重排或事件改指后，故事绑定与楼层的章节序号跟随事件所在章。 */
+function syncStoryAndCursorChapterOrdinals(
 	db: SqliteExtensionPort,
-	chapterId: string,
+	bookId: string,
 ): void {
-	db.prepare("DELETE FROM canon_chapter_extractions WHERE chapter_id = ?").run(
-		chapterId,
-	);
-	clearCanonChapterResults(db, chapterId);
+	db.prepare(
+		`UPDATE story_canon
+		SET start_chapter_ordinal = (
+			SELECT chapter_ordinal FROM canon_events WHERE canon_events.id = story_canon.start_event_id
+		)
+		WHERE book_id = ? AND EXISTS (
+			SELECT 1 FROM canon_events WHERE canon_events.id = story_canon.start_event_id
+		)`,
+	).run(bookId);
+	db.prepare(
+		`UPDATE canon_cursors
+		SET chapter_ordinal = (
+			SELECT chapter_ordinal FROM canon_events WHERE canon_events.id = canon_cursors.event_id
+		)
+		WHERE event_id IN (SELECT id FROM canon_events WHERE book_id = ?)`,
+	).run(bookId);
 }
 
 /** 章节序号变化后，所有锚点一起跟上；不然后面的防剧透切片会错位。 */

@@ -360,6 +360,7 @@ export async function startServer(
 						maxJsonBodyBytes,
 						worker: canonWorker,
 						startStorySupport: canonStartSupport,
+						log,
 					},
 				}),
 		},
