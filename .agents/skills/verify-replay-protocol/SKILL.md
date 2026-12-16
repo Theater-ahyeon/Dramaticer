@@ -16,7 +16,7 @@ Run this skill before finishing any change that touches any file in the **Covera
 
 ## Sync Anchor & Coverage Record
 
-- **Sync base commit:** `4feaff84d62f6933b2d47c383bf43d6853fd7849`（覆盖文件以 `scripts/run-check.mjs` 中的 20 个 SHA-256 哈希为准确认）。
+- **Sync base commit** `b8f7881f19ea1440c0ec6b23584886b342ec86fc`。20 个覆盖文件里仅重放暂存层新增了只读的角色身份查询。它不写入实体、不改变快照来源，也不引入等待点。
 - **Rule:** Move `SYNC_COMMIT` and `COVERED_FILES` hashes in `scripts/run-check.mjs` forward **only after** you have inspected every diff in the covered files and confirmed that `model/ReplayProtocol.tla` accurately describes the updated code.
 
 | File | Covered Functions / Responsibilities |
@@ -68,7 +68,7 @@ Run this skill before finishing any change that touches any file in the **Covera
 node .agents/skills/verify-replay-protocol/scripts/run-check.mjs
 ```
 
-- Automatically verifies SHA-256 drift on all 19 covered files, downloads/verifies pinned `tla2tools.jar` `v1.7.4` into user cache (or honors `TLA2TOOLS`), and runs TLC with `-workers 1 -fp 0 -lncheck final`.
+- Automatically verifies SHA-256 drift on all 20 covered files, downloads/verifies pinned `tla2tools.jar` `v1.7.4` into user cache (or honors `TLA2TOOLS`), and runs TLC with `-workers 1 -fp 0 -lncheck final`.
 - Exits `0` when all 13 invariants + `TypeOK` + deadlock freedom pass. You can also narrow to specific invariants with `--only Inv1,Inv2` or require zero drift with `--strict-drift`.
 
 ### 2. Read every TLC result with `/statechart`
