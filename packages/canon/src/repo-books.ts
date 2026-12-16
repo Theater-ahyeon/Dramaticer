@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { SqliteExtensionPort } from "@dramaticer/core";
+import { assertChapterEventsUnreferencedById } from "./chapter-references.js";
 import {
 	type CanonBookRow,
 	type CanonChapterRow,
@@ -413,6 +414,7 @@ export function clearCanonChapterResults(
 	db: SqliteExtensionPort,
 	chapterId: string,
 ): void {
+	assertChapterEventsUnreferencedById(db, chapterId);
 	db.transaction(() => {
 		db.prepare("DELETE FROM canon_events WHERE chapter_id = ?").run(chapterId);
 		db.prepare("DELETE FROM canon_voices WHERE chapter_id = ?").run(chapterId);

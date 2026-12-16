@@ -1,6 +1,7 @@
 /** 原著抽取的后台调度：不绑定故事，也不占故事的每楼后台调用预算（I11）。 */
 import type { LlmClient, StoryStore } from "@dramaticer/core";
 import { canonStore } from "./canon-store.js";
+import { CanonChapterInUseError } from "./chapter-references.js";
 import { runCanonCompilation } from "./compile.js";
 import {
 	extractCanonChapter,
@@ -159,10 +160,13 @@ export class CanonExtractionWorker {
 				} catch (error) {
 					const message =
 						error instanceof Error ? error.message : String(error);
+					const inUse = error instanceof CanonChapterInUseError;
 					this.#log(
 						task.kind === "compile"
 							? `全书汇编失败：${message}`
-							: `原著抽取失败：${message}`,
+							: inUse
+								? `原著抽取被拒绝：${message}`
+								: `原著抽取失败：${message}`,
 					);
 					try {
 						const db = canonStore(this.#store);

@@ -8,6 +8,10 @@ import {
 	type CanonStore,
 	canonStore,
 } from "./canon-store.js";
+import {
+	assertChapterEventsUnreferenced,
+	assertChaptersExtractable,
+} from "./chapter-references.js";
 import { planCanonChunks } from "./estimate.js";
 import {
 	canonicalizeExtraction,
@@ -61,6 +65,37 @@ export interface CanonChapterExtractionResult {
 	readonly tokens: number;
 }
 
+function collectStaleExtractedChapters(
+	db: CanonStore,
+	bookId: string,
+): readonly { readonly chapterId: string; readonly chapterTitle: string }[] {
+	const stale: { readonly chapterId: string; readonly chapterTitle: string }[] =
+		[];
+	for (const chapter of db.listCanonChapterRecords(bookId)) {
+		const existing = db.getCanonChapterExtraction(chapter.id);
+		if (existing !== null && chunkPlanMatches(existing.chunks, chapter)) {
+			continue;
+		}
+		if (existing !== null) {
+			stale.push({ chapterId: chapter.id, chapterTitle: chapter.title });
+		}
+	}
+	return stale;
+}
+
+/** 整书抽取前检查所有会被清理旧结果的章节是否被故事引用；路由用它提前返回 409。 */
+export function assertCanonBookExtractionAllowed(
+	store: CanonDbSource,
+	bookId: string,
+): void {
+	const db = canonStore(store);
+	assertChaptersExtractable(
+		db.db,
+		bookId,
+		collectStaleExtractedChapters(db, bookId),
+	);
+}
+
 /** 开始或继续：把任务标成 running，并为每章补齐块进度。 */
 export function beginCanonExtraction(
 	store: CanonDbSource,
@@ -68,8 +103,13 @@ export function beginCanonExtraction(
 	model: string | null,
 ): CanonExtractionRecord {
 	const db = canonStore(store);
-	db.ensureCanonExtraction(bookId);
 	const chapters = db.listCanonChapterRecords(bookId);
+	assertChaptersExtractable(
+		db.db,
+		bookId,
+		collectStaleExtractedChapters(db, bookId),
+	);
+	db.ensureCanonExtraction(bookId);
 	for (const chapter of chapters) {
 		const existing = db.getCanonChapterExtraction(chapter.id);
 		if (existing !== null && chunkPlanMatches(existing.chunks, chapter))
@@ -127,6 +167,29 @@ export async function runCanonBookExtraction(
 		}
 	}
 	return finalizeCanonExtraction(options.store, bookId);
+}
+
+/** 单章抽取会在清理旧结果时检查章节事件是否被故事引用；路由用它提前返回 409。 */
+export function assertCanonChapterExtractionAllowed(
+	store: CanonDbSource,
+	bookId: string,
+	chapterId: string,
+	mode: "resume" | "full",
+): void {
+	const db = canonStore(store);
+	const chapter = db.getCanonChapter(bookId, chapterId);
+	if (chapter === null) throw new Error(`章节不存在：${chapterId}`);
+	const existing = db.getCanonChapterExtraction(chapterId);
+	const stale =
+		mode === "full" ||
+		existing === null ||
+		!chunkPlanMatches(existing.chunks, chapter);
+	if (!stale) return;
+	assertChapterEventsUnreferenced(db.db, {
+		bookId,
+		chapterId,
+		chapterTitle: chapter.title,
+	});
 }
 
 /** 单章重跑；resume 只补没完成的块，full 清掉旧结果与名册后整章重来。 */

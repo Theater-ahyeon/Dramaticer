@@ -1,5 +1,9 @@
 import type { SqliteExtensionPort } from "@dramaticer/core";
 import {
+	type CanonBookBindingReferenceCounts,
+	countCanonBookBindingReferences,
+} from "./chapter-references.js";
+import {
 	clearCanonChapterResults,
 	createCanonBook,
 	deleteCanonBook,
@@ -171,6 +175,12 @@ export class CanonStore {
 
 	deleteCanonBook(bookId: string): boolean {
 		return deleteCanonBook(this.db, bookId);
+	}
+
+	countCanonBookBindingReferences(
+		bookId: string,
+	): CanonBookBindingReferenceCounts {
+		return countCanonBookBindingReferences(this.db, bookId);
 	}
 
 	getCanonExtraction(bookId: string): CanonExtractionRecord | null {

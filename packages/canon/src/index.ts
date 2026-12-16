@@ -1,4 +1,5 @@
 export * from "./types.js";
+export * from "./chapter-references.js";
 export * from "./decode.js";
 export * from "./epub-import.js";
 export * from "./split.js";
