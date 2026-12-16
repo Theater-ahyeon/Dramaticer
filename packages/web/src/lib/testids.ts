@@ -493,6 +493,7 @@ export const NEXT_TESTIDS = Object.freeze({
 	wbSceneControlJumpBtn: "next-wb-scene-control-jump",
 	wbSceneControlPaceBtn: "next-wb-scene-control-pace",
 	wbSceneControlStatus: "next-wb-scene-control-status",
+	wbSandboxRejections: "next-wb-sandbox-rejections",
 	wbInspectorRunSection: "next-wb-inspector-run",
 	wbInspectorRunStatus: "next-wb-inspector-run-status",
 	wbInspectorRunEventPrefix: "next-wb-inspector-run-event-",

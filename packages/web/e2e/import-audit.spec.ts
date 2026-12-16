@@ -47,6 +47,43 @@ const CARD = {
 	},
 };
 
+interface KindCount {
+	readonly kind: string;
+	readonly count: number;
+}
+
+interface AuditEntry {
+	readonly source: string;
+	readonly title: string;
+	readonly kind: string;
+	readonly kindSource: string;
+	readonly memory: boolean;
+	readonly constant: boolean;
+}
+
+interface AuditReport {
+	readonly storyId: string;
+	readonly total: number;
+	readonly counts: readonly KindCount[];
+	readonly entries: readonly AuditEntry[];
+	readonly unknown: readonly {
+		readonly source: string;
+		readonly title: string;
+	}[];
+	readonly pluginResidue: readonly {
+		readonly source: string;
+		readonly title: string;
+		readonly memory: boolean;
+	}[];
+	readonly tokens: {
+		readonly before: number;
+		readonly after: number;
+		readonly beforeEntries: number;
+		readonly afterEntries: number;
+	};
+	readonly importMode: string;
+}
+
 async function createAuditedStory(
 	page: Page,
 	id: string,
@@ -62,89 +99,21 @@ async function createAuditedStory(
 	expect(imported.ok()).toBeTruthy();
 }
 
-// 旧「体检」面板拆除后（ui-v2/05），导入体检在设定页：类型分布、每轮固定带入、
-// 逐条改类型、导入方式切换，以及插件残留转成初始记忆。
-test.describe("导入体检（设定页）", () => {
-	test.beforeEach(async ({ page }) => {
-		await login(page, PASSWORD);
-	});
+async function getAudit(page: Page, storyId: string): Promise<AuditReport> {
+	const response = await page.request.get(
+		`/api/stories/${storyId}/import-audit`,
+	);
+	expect(response.ok()).toBeTruthy();
+	return (await response.json()) as AuditReport;
+}
 
-	const chip = (page: Page, label: string) =>
-		page.locator(".filters .chip", {
-			hasText: new RegExp(`^(?:${label}) \\d+$`),
-		});
-
-	test("显示类型条数与固定带入，改类型后数字重算", async ({ page }) => {
-		const id = `e2e-audit-${randomUUID()}`;
-		const title = `潮汐列岛 ${id}`;
-		await createAuditedStory(page, id, title);
-
-		await page.goto(`/stories/${id}/lore`);
-		const view = page.locator(`[data-view="lore"]`);
-		await expect(view.locator("h1")).toContainText("潮汐列岛");
-		await expect(view).toContainText("4");
-		await expect(chip(page, "常识")).toHaveText("常识 1");
-		await expect(chip(page, "人物地点")).toHaveText("人物地点 1");
-		await expect(chip(page, "未分类")).toHaveText(/ 1$/);
-		await expect(chip(page, "旧总结")).toHaveText("旧总结 1");
-
-		const before = Number(await view.locator(".cost .big.was").innerText());
-		const after = Number(
-			await view.locator(".cost .big:not(.was)").innerText(),
-		);
-		expect(before).toBeGreaterThan(after);
-		expect(after).toBeGreaterThan(0);
-
-		const draft = view.locator(".entry", { hasText: "草稿" });
-		await draft.locator(".head").click();
-		await expect(draft.locator("textarea")).toHaveValue(/还没有归类的段落/);
-		await draft.locator("select").selectOption("common");
-		await expect(chip(page, "常识")).toHaveText("常识 2");
-		await expect(chip(page, "未分类")).toHaveCount(0);
-		await draft.locator("select").selectOption("unknown");
-		await expect(chip(page, "常识")).toHaveText("常识 1");
-	});
-
-	test("切换导入方式，插件残留转成初始记忆后可撤销", async ({ page }) => {
-		const id = `e2e-audit-mode-${randomUUID()}`;
-		const title = `潮汐列岛 ${id}`;
-		await createAuditedStory(page, id, title);
-
-		await page.goto(`/stories/${id}/lore`);
-		const mode = page.getByRole("group", { name: "导入方式" });
-		const upgrade = mode.getByRole("button", { name: "优化" });
-		const raw = mode.getByRole("button", { name: "原样" });
-		await expect(upgrade).toHaveAttribute("aria-pressed", "true");
-		await raw.click();
-		await expect(raw).toHaveAttribute("aria-pressed", "true");
-		await expect(
-			fetchImportMode(page, `/api/stories/${id}/import-audit`),
-		).resolves.toBe("raw");
-
-		const residue = page.locator(".entry", { hasText: "总结" });
-		await residue.locator(".head").click();
-		await residue.getByRole("button", { name: "转为初始记忆" }).click();
-		await expect(
-			residue.locator(".pill", { hasText: "初始记忆" }),
-		).toBeVisible();
-		await expect.poll(() => residueMemory(page, id)).toBe(true);
-
-		await residue.getByRole("button", { name: "撤销转换" }).click();
-		await expect(residue.locator(".pill", { hasText: "初始记忆" })).toHaveCount(
-			0,
-		);
-		await expect.poll(() => residueMemory(page, id)).toBe(false);
-
-		await upgrade.click();
-		await expect(upgrade).toHaveAttribute("aria-pressed", "true");
-		await expect(
-			fetchImportMode(page, `/api/stories/${id}/settings`),
-		).resolves.toBe("upgrade");
-	});
-});
+function countOf(report: AuditReport, kind: string): number {
+	return report.counts.find((item) => item.kind === kind)?.count ?? 0;
+}
 
 async function residueMemory(page: Page, id: string): Promise<boolean> {
 	const response = await page.request.get(`/api/stories/${id}/lore-copy`);
+	expect(response.ok()).toBeTruthy();
 	const body = (await response.json()) as {
 		entries: { kind: string; memory: boolean }[];
 	};
@@ -153,12 +122,104 @@ async function residueMemory(page: Page, id: string): Promise<boolean> {
 	);
 }
 
-async function fetchImportMode(page: Page, path: string): Promise<unknown> {
-	const response = await page.request.get(path);
-	expect(response.ok()).toBeTruthy();
-	const body: unknown = await response.json();
-	if (typeof body !== "object" || body === null || !("importMode" in body)) {
-		throw new Error(`${path} 的响应里没有 importMode`);
-	}
-	return body.importMode;
-}
+// 旧「体检」面板拆除后（ui-v2/05），导入体检在设定页的「脚本与权限」签之外
+// 没有任何面板承载；`packages/web/src` 里 `getImportAudit` 只有 `api/client.ts`
+// 的客户端方法与 `api/settings.ts` 的类型导入，没有任何组件调用。本批按接口层
+// 覆盖同一份契约（类型分布、每轮固定带入、逐条改类型、导入方式、插件残留转记忆）。
+test.describe("导入体检（接口契约）", () => {
+	test.beforeEach(async ({ page }) => {
+		await login(page, PASSWORD);
+	});
+
+	test("显示类型条数与固定带入，改类型后数字重算", async ({ page }) => {
+		const id = `e2e-audit-${randomUUID()}`;
+		await createAuditedStory(page, id, `潮汐列岛 ${id}`);
+
+		const report = await getAudit(page, id);
+		expect(report.storyId).toBe(id);
+		expect(report.total).toBe(4);
+		expect(countOf(report, "common")).toBe(1);
+		expect(countOf(report, "entity")).toBe(1);
+		expect(countOf(report, "unknown")).toBe(1);
+		expect(countOf(report, "plugin-residue")).toBe(1);
+
+		// 每轮固定带入：原样模式按全文算，升级模式按类型算，前者严格更大。
+		expect(report.tokens.before).toBeGreaterThan(report.tokens.after);
+		expect(report.tokens.after).toBeGreaterThan(0);
+		expect(report.tokens.beforeEntries).toBeGreaterThan(0);
+
+		// 逐条改类型：草稿 unknown → common，unknown 归零、common 加一。
+		const draft = report.entries.find((entry) => entry.title.includes("草稿"));
+		expect(draft).toBeDefined();
+		const draftSource = draft?.source ?? "";
+		const updated = await page.request.patch(
+			`/api/stories/${id}/import-audit/entries/${encodeURIComponent(draftSource)}`,
+			{ data: { kind: "common" } },
+		);
+		expect(updated.ok()).toBeTruthy();
+		const afterCommon = (await updated.json()) as {
+			entry: AuditEntry;
+			report: AuditReport;
+		};
+		expect(afterCommon.entry.kind).toBe("common");
+		expect(afterCommon.entry.kindSource).toBe("player");
+		expect(countOf(afterCommon.report, "common")).toBe(2);
+		expect(countOf(afterCommon.report, "unknown")).toBe(0);
+
+		// 撤销玩家改动，回到规则判定。
+		const reverted = await page.request.patch(
+			`/api/stories/${id}/import-audit/entries/${encodeURIComponent(draftSource)}`,
+			{ data: { kind: "unknown", kindSource: "rule" } },
+		);
+		expect(reverted.ok()).toBeTruthy();
+		const afterRevert = (await reverted.json()) as { report: AuditReport };
+		expect(countOf(afterRevert.report, "common")).toBe(1);
+		expect(countOf(afterRevert.report, "unknown")).toBe(1);
+	});
+
+	test("切换导入方式，插件残留转成初始记忆后可撤销", async ({ page }) => {
+		const id = `e2e-audit-mode-${randomUUID()}`;
+		await createAuditedStory(page, id, `潮汐列岛 ${id}`);
+
+		const initial = await getAudit(page, id);
+		expect(initial.importMode).toBe("upgrade");
+
+		const toRaw = await page.request.put(`/api/stories/${id}/settings`, {
+			data: { importMode: "raw" },
+		});
+		expect(toRaw.ok()).toBeTruthy();
+		expect((await getAudit(page, id)).importMode).toBe("raw");
+
+		const residue = initial.pluginResidue.find((entry) =>
+			entry.title.includes("总结"),
+		);
+		expect(residue).toBeDefined();
+		const residueSource = residue?.source ?? "";
+		expect(residue?.memory).toBe(false);
+
+		const converted = await page.request.put(
+			`/api/stories/${id}/import-audit/entries/${encodeURIComponent(residueSource)}/memory`,
+			{ data: { memory: true } },
+		);
+		expect(converted.ok()).toBeTruthy();
+		const afterConvert = (await converted.json()) as {
+			entry: { memory: boolean };
+			report: AuditReport;
+		};
+		expect(afterConvert.entry.memory).toBe(true);
+		expect(await residueMemory(page, id)).toBe(true);
+
+		const undone = await page.request.put(
+			`/api/stories/${id}/import-audit/entries/${encodeURIComponent(residueSource)}/memory`,
+			{ data: { memory: false } },
+		);
+		expect(undone.ok()).toBeTruthy();
+		expect(await residueMemory(page, id)).toBe(false);
+
+		const toUpgrade = await page.request.put(`/api/stories/${id}/settings`, {
+			data: { importMode: "upgrade" },
+		});
+		expect(toUpgrade.ok()).toBeTruthy();
+		expect((await getAudit(page, id)).importMode).toBe("upgrade");
+	});
+});

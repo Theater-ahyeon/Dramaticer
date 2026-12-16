@@ -186,7 +186,10 @@ test.describe("楼层插图", () => {
 			});
 			expect(created2.status()).toBe(201);
 			const record = (await created2.json()) as ImageView;
-			// 重绘与删除都要求记录不在 running，所以等到它离开 running 再用。
+			// 重绘与删除都要求记录不在 running，但「不是 running」并不等于「可以用」：
+			// 记录刚登记时是 `pending`，调度器随后把它推进到 `running`，两者都不满足
+			// 重绘的前置条件。这里必须等到终态 `done`/`failed`，否则轮询会在 `pending`
+			// 上立刻返回，紧接着的重绘撞上刚被推进的 `running` 而拿到 409。
 			await expect
 				.poll(
 					async () => {
@@ -195,7 +198,7 @@ test.describe("楼层插图", () => {
 					},
 					{ timeout: 90_000 },
 				)
-				.not.toBe("running");
+				.toMatch(/^(done|failed)$/);
 			const settled = await imagesOf(page, nodeId);
 			return (settled.find((item) => item.id === record.id) ??
 				record) as ImageView;

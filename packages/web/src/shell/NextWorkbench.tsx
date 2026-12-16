@@ -473,26 +473,32 @@ export const NextWorkbench = memo(function NextWorkbench({
 							onRerolled={onSwitchHead}
 						/>
 
-						<strong>
-							沙箱拒绝（Sandbox Rejections ·{" "}
-							{rejections?.rejections.length ?? 0}）
-						</strong>
-						{rejections && rejections.rejections.length > 0 ? (
-							rejections.rejections.map((rej) => (
-								<div
-									key={rej.id}
-									className="next-card"
-									style={{ padding: "8px 10px" }}
-								>
-									<div>
-										{rej.kind} · {rej.reason}
+						<section
+							className="next-stack"
+							aria-label="沙箱拒绝"
+							data-testid={NEXT_TESTIDS.wbSandboxRejections}
+						>
+							<strong>
+								沙箱拒绝（Sandbox Rejections ·{" "}
+								{rejections?.rejections.length ?? 0}）
+							</strong>
+							{rejections && rejections.rejections.length > 0 ? (
+								rejections.rejections.map((rej) => (
+									<div
+										key={rej.id}
+										className="next-card"
+										style={{ padding: "8px 10px" }}
+									>
+										<div>
+											{rej.kind} · {rej.reason}
+										</div>
+										<div className="next-muted">{rej.target}</div>
 									</div>
-									<div className="next-muted">{rej.target}</div>
-								</div>
-							))
-						) : (
-							<p className="next-muted">当前无沙箱越权或锁拦截记录</p>
-						)}
+								))
+							) : (
+								<p className="next-muted">当前无沙箱越权或锁拦截记录</p>
+							)}
+						</section>
 					</div>
 				) : null}
 			</div>

@@ -1,6 +1,7 @@
 import type { NodeRunView } from "@dramaticer/protocol";
 import { memo, useEffect, useState } from "react";
 import { api } from "../api";
+import { ApiError } from "../api/http";
 import { NextPromptInspector } from "./NextPromptInspector";
 import { NEXT_TESTIDS } from "./testids";
 
@@ -51,6 +52,12 @@ export const NextWorkbenchRunLog = memo(function NextWorkbenchRunLog(props: {
 			(err: unknown) => {
 				if (cancelled) return;
 				setView(null);
+				// 没有运行行是正常状态（快回合与后台生成的楼层都不写 `turn_runs`），
+				// 服务端因此返回 404；把它当错误会在每次打开检视器时刷一条资源 404。
+				if (err instanceof ApiError && err.status === 404) {
+					setErrorText(null);
+					return;
+				}
 				setErrorText(err instanceof Error ? err.message : "读取运行记录失败");
 			},
 		);

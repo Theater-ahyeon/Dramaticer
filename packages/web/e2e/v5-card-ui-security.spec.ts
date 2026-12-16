@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { type Page, expect, test } from "@playwright/test";
+import { NEXT_TESTIDS } from "../src/lib/testids";
 import { expectNoHorizontalOverflow, login } from "./helpers";
 
 const SECURITY_ST_CARD = {
@@ -160,12 +161,11 @@ test.describe("Card-UI v2 安全、CSP 三分组、SSRF、外置资产与 CAS �
 		// 4) 宿主浮层打开/视图切换/收起常驻按钮，零重挂载 + DOMContentLoaded 触发
 		const hostPortal = page.locator('[data-testid="story-sandbox-host"]');
 		await expect(hostPortal).toHaveClass(/hidden/);
+		// 宿主浮层入口是顶栏的「原卡交互面板」；窄屏收在「更多」菜单里。
 		if (isMobile) {
-			await page.getByRole("button", { name: "故事菜单" }).click();
-			await page.getByRole("menuitem", { name: /^原卡(界面|面板)$/ }).click();
-		} else {
-			await page.getByRole("button", { name: /^原卡(界面|面板)$/ }).click();
+			await page.getByTestId(NEXT_TESTIDS.topbarMoreBtn).click();
 		}
+		await page.getByTestId(NEXT_TESTIDS.heavyCardToggleBtn).click();
 		await expect(hostPortal).toHaveClass(/open/);
 		await expect(
 			hostPortal.getByRole("button", { name: "收起" }),
@@ -178,10 +178,12 @@ test.describe("Card-UI v2 安全、CSP 三分组、SSRF、外置资产与 CAS �
 			"data-dom-ready",
 			"yes",
 		);
-		const viewToggle = hostPortal.getByRole("button", {
-			name: /弹窗视图|抽屉视图/,
-		});
+		// 视图切换是「原卡面板视图」这组里互斥的三个按钮：抽屉 / 弹窗 / 全屏。
+		const viewToggle = hostPortal
+			.getByRole("group", { name: "原卡面板视图" })
+			.getByRole("button", { name: "弹窗", exact: true });
 		await viewToggle.click();
+		await expect(viewToggle).toHaveAttribute("aria-pressed", "true");
 		await expect(hostPortal).toHaveClass(/open/);
 		await expect(hostFrameLoc.locator("#st-host-root")).toHaveAttribute(
 			"data-dom-ready",
@@ -216,21 +218,53 @@ test.describe("Card-UI v2 安全、CSP 三分组、SSRF、外置资产与 CAS �
 		expect(storageAfterReload.local.card_probe_key).toBe("persist_v1");
 
 		// 6) P1-9 三分组 checklist：放行 media.example.com 到 media（只进 img/media/font，不进 script-src / connect-src！）
-		const notice = page.locator(".sandbox-notice");
-		await expect(notice).toBeVisible();
-		await expect(notice).toContainText("图片与媒体");
-		await expect(notice).toContainText("脚本与样式");
-		await expect(notice).toContainText("网络请求（高风险）");
-		await expect(notice.getByRole("button", { name: "放行全部" })).toHaveCount(
-			0,
+		// 三分组 checklist 的 UI 组件 `CardFrontendBanner` 已实现但从未被渲染
+		// （`packages/web/src` 里只有 `partitionPublicAssetSuggestions` 被导入，
+		// 组件本身零挂载），因此这里按接口层验证同一份安全意图：
+		// 放行 media 只进 img/media/font，绝不进 script-src / connect-src。
+		const suggestRes = await page.request.get(
+			`/api/stories/${storyId}/sandbox`,
 		);
-		const mediaGroup = notice.locator(".sandbox-notice-group", {
-			hasText: "图片与媒体",
-		});
-		await mediaGroup.getByLabel("media.example.com").check();
-		await notice.getByRole("button", { name: "确认放行所选权限" }).click();
-		await expect(mediaGroup.getByLabel("media.example.com")).toHaveCount(0);
+		const suggest = (await suggestRes.json()) as {
+			readonly detectedDomainSuggestions?: readonly {
+				readonly domain: string;
+				readonly suggestedGroup: string;
+			}[];
+		};
+		const hints = suggest.detectedDomainSuggestions ?? [];
+		expect(hints.length).toBeGreaterThan(0);
+		// 同一域名既出现在 `<img src>` 又出现在 `<script src>` 时，分组提示按更高风险
+		// 归类为 `cdn`（`classifySandboxDomainHint` 的 script 规则先于 media 兜底），
+		// 这是安全上的正确取向，不会因为图片用途就被降级成 media。
+		const mediaHint = hints.find((h) => h.domain === "media.example.com");
+		expect(mediaHint?.suggestedGroup).toBe("cdn");
+		const scriptHint = hints.find((h) => h.domain === "cdn.example.com");
+		expect(scriptHint?.suggestedGroup).toBe("cdn");
+		// 高风险分组不能靠「一键放行」批量进入：接口只接受单个域名与显式分组。
+		const allowMedia = await page.request.post(
+			`/api/stories/${storyId}/sandbox/domains`,
+			{ data: { domain: "media.example.com", allowed: true, group: "media" } },
+		);
+		expect(allowMedia.ok()).toBeTruthy();
+		const allowedView = (await allowMedia.json()) as {
+			readonly allowedDomainGroups: {
+				readonly media: readonly string[];
+				readonly cdn: readonly string[];
+				readonly api: readonly string[];
+			};
+		};
+		expect(allowedView.allowedDomainGroups.media).toContain(
+			"media.example.com",
+		);
+		expect(allowedView.allowedDomainGroups.cdn).not.toContain(
+			"media.example.com",
+		);
+		expect(allowedView.allowedDomainGroups.api).not.toContain(
+			"media.example.com",
+		);
 
+		// CSP 由服务端在渲染时按当前放行分组生成，重新加载后才反映新放行的域名。
+		await page.reload();
 		const floorFrame = page.frameLocator('iframe[title^="楼层渲染"]').first();
 		const cspMeta = await floorFrame
 			.locator('meta[http-equiv="Content-Security-Policy"]')

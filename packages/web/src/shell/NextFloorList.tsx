@@ -14,6 +14,7 @@ import {
 	useRef,
 	useState,
 } from "react";
+import { api } from "../api";
 import type {
 	CompiledEntityMatcher,
 	EntityTextMatch,
@@ -328,6 +329,18 @@ export const NextFloorList = memo(function NextFloorList({
 							onSendMessage={onSendMessage}
 							onFillInput={onFillInput}
 							onFloorsMutated={onFloorsMutated}
+							onSandboxRejected={(rejection) => {
+								// 楼层 iframe 的桥拒绝与联网拦截都要落盘，否则检视器里的
+								// 「沙箱拒绝」永远是空的（`NextFloorRichContent` 的默认回调是空函数）。
+								if (storyId === undefined) return;
+								void api.recordSandboxRejection(storyId, {
+									nodeId: rejection.nodeId,
+									renderer: rejection.renderer,
+									kind: rejection.kind,
+									target: rejection.target,
+									reason: rejection.reason,
+								});
+							}}
 						/>
 						{isFloorZero && greetings ? (
 							<NextFloorGreetingSwitcher

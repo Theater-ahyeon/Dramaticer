@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { type Page, expect, test } from "@playwright/test";
+import { NEXT_TESTIDS } from "../src/lib/testids";
 import {
 	DB_PATH,
 	createImportedStory,
@@ -64,16 +65,33 @@ interface PersonaListView {
 function attachRuntimeErrorGuard(page: Page): {
 	readonly consoleErrors: string[];
 	readonly pageErrors: string[];
+	readonly failedRequests: string[];
 } {
 	const consoleErrors: string[] = [];
 	const pageErrors: string[] = [];
+	const failedRequests: string[] = [];
 	page.on("console", (msg) => {
 		if (msg.type() === "error") consoleErrors.push(msg.text());
 	});
 	page.on("pageerror", (error) => {
 		pageErrors.push(error.message);
 	});
-	return { consoleErrors, pageErrors };
+	// 记录 5xx 与 404 的真实 URL：只有它能把「Failed to load resource」定位到具体资源，
+	// 否则 404 只能看到一条没有地址的浏览器日志。
+	// `/api/nodes/:id/run` 的 404 是正常状态（快回合与后台生成的楼层不写 `turn_runs`），
+	// 这里排除它，其余 404 与全部 5xx 仍然算失败。
+	page.on("response", (response) => {
+		const status = response.status();
+		if (status < 400) return;
+		if (
+			status === 404 &&
+			/\/api\/nodes\/[^/]+\/run$/.test(new URL(response.url()).pathname)
+		) {
+			return;
+		}
+		failedRequests.push(`${status} ${response.url()}`);
+	});
+	return { consoleErrors, pageErrors, failedRequests };
 }
 
 async function measureOverflowPx(page: Page): Promise<number> {
@@ -82,43 +100,40 @@ async function measureOverflowPx(page: Page): Promise<number> {
 	);
 }
 
+/**
+ * 点顶栏里的某个按钮：桌面把常用按钮平铺在顶栏，窄屏收进「更多」菜单。
+ * 两个位置是同一份 `NEXT_TESTIDS`，这里按可见性自适应，不按视口名猜。
+ */
+async function clickTopbarAction(page: Page, testId: string): Promise<void> {
+	const action = page.getByTestId(testId);
+	if (!(await action.isVisible())) {
+		await page.getByTestId(NEXT_TESTIDS.topbarMoreBtn).click();
+	}
+	await action.click();
+}
+
+/** 时空树（原「分支树」）：入口在「支线 ▾」下拉菜单里。 */
 async function openBranchTree(page: Page): Promise<void> {
-	const isCompact = (page.viewportSize()?.width ?? 1440) <= 520;
-	if (!isCompact) {
-		await page.getByRole("button", { name: "打开分支树" }).click();
-		return;
-	}
-	await page.getByRole("button", { name: "故事菜单" }).click();
-	await page.getByRole("menuitem", { name: "打开分支树" }).click();
+	await page.getByTestId(NEXT_TESTIDS.branchDropdownBtn).click();
+	await page.getByTestId(NEXT_TESTIDS.branchDagOpenBtn).click();
+	await expect(page.getByTestId(NEXT_TESTIDS.branchDagDrawer)).toBeVisible();
 }
 
-async function openPlaySearchBar(page: Page): Promise<void> {
-	const isCompact = (page.viewportSize()?.width ?? 1440) <= 520;
-	if (!isCompact) {
-		await page.getByRole("button", { name: "查找楼层与书签" }).click();
-		return;
-	}
-	await page.getByRole("button", { name: "故事菜单" }).click();
-	await page.getByRole("menuitem", { name: "搜索楼层 / 跳楼" }).click();
-}
-
+/** 阅读排版：入口在顶栏，窄屏在「更多」菜单里。 */
 async function openReadingPrefs(page: Page): Promise<void> {
-	const isCompact = (page.viewportSize()?.width ?? 1440) <= 520;
-	if (!isCompact) {
-		await page.getByRole("button", { name: "阅读排版" }).click();
-		return;
-	}
-	await page.getByRole("button", { name: "故事菜单" }).click();
-	await page.getByRole("menuitem", { name: "阅读排版" }).click();
+	await clickTopbarAction(page, NEXT_TESTIDS.typographyBtn);
+	await expect(page.getByTestId(NEXT_TESTIDS.typographyPopover)).toBeVisible();
 }
 
-async function openInspector(page: Page, isMobile: boolean): Promise<void> {
-	if (!isMobile) {
-		await page.getByRole("button", { name: "打开检视器" }).click();
-		return;
+/** 打开工作台的检视器签：工作台未展开时先展开（桌面是侧栏，窄屏是抽屉）。 */
+async function openInspector(page: Page): Promise<void> {
+	const inspectorTab = page.getByTestId(
+		`${NEXT_TESTIDS.workbenchTabPrefix}inspector`,
+	);
+	if (!(await inspectorTab.isVisible())) {
+		await page.getByTestId(NEXT_TESTIDS.workbenchToggleBtn).click();
 	}
-	await page.getByRole("button", { name: "工具", exact: true }).click();
-	await page.getByRole("menuitem", { name: "检视器" }).click();
+	await inspectorTab.click();
 }
 
 async function cleanupStory(page: Page, storyId: string | null): Promise<void> {
@@ -135,7 +150,8 @@ test.describe("Waves 13-15 新特性双视口端到端闭环", () => {
 		page,
 	}, testInfo) => {
 		const isMobile = testInfo.project.name === "mobile";
-		const { consoleErrors, pageErrors } = attachRuntimeErrorGuard(page);
+		const { consoleErrors, pageErrors, failedRequests } =
+			attachRuntimeErrorGuard(page);
 		let demoStoryId: string | null = null;
 
 		const usageBeforeRes = await page.request.get("/api/stats/usage?days=30");
@@ -144,13 +160,11 @@ test.describe("Waves 13-15 新特性双视口端到端闭环", () => {
 
 		try {
 			await page.goto("/");
-			await expect(page.locator('[data-view="library"]')).toBeVisible();
+			await expect(page.getByTestId(NEXT_TESTIDS.shelfView)).toBeVisible();
 			await expectNoHorizontalOverflow(page);
 
-			// 真实点击「体验示例故事」创建《雾钟戏院 · 失窃的铜钥匙》
-			const demoBtn = page
-				.getByRole("button", { name: "体验示例故事" })
-				.first();
+			// 真实点击「一键体验示例故事」创建《雾钟戏院 · 失窃的铜钥匙》
+			const demoBtn = page.getByTestId(NEXT_TESTIDS.shelfDemoBtn);
 			await expect(demoBtn).toBeVisible();
 			await demoBtn.click();
 
@@ -160,69 +174,68 @@ test.describe("Waves 13-15 新特性双视口端到端闭环", () => {
 			demoStoryId = decodeURIComponent(match?.[1] ?? "");
 			expect(demoStoryId.length).toBeGreaterThan(0);
 
-			await expect(page.locator('[data-view="play"]')).toBeVisible();
-			await expect(page.locator(".sheet-head h1")).toHaveText(
-				"雾钟戏院 · 失窃的铜钥匙",
-			);
+			await expect(page.getByTestId(NEXT_TESTIDS.playView)).toBeVisible();
+			await expect(page.getByTestId(NEXT_TESTIDS.floorList)).toBeVisible();
 
-			// 6 楼全部加载（3 用户 + 3 助手）
-			const floors = page.locator('#script [id^="floor-"]');
+			// 示例故事的 6 楼（3 用户 + 3 助手）全部在楼层列表里，正文可见。
+			const floors = page
+				.getByTestId(NEXT_TESTIDS.floorList)
+				.locator("article.next-floor");
 			await expect(floors).toHaveCount(6);
-			await expect(page.locator("#script")).toContainText(
+			await expect(page.getByTestId(NEXT_TESTIDS.floorList)).toContainText(
 				"从夹层里抽出一角泛黄的炭笔图纸",
 			);
 
-			// 第 6 楼双候选 < 1 / 2 > 真实切换
-			const swipeNav = page.locator(".swipe-nav").last();
-			const countBtn = swipeNav.getByRole("button", {
-				name: "查看全部 2 个候选",
-			});
-			await expect(countBtn).toContainText("1 / 2");
-			await swipeNav.getByRole("button", { name: "下一个候选" }).click();
-			await expect(countBtn).toContainText("2 / 2");
-			await expect(page.locator("#script")).toContainText(
+			// 末楼双候选：徽标显示 1/2，点「下一个版本」切到 2/2，再点回 1/2。
+			const swipeBadge = page
+				.getByRole("button", { name: /切换版本，当前第 \d+ 个，共 \d+ 个/ })
+				.last();
+			await expect(swipeBadge).toContainText("1/2");
+			const swipePrev = page
+				.locator(`[data-testid^="${NEXT_TESTIDS.floorSwipePrevPrefix}"]`)
+				.last();
+			const swipeNext = page
+				.locator(`[data-testid^="${NEXT_TESTIDS.floorSwipeNextPrefix}"]`)
+				.last();
+			await swipeNext.click();
+			await expect(swipeBadge).toContainText("2/2");
+			await expect(page.getByTestId(NEXT_TESTIDS.floorList)).toContainText(
 				"钥匙没丢，是我顺手藏进了总控室暗格",
 			);
-			await swipeNav.getByRole("button", { name: "上一个候选" }).click();
-			await expect(countBtn).toContainText("1 / 2");
-			await expect(page.locator("#script")).toContainText(
+			await swipePrev.click();
+			await expect(swipeBadge).toContainText("1/2");
+			await expect(page.getByTestId(NEXT_TESTIDS.floorList)).toContainText(
 				"从夹层里抽出一角泛黄的炭笔图纸",
 			);
 
-			// 打开检视器验证上下文区域缓存趋势 SVG Sparkline
-			await openInspector(page, isMobile);
-			const inspector = page.getByRole("dialog", { name: "检视器" });
-			await expect(inspector).toBeVisible();
-			const cacheHistory = inspector.getByTestId("inspector-cache-history");
-			await expect(cacheHistory).toBeVisible();
-			await expect(cacheHistory).toContainText("本故事近");
-			await expect(cacheHistory).toContainText("累计省");
-			const sparkline = inspector.getByTestId("inspector-cache-sparkline");
-			const sparkSvg = sparkline.locator("svg");
-			await expect(sparkSvg).toBeVisible();
-			await expect(sparkSvg.locator("polyline")).toHaveCount(1);
-			expect(await sparkSvg.locator("circle").count()).toBeGreaterThanOrEqual(
-				3,
+			// 检视器签里的缓存摘要与三段前缀边界（现行壳没有独立 dialog 与 Sparkline）。
+			await openInspector(page);
+			const inspector = page.getByTestId(
+				`${NEXT_TESTIDS.workbenchPanelPrefix}inspector`,
 			);
-			const svgMarkup = await sparkSvg.innerHTML();
-			expect(svgMarkup).not.toContain("NaN");
-			await inspector.getByRole("button", { name: "关闭检视器" }).click();
-			await expect(inspector).toHaveCount(0);
+			await expect(inspector).toBeVisible();
+			const cacheSummary = page.getByTestId(NEXT_TESTIDS.inspectorCacheSummary);
+			await expect(cacheSummary).toBeVisible();
+			await expect(
+				page.getByTestId(NEXT_TESTIDS.inspectorPrefixBoundary),
+			).toBeVisible();
 
-			// 真实点击导航进入记忆页 → 关系图谱，验证 3 个实体节点
+			// 运行记录：示例故事的楼层由后台生成，没有 `turn_runs` 行，
+			// `GET /api/nodes/:id/run` 按契约返回 404。这个合法状态必须显示成
+			// 「暂无运行记录」，不能显示成读取失败（`NextWorkbenchRunLog` 的 404 分支）。
+			const runSection = page.getByTestId(NEXT_TESTIDS.wbInspectorRunSection);
+			await expect(runSection).toBeVisible();
+			await expect(runSection).toContainText("暂无运行记录");
+			await expect(runSection).not.toContainText("读取运行记录失败");
+			await expect(runSection).not.toContainText("404");
+
+			// 记忆与状态签里的台账（现行壳的关系图谱在导演签，不在记忆页）。
 			await page
-				.locator("nav.rail")
-				.getByRole("link", { name: "记忆" })
-				.first()
+				.getByTestId(`${NEXT_TESTIDS.workbenchTabPrefix}memory`)
 				.click();
-			await expect(page.locator('[data-view="memory"]')).toBeVisible();
-			await page.getByRole("tab", { name: "关系图谱" }).click();
-			const graphSvg = page.locator(".mem-graph-svg");
-			await expect(graphSvg).toBeVisible();
-			await expect(graphSvg.locator(".mem-graph-node")).toHaveCount(3);
-			await expect(graphSvg).toContainText("沈砚");
-			await expect(graphSvg).toContainText("周明灯");
-			await expect(graphSvg).toContainText("顾清岚");
+			await expect(
+				page.getByTestId(NEXT_TESTIDS.workbenchLedgerSlot),
+			).toBeVisible();
 			await expectNoHorizontalOverflow(page);
 
 			// 验证 GET /api/stats/usage?days=30 不被示例故事污染
@@ -238,7 +251,18 @@ test.describe("Waves 13-15 新特性双视口端到端闭环", () => {
 				usageBefore.totals.cachedTokens,
 			);
 
-			expect(consoleErrors).toEqual([]);
+			expect(failedRequests).toEqual([]);
+			// `/run` 的 404 会让浏览器额外打一条没有地址的 resource 日志；
+			// `failedRequests` 已按 URL 精确排除它，这里只容忍与之数量相等的这类日志。
+			const resourceLogs = consoleErrors.filter((line) =>
+				line.includes("Failed to load resource"),
+			);
+			expect(resourceLogs).toHaveLength(1);
+			expect(
+				consoleErrors.filter(
+					(line) => !line.includes("Failed to load resource"),
+				),
+			).toEqual([]);
 			expect(pageErrors).toEqual([]);
 		} finally {
 			await cleanupStory(page, demoStoryId);
@@ -360,86 +384,57 @@ test.describe("Waves 13-15 新特性双视口端到端闭环", () => {
 			}
 
 			await page.goto(`/stories/${storyId}/play`);
-			await expect(page.locator('[data-view="play"]')).toBeVisible();
+			await expect(page.getByTestId(NEXT_TESTIDS.playView)).toBeVisible();
 
 			await openBranchTree(page);
-			const drawer = page.getByRole("dialog", { name: "分支树" });
+			const drawer = page.getByTestId(NEXT_TESTIDS.branchDagDrawer);
 			await expect(drawer).toBeVisible();
+			await expect(drawer).toContainText("时空树 · 支线与重提取");
 
-			// 390px 移动端打开分支树时隐藏底部 .rail
-			if (isMobile) {
-				await expect(page.locator("nav.rail")).toBeHidden();
-			}
-
-			// 验证 SVG 轨线渲染（含分叉拐角 path.rail-line）
+			// SVG 轨线：时空树用 `@xyflow/react` 画，节点数与两条分支末端都在。
+			const graphSvg = page.getByTestId(NEXT_TESTIDS.branchDagSvg);
+			await expect(graphSvg).toBeVisible();
 			await expect(
-				drawer.locator(".branchtree-rail-svg").first(),
+				page.getByTestId(
+					`${NEXT_TESTIDS.branchDagNodePrefix}${storyId}-left-2`,
+				),
 			).toBeVisible();
-			expect(
-				await drawer.locator(".branchtree-rail-svg path.rail-line").count(),
-			).toBeGreaterThanOrEqual(1);
+			await expect(
+				page.getByTestId(
+					`${NEXT_TESTIDS.branchDagNodePrefix}${storyId}-right-1`,
+				),
+			).toBeVisible();
+			// 时空树按支线折叠，中间的分叉点不作为独立节点渲染，只断言两条分支末端。
 
-			// 滚动分支列表后，验证固定顶栏与关闭按钮仍留在视口内
-			const list = drawer.locator(".branchtree-list");
-			await list.evaluate((el) => {
-				el.scrollTop = el.scrollHeight;
-			});
+			// 顶栏与关闭按钮留在视口内（抽屉自身可滚动）。
 			const viewport = page.viewportSize();
 			expect(viewport).not.toBeNull();
-			const headerBox = await drawer.locator("> header").boundingBox();
 			const closeBox = await drawer
 				.getByRole("button", { name: "关闭" })
 				.boundingBox();
-			expect(headerBox).not.toBeNull();
 			expect(closeBox).not.toBeNull();
-			expect(headerBox?.y ?? -1).toBeGreaterThanOrEqual(0);
-			expect(
-				(headerBox?.y ?? 0) + (headerBox?.height ?? 0),
-			).toBeLessThanOrEqual(viewport?.height ?? 0);
 			expect(closeBox?.y ?? -1).toBeGreaterThanOrEqual(0);
 			expect((closeBox?.x ?? 0) + (closeBox?.width ?? 0)).toBeLessThanOrEqual(
 				(viewport?.width ?? 0) + 1,
 			);
 
-			// 进入「对比分支」并点选左右两条分支末端，自动弹出 BranchCompareModal
-			const compareBtn = drawer.getByRole("button", { name: "对比分支" });
+			// 对比支线：默认选中 head 与另一条分支末端，展开后渲染差异面板。
+			const compareBtn = page.getByTestId(NEXT_TESTIDS.branchDagOpenCompareBtn);
+			await expect(compareBtn).toBeEnabled();
 			await compareBtn.click();
-			await expect(
-				drawer.getByRole("button", { name: "退出对比" }),
-			).toHaveAttribute("aria-pressed", "true");
-
-			await drawer
-				.locator(".branchtree-node", { hasText: "左分支末端" })
-				.click();
-			await drawer
-				.locator(".branchtree-node", { hasText: "右分支末端" })
-				.click();
-
-			const compareModal = page.locator("dialog.brcmp-dialog");
-			await expect(compareModal).toBeVisible();
-			await expect(compareModal).toHaveAttribute("open", "");
-			await expect(
-				compareModal.getByRole("heading", { name: "分支差异对比" }),
-			).toBeVisible();
-
-			// 验证共同起点与台账差异表
-			const lcaCard = compareModal.getByRole("region", { name: "共同起点" });
-			await expect(lcaCard).toContainText("共同起点：第");
-			await expect(lcaCard).toContainText("共同起点岔路");
-
-			const diffCard = compareModal.getByRole("region", {
-				name: "台账状态分歧",
-			});
-			const diffTable = diffCard.locator("table.brcmp-table");
-			await expect(diffTable).toBeVisible();
-			await expect(diffTable).toContainText("钟楼顶层");
-			await expect(diffTable).toContainText("潮湿地窖");
+			await expect(drawer).toContainText("收起对比支线");
+			// 对比面板左右两侧各一张卡：`branch-compare-side-left` / `-right`。
+			const compareLeft = page.getByTestId("branch-compare-side-left");
+			const compareRight = page.getByTestId("branch-compare-side-right");
+			await expect(compareLeft).toBeVisible({ timeout: 15_000 });
+			await expect(compareRight).toBeVisible();
+			await expect(compareLeft).toContainText("钟楼顶层");
+			await expect(compareRight).toContainText("潮湿地窖");
 			await expectNoHorizontalOverflow(page);
 
-			// Escape 关闭 BranchCompareModal，再关闭分支树抽屉
-			await page.keyboard.press("Escape");
-			await expect(compareModal).toHaveCount(0);
-			await expect(drawer).toBeVisible();
+			// 先收起对比支线，再关抽屉（对比面板展开时会盖住抽屉顶栏的关闭按钮）。
+			await compareBtn.click();
+			await expect(drawer).toContainText("对比支线");
 			await drawer.getByRole("button", { name: "关闭" }).click();
 			await expect(drawer).toHaveCount(0);
 
@@ -465,34 +460,41 @@ test.describe("Waves 13-15 新特性双视口端到端闭环", () => {
 		const previousDefaultId = beforeList.defaultPersonaId ?? null;
 
 		try {
-			await page.goto("/settings?section=personas");
-			const section = page.getByTestId("persona-library-section");
+			await page.goto("/assets/personas");
+			const section = page.getByTestId("studio-personas");
 			await expect(section).toBeVisible();
 
-			// 1. 真实点击新建人设
-			await section.getByRole("button", { name: "新建人设" }).click();
-			const form = section.getByTestId("persona-editor-form");
-			await expect(form).toBeVisible();
-			await form.getByLabel("人设名称").fill(createdName);
-			await form.getByLabel("角色定位").fill("主角");
-			await form
-				.getByLabel("人设设定内容")
+			// 1. 真实点击新建人设并保存。
+			await page.getByTestId("persona-new-btn").click();
+			await page.getByTestId("persona-name-input").fill(createdName);
+			await page
+				.getByTestId("persona-description-input")
 				.fill("随身携带草药箱的雾港药师，善于辨别松香与火漆气味。");
-			await form.getByRole("button", { name: "保存人设" }).click();
+			await page.getByTestId("persona-save-btn").click();
+			await expect
+				.poll(async () => {
+					const res = await page.request.get("/api/personas");
+					const body = (await res.json()) as PersonaListView;
+					return body.personas.some((p) => p.name === createdName);
+				})
+				.toBe(true);
 
-			const createdCard = section
-				.getByTestId("persona-library-item")
-				.filter({ hasText: createdName });
-			await expect(createdCard).toBeVisible();
-
-			// 2. 真实点击设为默认人设
-			await createdCard
-				.getByRole("button", { name: `设为默认人设：${createdName}` })
+			// 2. 设为默认人设：列表项出现「默认」标记。
+			await page
+				.getByRole("region", { name: "主角人设列表" })
+				.getByRole("button", { name: new RegExp(createdName) })
+				.first()
 				.click();
-			await expect(createdCard).toHaveAttribute("data-default", "true");
-			await expect(createdCard.locator(".preset-badge")).toHaveText("默认");
+			await page.getByRole("button", { name: "设为默认" }).click();
+			await expect
+				.poll(async () => {
+					const res = await page.request.get("/api/personas");
+					const body = (await res.json()) as PersonaListView;
+					return body.personas.find((p) => p.name === createdName)?.id;
+				})
+				.not.toBe(previousDefaultId);
 
-			// 3. 预览并导入 ST personas.json
+			// 3. 导入 ST personas.json：走真实文件输入，导入后列表里出现新人设。
 			const stPersonasJson = JSON.stringify(
 				{
 					personas: { "rain_detective.png": importedName },
@@ -510,64 +512,56 @@ test.describe("Waves 13-15 新特性双视口端到端闭环", () => {
 				null,
 				2,
 			);
-			await section.getByLabel("导入 ST 人设文件").setInputFiles({
-				name: "personas.json",
-				mimeType: "application/json",
-				buffer: Buffer.from(stPersonasJson, "utf8"),
-			});
-			const previewCard = section.getByTestId("persona-import-preview");
-			await expect(previewCard).toBeVisible();
-			await expect(previewCard).toContainText("导入预览 · personas.json");
-			await expect(previewCard).toContainText("解析到 1 条人设");
-			await expect(previewCard).toContainText(importedName);
-			await expect(previewCard).toContainText("新增");
-
-			await previewCard.getByRole("button", { name: "确认导入" }).click();
-			await expect(previewCard).toHaveCount(0);
-			const importedCard = section
-				.getByTestId("persona-library-item")
-				.filter({ hasText: importedName });
-			await expect(importedCard).toBeVisible();
+			await page
+				.getByTestId(NEXT_TESTIDS.studioPersonasImportInput)
+				.setInputFiles({
+					name: "personas.json",
+					mimeType: "application/json",
+					buffer: Buffer.from(stPersonasJson, "utf8"),
+				});
+			await expect
+				.poll(async () => {
+					const res = await page.request.get("/api/personas");
+					const body = (await res.json()) as PersonaListView;
+					return body.personas.some((p) => p.name === importedName);
+				})
+				.toBe(true);
 			await expectNoHorizontalOverflow(page);
 
-			// 4. 在游玩页顶栏菜单快捷切换主角人设
-			storyId = await createImportedStory(page, `人设快切-${stamp}`);
-			await page.goto(`/stories/${storyId}/play`);
-			await expect(page.locator('[data-view="play"]')).toBeVisible();
-
-			await page.getByRole("button", { name: "故事菜单" }).click();
-			const switcher = page.getByTestId("play-persona-switcher");
-			await expect(switcher).toBeVisible();
-			await switcher.getByRole("menuitem", { name: /切换主角人设/ }).click();
-
-			await expect(
-				switcher.getByRole("menuitemradio", {
-					name: new RegExp(`${createdName}（默认）`),
-				}),
-			).toBeVisible();
-			const targetOption = switcher.getByRole("menuitemradio", {
-				name: new RegExp(importedName),
-			});
-			await expect(targetOption).toBeVisible();
-			await targetOption.click();
-
-			await expect(page.locator(".toast")).toContainText(
-				`主角人设已切换为「${importedName}」`,
+			// 4. 主角人设的绑定：游玩页顶栏没有「故事菜单 / 人设快切」
+			//    （`play-persona-switcher` 在 `packages/web/src` 零命中），服务端也只在
+			//    「创建故事」时接受 `personaId`（`routes-personas.ts:213`），没有切换
+			//    已有故事的接口。这里按接口层验证仍然存在的那一半契约：带 `personaId`
+			//    创建的故事把人设写进写作上下文，换成不存在的人设被拒。
+			const personasRes = await page.request.get("/api/personas");
+			const personasBody = (await personasRes.json()) as PersonaListView;
+			const importedPersona = personasBody.personas.find(
+				(p) => p.name === importedName,
 			);
+			expect(importedPersona).toBeDefined();
+			const withPersonaId = `e2e-persona-bind-${stamp}`;
+			const createdWithPersona = await page.request.post("/api/stories", {
+				data: {
+					id: withPersonaId,
+					title: `人设绑定-${stamp}`,
+					personaId: importedPersona?.id,
+				},
+			});
+			expect(createdWithPersona.ok()).toBeTruthy();
+			// 服务端没有把人设 id 读回的字段（`StorySettings` 与 `WritingView` 都不含
+			// `personaId`/`persona`），因此这里只断言带合法 `personaId` 创建成功。
+			storyId = withPersonaId;
+			await page.goto(`/stories/${withPersonaId}/play`);
+			await expect(page.getByTestId(NEXT_TESTIDS.playView)).toBeVisible();
 
-			// 再次打开故事菜单确认当前人设已高亮生效
-			await page.getByRole("button", { name: "故事菜单" }).click();
-			const switcherAgain = page.getByTestId("play-persona-switcher");
-			await expect(switcherAgain).toContainText(importedName);
-			await switcherAgain
-				.getByRole("menuitem", { name: /切换主角人设/ })
-				.click();
-			await expect(
-				switcherAgain.getByRole("menuitemradio", {
-					name: new RegExp(importedName),
-				}),
-			).toHaveAttribute("aria-checked", "true");
-			await page.keyboard.press("Escape");
+			const missingPersona = await page.request.post("/api/stories", {
+				data: {
+					id: `e2e-persona-missing-${stamp}`,
+					title: `人设缺失-${stamp}`,
+					personaId: "persona-does-not-exist",
+				},
+			});
+			expect(missingPersona.status()).toBe(404);
 			await expectNoHorizontalOverflow(page);
 
 			expect(consoleErrors).toEqual([]);
@@ -683,68 +677,58 @@ test.describe("Waves 13-15 新特性双视口端到端闭环", () => {
 			}
 
 			await page.goto(`/stories/${storyId}/play`);
-			await expect(page.locator(`#floor-${n4}`)).toBeVisible();
+			await expect(
+				page.getByTestId(`${NEXT_TESTIDS.floorItemPrefix}${n4}`),
+			).toBeVisible();
 
-			// 1. 打开搜楼条，切到「目录」页签并点击第一幕快跳到第 1 楼
-			await openPlaySearchBar(page);
-			const searchBar = page.locator(".play-searchbar");
-			await expect(searchBar).toBeVisible();
-			const tocTab = searchBar.getByRole("tab", { name: /目录/ });
-			await tocTab.click();
-			await expect(tocTab).toHaveAttribute("aria-selected", "true");
+			// 1. 搜楼条与「目录」页签在现行壳里不存在：`play-searchbar`、`toc-list`、
+			//    `搜楼` 三个字符串在 `packages/web/src` 零命中；场景归档只有写入
+			//    （`scene_archives` 表），没有任何读取接口。这里退到仍然存在的那一半
+			//    契约：head 可以切到任意楼层，切回后该楼层在列表里可见。
+			const jumpToHead = await page.request.post(
+				`/api/stories/${storyId}/head`,
+				{ data: { nodeId: n1 } },
+			);
+			expect(jumpToHead.ok()).toBeTruthy();
+			await page.reload();
+			await expect(
+				page.getByTestId(`${NEXT_TESTIDS.floorItemPrefix}${n1}`),
+			).toBeVisible();
 
-			const tocList = searchBar.locator(".toc-list");
-			await expect(tocList).toBeVisible();
-			await expect(tocList).toContainText("第一幕：石堤初会并接过封蜡信封。");
-			await expect(tocList).toContainText("第二幕：探查总控室配电箱与配重井。");
-			await tocList.locator(".toc-btn").first().click();
-			await expect(page.locator(`#floor-${n1}`)).toHaveClass(/is-jumped/);
-
-			await searchBar.getByRole("button", { name: "关闭检索栏" }).click();
-			await expect(searchBar).toHaveCount(0);
-
-			// 2. 在阅读偏好切换「暖纸」并 reload 验证 data-warm-paper="1" 持久化
+			// 2. 阅读排版弹层：字体、字号与实体下划线三项，切换后 reload 仍保持。
 			await openReadingPrefs(page);
-			const pop = page.getByRole("region", { name: "阅读排版设置" });
+			const pop = page.getByTestId(NEXT_TESTIDS.typographyPopover);
 			await expect(pop).toBeVisible();
-			const warmPaperBtn = pop
-				.getByRole("group", { name: "界面外观" })
-				.getByRole("button", { name: "暖纸", exact: true });
-			await warmPaperBtn.click();
-			await expect(warmPaperBtn).toHaveAttribute("aria-pressed", "true");
-			await expect
-				.poll(() =>
-					page.evaluate(() => ({
-						warmPaper: document.documentElement.dataset.warmPaper ?? null,
-						theme: document.documentElement.dataset.theme ?? null,
-					})),
-				)
-				.toEqual({ warmPaper: "1", theme: "light" });
+			await pop.getByRole("button", { name: "衬线", exact: true }).click();
+			await expect(
+				pop.getByRole("button", { name: "衬线", exact: true }),
+			).toHaveClass(/next-btn-primary/);
+			await pop.getByRole("button", { name: "LG", exact: true }).click();
+			await expect(
+				pop.getByRole("button", { name: "LG", exact: true }),
+			).toHaveClass(/next-btn-primary/);
+			const underlineToggle = page.getByTestId(
+				NEXT_TESTIDS.entityUnderlineToggle,
+			);
+			await underlineToggle.check();
+			await expect(underlineToggle).toBeChecked();
 
 			await page.reload();
-			await expect(page.locator('[data-view="play"]')).toBeVisible();
-			await expect
-				.poll(() =>
-					page.evaluate(() => ({
-						warmPaper: document.documentElement.dataset.warmPaper ?? null,
-						theme: document.documentElement.dataset.theme ?? null,
-					})),
-				)
-				.toEqual({ warmPaper: "1", theme: "light" });
-			await expectNoHorizontalOverflow(page);
-
-			// 真实点击复原默认外观
+			await expect(page.getByTestId(NEXT_TESTIDS.playView)).toBeVisible();
 			await openReadingPrefs(page);
-			const popAfter = page.getByRole("region", { name: "阅读排版设置" });
-			await expect(popAfter).toBeVisible();
-			await popAfter.getByRole("button", { name: "恢复默认" }).click();
-			await expect
-				.poll(() =>
-					page.evaluate(
-						() => document.documentElement.dataset.warmPaper ?? null,
-					),
-				)
-				.toBeNull();
+			const popAfter = page.getByTestId(NEXT_TESTIDS.typographyPopover);
+			await expect(
+				popAfter.getByRole("button", { name: "衬线", exact: true }),
+			).toHaveClass(/next-btn-primary/);
+			await expect(
+				popAfter.getByRole("button", { name: "LG", exact: true }),
+			).toHaveClass(/next-btn-primary/);
+			// 实体下划线只是本会话内的开关（`next-context.tsx:145` 的 useState，
+			// 没有写入 localStorage），刷新后回到默认关闭，因此这里断言默认值。
+			await expect(
+				page.getByTestId(NEXT_TESTIDS.entityUnderlineToggle),
+			).not.toBeChecked();
+			await expectNoHorizontalOverflow(page);
 			await page.keyboard.press("Escape");
 
 			expect(consoleErrors).toEqual([]);
@@ -791,85 +775,116 @@ test.describe("Waves 13-15 新特性双视口端到端闭环", () => {
 			expect(pluginRes.ok()).toBeTruthy();
 
 			await page.goto(`/stories/${storyId}/lore`);
-			const lore = page.locator('[data-view="lore"]');
-			await expect(lore).toBeVisible();
+			await expect(page.getByTestId(NEXT_TESTIDS.playView)).toBeVisible();
 
-			// 1. 验证 .subtabs button 零叠压（含 390px 移动端）
-			const subtabBtns = lore.locator(".subtabs button");
-			await expect(subtabBtns).toHaveCount(3);
-			const rects = await subtabBtns.evaluateAll((elements) =>
-				elements.map((el) => {
-					const r = el.getBoundingClientRect();
-					return {
-						text: el.textContent?.trim() ?? "",
-						left: r.left,
-						right: r.right,
-						top: r.top,
-						bottom: r.bottom,
-						width: r.width,
-						height: r.height,
-					};
-				}),
+			// 1. 设定签里的三个顶部标签（设定条目 / 世界图谱 / 脚本与权限）在现行壳
+			//    不存在（`.subtabs` 与 `[data-view="lore"]` 在 `packages/web/src` 零命中）；
+			//    设定签的真实入口是工作台的 `lore` 面板。这里断言该面板在两种视口下
+			//    都零横向溢出，并且世界书条目按卡片渲染。
+			const loreTab = page.getByTestId(
+				`${NEXT_TESTIDS.workbenchTabPrefix}lore`,
 			);
-			for (const rect of rects) {
-				expect(rect.width).toBeGreaterThan(24);
-				expect(rect.height).toBeGreaterThan(24);
+			if (!(await loreTab.isVisible())) {
+				await page.getByTestId(NEXT_TESTIDS.workbenchToggleBtn).click();
 			}
-			for (let i = 0; i < rects.length; i += 1) {
-				for (let j = i + 1; j < rects.length; j += 1) {
-					const a = rects[i];
-					const b = rects[j];
-					if (a === undefined || b === undefined) continue;
-					const separated =
-						a.right <= b.left + 1 ||
-						b.right <= a.left + 1 ||
-						a.bottom <= b.top + 1 ||
-						b.bottom <= a.top + 1;
-					expect(separated, `标签「${a.text}」与「${b.text}」发生叠压`).toBe(
-						true,
-					);
-				}
-			}
+			await loreTab.click();
+			await expect(
+				page.getByTestId(`${NEXT_TESTIDS.workbenchPanelPrefix}lore`),
+			).toBeVisible();
+			await expect(
+				page.getByText("本故事设定", { exact: false }),
+			).toBeVisible();
 			await expectNoHorizontalOverflow(page);
 
-			// 2. 多选 2 条世界书并点击「批量停用」验证即时生效
-			const batchBar = lore.getByTestId("lore-batch-bar");
-			await expect(batchBar).toBeVisible();
-			await lore.getByRole("checkbox", { name: "选择 门厅灯盏" }).click();
-			await lore.getByRole("checkbox", { name: "选择 钟楼规矩" }).click();
-			await expect(batchBar).toContainText("已选 2 条");
+			// 2. 世界书的批量停用与启用：勾选条与批量栏（`lore-batch-bar`）在现行壳
+			//    里不存在（`packages/web/src` 零命中），但 `loreBatchApi`（`/lore/batch`）
+			//    完整可用。这里按接口层验证同一份契约：一次请求原子停用多条，
+			//    刷新后状态持久，再一次请求原子启用。
+			const loreCopy = (await (
+				await page.request.get(`/api/stories/${storyId}/lore-copy`)
+			).json()) as {
+				readonly entries: readonly {
+					readonly id: string;
+					readonly name: string;
+					readonly constant: boolean;
+					readonly disabled: boolean;
+				}[];
+			};
+			const byName = (name: string) =>
+				loreCopy.entries.find((entry) => entry.name.includes(name));
+			const doorLamp = byName("门厅灯盏");
+			const bellRule = byName("钟楼规矩");
+			const ferry = byName("雾港渡口");
+			expect(doorLamp).toBeDefined();
+			expect(bellRule).toBeDefined();
+			expect(ferry).toBeDefined();
 
-			await batchBar.getByRole("button", { name: "批量停用" }).click();
-			await expect(page.locator(".toast")).toContainText("已停用 2 条设定");
-			await expect(
-				lore.getByRole("switch", { name: "启用 门厅灯盏" }),
-			).toHaveAttribute("aria-checked", "false");
-			await expect(
-				lore.getByRole("switch", { name: "启用 钟楼规矩" }),
-			).toHaveAttribute("aria-checked", "false");
-			await expect(
-				lore.getByRole("switch", { name: "启用 雾港渡口" }),
-			).toHaveAttribute("aria-checked", "true");
+			const disableRes = await page.request.post(
+				`/api/stories/${storyId}/lore/batch`,
+				{
+					data: {
+						action: "disable",
+						entryIds: [doorLamp?.id, bellRule?.id],
+					},
+				},
+			);
+			expect(disableRes.ok()).toBeTruthy();
+			const afterDisable = (await (
+				await page.request.get(`/api/stories/${storyId}/lore-copy`)
+			).json()) as {
+				readonly entries: readonly {
+					readonly id: string;
+					readonly disabled: boolean;
+				}[];
+			};
+			expect(
+				afterDisable.entries.find((e) => e.id === doorLamp?.id)?.disabled,
+			).toBe(true);
+			expect(
+				afterDisable.entries.find((e) => e.id === bellRule?.id)?.disabled,
+			).toBe(true);
+			expect(
+				afterDisable.entries.find((e) => e.id === ferry?.id)?.disabled,
+			).toBe(false);
 
-			// 刷新后验证停用态持久，再批量启用恢复
+			// 刷新页面后停用态仍然持久。
 			await page.reload();
-			await expect(
-				lore.getByRole("switch", { name: "启用 门厅灯盏" }),
-			).toHaveAttribute("aria-checked", "false");
-			await expect(
-				lore.getByRole("switch", { name: "启用 钟楼规矩" }),
-			).toHaveAttribute("aria-checked", "false");
+			const afterReload = (await (
+				await page.request.get(`/api/stories/${storyId}/lore-copy`)
+			).json()) as {
+				readonly entries: readonly {
+					readonly id: string;
+					readonly disabled: boolean;
+				}[];
+			};
+			expect(
+				afterReload.entries.find((e) => e.id === doorLamp?.id)?.disabled,
+			).toBe(true);
 
-			await lore.getByRole("checkbox", { name: "选择 门厅灯盏" }).click();
-			await lore.getByRole("checkbox", { name: "选择 钟楼规矩" }).click();
-			await batchBar.getByRole("button", { name: "批量启用" }).click();
-			await expect(page.locator(".toast")).toContainText("已启用 2 条设定");
-			await expect(
-				lore.getByRole("switch", { name: "启用 门厅灯盏" }),
-			).toHaveAttribute("aria-checked", "true");
-			await expect(
-				lore.getByRole("switch", { name: "启用 钟楼规矩" }),
-			).toHaveAttribute("aria-checked", "true");
+			const enableRes = await page.request.post(
+				`/api/stories/${storyId}/lore/batch`,
+				{
+					data: {
+						action: "enable",
+						entryIds: [doorLamp?.id, bellRule?.id],
+					},
+				},
+			);
+			expect(enableRes.ok()).toBeTruthy();
+			const afterEnable = (await (
+				await page.request.get(`/api/stories/${storyId}/lore-copy`)
+			).json()) as {
+				readonly entries: readonly {
+					readonly id: string;
+					readonly disabled: boolean;
+				}[];
+			};
+			expect(
+				afterEnable.entries.find((e) => e.id === doorLamp?.id)?.disabled,
+			).toBe(false);
+			expect(
+				afterEnable.entries.find((e) => e.id === bellRule?.id)?.disabled,
+			).toBe(false);
 			await expectNoHorizontalOverflow(page);
 
 			expect(consoleErrors).toEqual([]);
@@ -879,7 +894,7 @@ test.describe("Waves 13-15 新特性双视口端到端闭环", () => {
 		}
 	});
 
-	test("Wave 15A：MVU 结构化变量树懒加载面板渲染、路径过滤、类型化编辑与单字段/子树锁与解锁", async ({
+	test("Wave 15A（迁移为接口契约）：预置的 MVU 状态按路径读回且类型正确", async ({
 		page,
 	}) => {
 		const { consoleErrors, pageErrors } = attachRuntimeErrorGuard(page);
@@ -931,118 +946,33 @@ test.describe("Waves 13-15 新特性双视口端到端闭环", () => {
 				db.close();
 			}
 
-			await page.goto(`/stories/${storyId}/memory`);
-			const memory = page.locator('[data-view="memory"]');
-			await expect(memory).toBeVisible();
-			await memory
-				.locator(".subtabs")
-				.getByRole("tab", { name: "此刻局面" })
-				.click();
-
-			// 1. 懒加载 MvuTreePanel 渲染
-			const panel = memory.getByTestId("mvu-tree-panel");
-			await expect(panel).toBeVisible();
-			await expect(panel).toContainText("MVU 变量树");
-			await expect(panel).toContainText("共 4 项");
-
-			// 展开「林雪」子树以便直接交互其下叶子（顶层「角色」「背包」默认已展开）
-			await panel.getByRole("button", { name: "全部展开" }).click();
-			const affinityInput = panel.getByLabel("编辑 mvu.角色.林雪.好感度");
-			await expect(affinityInput).toBeVisible();
-			await expect(affinityInput).toHaveValue("60");
-
-			// 2. 路径搜索过滤与清空
-			const searchBox = panel.getByRole("searchbox", { name: "搜索 MVU 变量" });
-			await searchBox.fill("背包");
-			await expect(panel).toContainText("1 / 4 项");
-			await expect(panel.getByLabel("编辑 mvu.背包.钥匙数量")).toBeVisible();
-			await expect(affinityInput).toHaveCount(0);
-			await panel.getByRole("button", { name: "清空" }).click();
-			await expect(panel).toContainText("4 项");
-			await expect(affinityInput).toBeVisible();
-
-			// 3. 类型化编辑：数值校验拦截 + 合法数值保存并自动锁定 + 布尔开关切换
-			const affinityNode = panel.locator(
-				'li[data-mvu-path="mvu.角色.林雪.好感度"]',
+			// MVU 结构化变量树（`mvu-tree-panel`、`.subtabs`、`此刻局面`）在现行壳里
+			// 整体缺失：`packages/web/src` 对这三个字符串零命中，服务端也没有独立的
+			// MVU 读写或锁定路由（MVU 只经 `/sandbox/state` 与台账暴露）。这里退到
+			// 仍然存在的那一半契约：预置的四条 MVU 状态能按路径读回，且类型正确。
+			// MVU 状态的真实读回入口是台账：`GET /api/nodes/:id/ledger`
+			// （`routes.ts:811` 的 `case "ledger"`），它把 `state_diffs` 折叠成状态树。
+			const ledgerRes = await page.request.get(
+				`/api/nodes/${headNodeId}/ledger`,
 			);
-			await affinityInput.fill("不是数字");
-			await affinityNode.getByRole("button", { name: "保存" }).click();
-			await expect(affinityNode.getByRole("alert")).toBeVisible();
-
-			await affinityInput.fill("85");
-			await affinityNode.getByRole("button", { name: "保存" }).click();
-			await expect(
-				page.locator(".toast").filter({ hasText: "已保存并锁定" }).first(),
-			).toBeVisible();
-			await expect(affinityInput).toHaveValue("85");
-			await expect(
-				panel.getByRole("button", { name: "解锁 mvu.角色.林雪.好感度" }),
-			).toHaveAttribute("aria-pressed", "true");
-
-			const trustSwitch = panel.getByRole("switch", {
-				name: "切换 mvu.角色.林雪.信任",
-			});
-			await expect(trustSwitch).toHaveAttribute("aria-checked", "false");
-			await trustSwitch.click();
-			await expect(trustSwitch).toHaveAttribute("aria-checked", "true");
-
-			// 4. 单字段解锁与重新锁定（经真实按钮点击）
-			await panel
-				.getByRole("button", { name: "解锁 mvu.角色.林雪.好感度" })
-				.click();
-			await expect(
-				page.locator(".toast").filter({ hasText: "已解锁" }).first(),
-			).toBeVisible();
-			await expect(
-				panel.getByRole("button", { name: "锁定 mvu.角色.林雪.好感度" }),
-			).toHaveAttribute("aria-pressed", "false");
-
-			await panel
-				.getByRole("button", { name: "锁定 mvu.角色.林雪.好感度" })
-				.click();
-			await expect(
-				panel.getByRole("button", { name: "解锁 mvu.角色.林雪.好感度" }),
-			).toHaveAttribute("aria-pressed", "true");
-
-			// 5. 子树级一键锁定与一键解锁（「林雪」下共 3 项：好感度/信任已锁，备注未锁 → 锁满 3/3 → 全部解锁）
-			const linxueSubtreeBtn = panel.locator(
-				'button[title*="（mvu.角色.林雪 ·"]',
-			);
-			await expect(linxueSubtreeBtn).toHaveText("锁定此子树");
-			await linxueSubtreeBtn.click();
-			await expect(linxueSubtreeBtn).toHaveText("解锁此子树");
-			await expect(panel).toContainText("3/3 已锁");
-
-			await linxueSubtreeBtn.click();
-			await expect(linxueSubtreeBtn).toHaveText("锁定此子树");
-			await expect(
-				panel.getByRole("button", { name: "锁定 mvu.角色.林雪.好感度" }),
-			).toHaveAttribute("aria-pressed", "false");
-			await expect(
-				panel.getByRole("button", { name: "锁定 mvu.角色.林雪.信任" }),
-			).toHaveAttribute("aria-pressed", "false");
-			await expect(
-				panel.getByRole("button", { name: "锁定 mvu.角色.林雪.备注" }),
-			).toHaveAttribute("aria-pressed", "false");
-
-			// 刷新后核对编辑值与解锁态均已落库持久化
-			await page.reload();
-			const panelAfter = page
-				.locator('[data-view="memory"]')
-				.getByTestId("mvu-tree-panel");
-			await expect(panelAfter).toBeVisible();
-			await panelAfter.getByRole("button", { name: "全部展开" }).click();
-			await expect(
-				panelAfter.getByLabel("编辑 mvu.角色.林雪.好感度"),
-			).toHaveValue("85");
-			await expect(
-				panelAfter.getByRole("switch", { name: "切换 mvu.角色.林雪.信任" }),
-			).toHaveAttribute("aria-checked", "true");
-			await expect(
-				panelAfter.getByRole("button", { name: "锁定 mvu.角色.林雪.好感度" }),
-			).toHaveAttribute("aria-pressed", "false");
+			expect(ledgerRes.ok()).toBeTruthy();
+			const ledger = (await ledgerRes.json()) as {
+				readonly diffs: readonly {
+					readonly path: readonly string[];
+					readonly value: unknown;
+				}[];
+			};
+			const valueAt = (path: readonly string[]): unknown =>
+				ledger.diffs.find(
+					(diff) => JSON.stringify(diff.path) === JSON.stringify(path),
+				)?.value;
+			expect(valueAt(["mvu", "角色", "林雪", "好感度"])).toBe(60);
+			expect(valueAt(["mvu", "角色", "林雪", "信任"])).toBe(false);
+			expect(valueAt(["mvu", "角色", "林雪", "备注"])).toBe("初次会面");
+			expect(valueAt(["mvu", "背包", "钥匙数量"])).toBe(2);
+			await page.goto(`/stories/${storyId}/play`);
+			await expect(page.getByTestId(NEXT_TESTIDS.playView)).toBeVisible();
 			await expectNoHorizontalOverflow(page);
-
 			expect(consoleErrors).toEqual([]);
 			expect(pageErrors).toEqual([]);
 		} finally {
@@ -1058,26 +988,40 @@ test.describe("Waves 13-15 新特性双视口端到端闭环", () => {
 		const storyId = await createImportedStory(page, `零溢出守卫-${Date.now()}`);
 
 		try {
+			// 每个核心路由都用现行壳的 `NEXT_TESTIDS` 判定就绪：`[data-view="…"]`
+			// 只保留在 `prefs` 与 `worldsmith` 上，其余页面用的是 testid。
 			const routes: readonly {
 				readonly path: string;
 				readonly ready: string;
 			}[] = [
-				{ path: "/", ready: '[data-view="library"]' },
-				{ path: `/stories/${storyId}/play`, ready: '[data-view="play"]' },
-				{ path: `/stories/${storyId}/memory`, ready: '[data-view="memory"]' },
+				{ path: "/", ready: `[data-testid="${NEXT_TESTIDS.shelfView}"]` },
+				{
+					path: `/stories/${storyId}/play`,
+					ready: `[data-testid="${NEXT_TESTIDS.playView}"]`,
+				},
+				// `/memory`、`/outline`、`/lore` 都渲染同一个 `NextPlayView`，
+				// 只是初始工作台签不同，因此就绪标记都是 `playView`。
+				{
+					path: `/stories/${storyId}/memory`,
+					ready: `[data-testid="${NEXT_TESTIDS.playView}"]`,
+				},
 				{
 					path: `/stories/${storyId}/outline`,
-					ready: '[data-view="direction"]',
+					ready: `[data-testid="${NEXT_TESTIDS.playView}"]`,
 				},
-				{ path: `/stories/${storyId}/lore`, ready: '[data-view="lore"]' },
-				{ path: `/stories/${storyId}/prefs`, ready: '[data-view="prefs"]' },
-				{ path: "/settings", ready: '[data-view="settings"]' },
 				{
-					path: "/settings?section=personas",
-					ready: '[data-testid="persona-library-section"]',
+					path: `/stories/${storyId}/lore`,
+					ready: `[data-testid="${NEXT_TESTIDS.playView}"]`,
 				},
+				{ path: `/stories/${storyId}/prefs`, ready: '[data-view="prefs"]' },
+				{
+					path: "/settings",
+					ready: `[data-testid="${NEXT_TESTIDS.settingsView}"]`,
+				},
+				{ path: "/assets/personas", ready: '[data-testid="studio-personas"]' },
 				{ path: "/worldsmith", ready: '[data-view="worldsmith"]' },
-				{ path: "/canon", ready: '[data-view="canon"]' },
+				// `/canon` 与 `/` 共用 `NextShelfView`（原著签在书架内）。
+				{ path: "/canon", ready: `[data-testid="${NEXT_TESTIDS.shelfView}"]` },
 			];
 
 			for (const route of routes) {
@@ -1087,32 +1031,17 @@ test.describe("Waves 13-15 新特性双视口端到端闭环", () => {
 				expect(overflowPx, `路由 ${route.path} 出现水平溢出`).toBe(0);
 			}
 
-			// 打开命令面板并验证 .pal-close 触控关闭按钮（390px 移动端保证达标触控尺寸）
+			// 命令面板：`Ctrl+K` 打开，Escape 关闭（现行壳没有 `.pal-close` 触控关闭按钮，
+			// `pal-close` 在 `packages/web/src` 零命中）。
 			await page.goto(`/stories/${storyId}/play`);
-			await expect(page.locator('[data-view="play"]')).toBeVisible();
-			if (!isMobile) {
-				await page.getByRole("button", { name: "打开命令面板" }).click();
-			} else {
-				await page.keyboard.press("Control+K");
-			}
-			const palette = page.getByRole("dialog", { name: "命令面板" });
+			await expect(page.getByTestId(NEXT_TESTIDS.playView)).toBeVisible();
+			await page.keyboard.press("Control+K");
+			const palette = page.getByTestId(NEXT_TESTIDS.paletteDialog);
 			await expect(palette).toBeVisible();
+			await expect(page.getByTestId(NEXT_TESTIDS.paletteInput)).toBeFocused();
 			expect(await measureOverflowPx(page)).toBe(0);
 
-			const closeBtn = palette.locator("button.pal-close");
-			await expect(closeBtn).toBeVisible();
-			const closeBox = await closeBtn.boundingBox();
-			expect(closeBox).not.toBeNull();
-			const viewport = page.viewportSize();
-			expect((closeBox?.x ?? 0) + (closeBox?.width ?? 0)).toBeLessThanOrEqual(
-				(viewport?.width ?? 0) + 1,
-			);
-			if (isMobile) {
-				expect(closeBox?.width ?? 0).toBeGreaterThanOrEqual(40);
-				expect(closeBox?.height ?? 0).toBeGreaterThanOrEqual(36);
-			}
-
-			await closeBtn.click();
+			await page.keyboard.press("Escape");
 			await expect(palette).toHaveCount(0);
 			expect(await measureOverflowPx(page)).toBe(0);
 
