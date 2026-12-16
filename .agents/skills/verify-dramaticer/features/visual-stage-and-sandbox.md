@@ -27,4 +27,5 @@ Preconditions:
 
 ## Gotchas
 
+- `visual-stage-workbench`, `visual-stage-close-btn`, `visual-stage-tab-*`, `visual-stage-*-panel`, `companion-stage`, `companion-vn-toggle`, `story-sandbox-host`, `sandbox-floor-slot`, `sandbox-widget-dock`, and `sandbox-script-buttons-bar` are component-local literal testids (`VisualStageWorkbench.tsx:87,100,116`, `CompanionStage.tsx:191,205`, `StorySandboxHost.tsx:981`, `StorySandboxLaunchers.tsx:75,229,300`), not keys in `packages/web/src/lib/testids.ts`; the entry toggles (`next-companion-toggle`, `next-workbench-visual-stage-toggle`, `next-visual-stage-open-btn`, `next-visual-stage-drawer`, `next-heavy-card-toggle`) are in `NEXT_TESTIDS`.
 - Never weaken iframe sandboxing (no `allow-same-origin`, G10/I18) and never use private/copyrighted cards for sandbox verification (I2).

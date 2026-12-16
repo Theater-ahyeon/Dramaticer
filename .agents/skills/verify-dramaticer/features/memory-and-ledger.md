@@ -1,6 +1,6 @@
 # Memory, ledger & player locks
 
-Memory, ledger & player locks lets a user inspect and edit structured story facts (`状态与事实`, top 30) and secrets (`秘密`, top 8) inside the Workbench `记忆与状态` tab (`next-workbench-panel-memory`), enforce player locks (I12) and `expectedEditRevision` optimistic CAS via `POST /api/stories/<storyId>/memory/state`, monitor the declarative `native.stage-panel` HUD (`next-stage-panel-hud`), and inspect entity relations, secrets, and false beliefs inline via the Codex epistemic quick card (`next-entity-quick-card`).
+Memory, ledger & player locks lets a user inspect and edit all structured story facts (`状态与事实`, list view `next-ledger-view-list` or matrix view `next-ledger-view-matrix` / `next-ledger-matrix-table`) and all secrets (`秘密`, `next-epistemic-matrix` with three-state knowledge cells `next-epistemic-cell-*`) inside the Workbench `记忆与状态` tab (`next-workbench-panel-memory`), enforce player locks (I12) and `expectedEditRevision` optimistic CAS via `POST /api/stories/<storyId>/memory/state`, monitor the declarative `native.stage-panel` HUD (`next-stage-panel-hud`), and inspect entity relations, secrets, and false beliefs inline via the Codex epistemic quick card (`next-entity-quick-card`).
 
 ## Sub-features
 
@@ -32,7 +32,7 @@ Preconditions:
 ## Gotchas
 
 - The settlement gateway (I12/G5) validates ledger field schemas: under `character`, use known fields like `status`, `mood`, `location`, `identity`, `tier` (arbitrary field names return HTTP `400`).
-- `NextLedgerPanel` displays the first **30** state items sorted alphabetically by namespace (`character` → `clue` → `item` → `scene` → `time`). On a 40+ item story, adding a `scene` row sorts past index 30; use `character` (e.g., `A核验.status`) to assert immediate visibility in the top-30 window.
+- `NextLedgerPanel` renders the complete `memory.state` list with no truncation (`NextLedgerPanel.tsx:118,533`), in list or matrix view (`next-ledger-view-list-btn` / `next-ledger-view-matrix-btn`); `NextEpistemicMatrix` renders all `memory.secrets` with their count (`秘密知情边界矩阵（N）`, `NextEpistemicMatrix.tsx:87,201`). There is no top-30 / top-8 cap.
 - Collapse `next-stage-panel-hud` and click `.next-entity-mark --last` (not `--first` at Floor 1) so the sticky topbar/HUD does not intercept pointer events.
 - `NextLedgerPanel` provides add, edit, and lock/unlock (no delete button). Inline edit/add pass `expectedEditRevision` CAS and trigger `next-ledger-cas-alert` on 409; lock toggles delegate to `toggleMemoryStateLockAction` and push reverse-edit undo entries.
 - State writes go to `POST /api/stories/<storyId>/memory/state` (not `/memory/edit`). Active background replay staging also returns HTTP `409` (`ReplayConflictError`).
