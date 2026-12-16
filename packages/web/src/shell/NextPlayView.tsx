@@ -53,6 +53,7 @@ import { NEXT_TESTIDS } from "./testids";
 import { usePlayCockpitState } from "./usePlayCockpitState";
 import { usePlayRpExtensions } from "./usePlayRpExtensions";
 import { usePlaySession } from "./usePlaySession";
+import { useStoryWorkbenchNavigation } from "./workbench-navigation";
 
 const NextWorkbench = lazy(() =>
 	import("./NextWorkbench").then((m) => ({ default: m.NextWorkbench })),
@@ -75,7 +76,7 @@ export function NextPlayView({
 	const storyId = propStoryId ?? params.storyId ?? "";
 	const toast = useToast();
 	const shell = useNextShell();
-	const { shellStore, composerStore, undoStack, playActionsRef } = shell;
+	const { composerStore, undoStack, playActionsRef } = shell;
 	const shellSnap = useShellSnapshot();
 
 	const session = usePlaySession({
@@ -86,11 +87,11 @@ export function NextPlayView({
 	const cockpit = usePlayCockpitState();
 	const { setInlineEditNodeId, setReplaceSession, openAssistant } = cockpit;
 
-	useEffect(() => {
-		if (initialWorkbenchTab !== undefined) {
-			shellStore.setWorkbenchTab(initialWorkbenchTab, true);
-		}
-	}, [initialWorkbenchTab, shellStore]);
+	const {
+		openTab: openWorkbenchTab,
+		toggle: toggleWorkbench,
+		close: closeWorkbench,
+	} = useStoryWorkbenchNavigation(storyId, initialWorkbenchTab ?? null);
 
 	const actionCtx = useMemo<PlayActionContext>(
 		() => ({
@@ -193,7 +194,7 @@ export function NextPlayView({
 		action: "entities" | "replace" | "lock" | "fork" | "copy" | "continue",
 	) =>
 		executeLongPressAction(node, action, {
-			openTab: (tab) => shellStore.setWorkbenchTab(tab, true),
+			openTab: openWorkbenchTab,
 			toast,
 			setReplaceSession,
 		});
@@ -249,10 +250,6 @@ export function NextPlayView({
 			truncated = false,
 		) => setReplaceSession(buildReplaceSession(node, range, { truncated })),
 		[setReplaceSession],
-	);
-	const handleOpenWorkbench = useCallback(
-		() => shellStore.toggleWorkbench(),
-		[shellStore],
 	);
 	const handleDirectPushDirection = useCallback(
 		(text: string) => void session.runTurnStream({ text }),
@@ -359,10 +356,8 @@ export function NextPlayView({
 						onToggleCompanion={() => cockpit.setCompanionOpen((v) => !v)}
 						onToggleTypo={() => cockpit.setTypoOpen((v) => !v)}
 						onUndo={() => void handleUndo()}
-						onToggleWorkbench={handleOpenWorkbench}
-						onOpenInspector={() =>
-							shellStore.setWorkbenchTab("inspector", true)
-						}
+						onToggleWorkbench={toggleWorkbench}
+						onOpenInspector={() => openWorkbenchTab("inspector")}
 						onOpenAssistant={() => openAssistant()}
 						onSettingsUpdated={session.setSettings}
 					/>
@@ -514,7 +509,7 @@ export function NextPlayView({
 						onStop={session.handleStop}
 						onPush={handlePush}
 						onChangeMode={handleChangeMode}
-						onOpenWorkbench={handleOpenWorkbench}
+						onOpenWorkbench={toggleWorkbench}
 						onOpenAssistant={openAssistant}
 					/>
 				</div>
@@ -532,8 +527,8 @@ export function NextPlayView({
 						direction={session.direction}
 						plugins={session.plugins}
 						serverVisualStageEnabled={serverVisualStageEnabled}
-						onClose={() => shellStore.setWorkbenchOpen(false)}
-						onSelectTab={(tab) => shellStore.setWorkbenchTab(tab, true)}
+						onClose={closeWorkbench}
+						onSelectTab={openWorkbenchTab}
 						onSwitchHead={handleSwitchHead}
 						onChangeMode={handleChangeMode}
 						onToggleStateLock={handleToggleStateLock}
@@ -583,7 +578,7 @@ export function NextPlayView({
 					onCloseQuickCard={() => cockpit.setQuickCard(null)}
 					onMouseEnterQuickCard={aces.cancelHoverClose}
 					onMouseLeaveQuickCard={aces.handleEntityHoverLeave}
-					onOpenMemory={() => shellStore.setWorkbenchTab("memory", true)}
+					onOpenMemory={() => openWorkbenchTab("memory")}
 					onCloseVersion={() => cockpit.setVersionNode(null)}
 					onSelectHead={handleSwitchHead}
 					onToggleAssistant={cockpit.toggleAssistant}

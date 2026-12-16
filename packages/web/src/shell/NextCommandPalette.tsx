@@ -1,10 +1,22 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+	type KeyboardEvent as ReactKeyboardEvent,
+	useCallback,
+	useEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import { useNavigate } from "react-router-dom";
 import { useModalFocusTrapRef } from "../lib/modal-focus-trap";
 import { useOverlay } from "../lib/overlay-stack";
 import type { WorkbenchTab } from "../lib/shell-store";
 import { useNextShell } from "./next-context";
 import { NEXT_TESTIDS } from "./testids";
+import { useStoryWorkbenchNavigation } from "./workbench-navigation";
+
+function paletteOptionId(id: string): string {
+	return `next-palette-option-${id}`;
+}
 
 interface PaletteCommandItem {
 	readonly id: string;
@@ -17,8 +29,6 @@ interface PaletteCommandItem {
 export function NextCommandPalette() {
 	const navigate = useNavigate();
 	const {
-		shellStore,
-		activeStoryId,
 		stageMode,
 		setStageMode,
 		zenMode,
@@ -27,20 +37,17 @@ export function NextCommandPalette() {
 		setPaletteOpen,
 		playActionsRef,
 	} = useNextShell();
+	const { storyId, openTab } = useStoryWorkbenchNavigation();
 	const [query, setQuery] = useState("");
+	const [activeIndex, setActiveIndex] = useState(0);
 	const modalRef = useRef<HTMLDialogElement | null>(null);
 	const inputRef = useRef<HTMLInputElement | null>(null);
 
 	const close = useCallback(() => {
 		setPaletteOpen(false);
 		setQuery("");
+		setActiveIndex(0);
 	}, [setPaletteOpen]);
-
-	useEffect(() => {
-		if (paletteOpen) {
-			inputRef.current?.focus();
-		}
-	}, [paletteOpen]);
 
 	useOverlay({
 		id: "next-command-palette",
@@ -50,9 +57,15 @@ export function NextCommandPalette() {
 	});
 	useModalFocusTrapRef(modalRef, paletteOpen);
 
+	useEffect(() => {
+		if (paletteOpen) {
+			inputRef.current?.focus();
+		}
+	}, [paletteOpen]);
+
 	const commands = useMemo<readonly PaletteCommandItem[]>(() => {
 		const openWb = (tab: WorkbenchTab) => {
-			shellStore.setWorkbenchTab(tab, true);
+			openTab(tab);
 			close();
 		};
 		const list: PaletteCommandItem[] = [
@@ -86,51 +99,59 @@ export function NextCommandPalette() {
 					close();
 				},
 			},
-			{
-				id: "wb-memory",
-				label: "工作台：记忆",
-				hint: "Alt+1",
-				keywords: "memory 记忆 状态 秘密 百科",
-				run: () => openWb("memory"),
-			},
-			{
-				id: "wb-director",
-				label: "工作台：导演",
-				hint: "Alt+2",
-				keywords: "director 导演 走向 伏笔",
-				run: () => openWb("director"),
-			},
-			{
-				id: "wb-timeline",
-				label: "工作台：时空",
-				hint: "Alt+3",
-				keywords: "timeline 时空 分支 存档点",
-				run: () => openWb("timeline"),
-			},
-			{
-				id: "wb-settings",
-				label: "工作台：设定与写作",
-				hint: "Alt+4",
-				keywords: "lore 设定 写作",
-				run: () => openWb("lore"),
-			},
-			{
-				id: "wb-inspector",
-				label: "工作台：检视器",
-				hint: "Alt+I",
-				keywords: "inspector 检视器 trace 上下文 缓存",
-				run: () => openWb("inspector"),
-			},
-			{
-				id: "open-assistant",
-				label: "打开写作助手",
-				hint: "Ctrl+Shift+A",
-				keywords: "assistant 助手",
-				run: () => {
-					playActionsRef.current.openAssistant?.();
-					close();
+		];
+
+		if (storyId !== null) {
+			list.push(
+				{
+					id: "wb-memory",
+					label: "工作台：记忆",
+					hint: "Alt+1",
+					keywords: "memory 记忆 状态 秘密 百科",
+					run: () => openWb("memory"),
 				},
-			},
+				{
+					id: "wb-director",
+					label: "工作台：导演",
+					hint: "Alt+2",
+					keywords: "director 导演 走向 伏笔",
+					run: () => openWb("director"),
+				},
+				{
+					id: "wb-timeline",
+					label: "工作台：时空",
+					hint: "Alt+3",
+					keywords: "timeline 时空 分支 存档点",
+					run: () => openWb("timeline"),
+				},
+				{
+					id: "wb-settings",
+					label: "工作台：设定与写作",
+					hint: "Alt+4",
+					keywords: "lore 设定 写作",
+					run: () => openWb("lore"),
+				},
+				{
+					id: "wb-inspector",
+					label: "工作台：检视器",
+					hint: "Alt+I",
+					keywords: "inspector 检视器 trace 上下文 缓存",
+					run: () => openWb("inspector"),
+				},
+				{
+					id: "open-assistant",
+					label: "打开写作助手",
+					hint: "Ctrl+Shift+A",
+					keywords: "assistant 助手",
+					run: () => {
+						playActionsRef.current.openAssistant?.();
+						close();
+					},
+				},
+			);
+		}
+
+		list.push(
 			{
 				id: "stage-toggle",
 				label: stageMode === "book" ? "切换至剧场排版" : "切换回书卷排版",
@@ -151,10 +172,10 @@ export function NextCommandPalette() {
 					close();
 				},
 			},
-		];
+		);
 
 		// §一 / I6：写法不绑定任何组合键，仅通过写作台胶囊或 Ctrl+K 命令面板手动切换。
-		if (activeStoryId) {
+		if (storyId !== null) {
 			list.push(
 				{
 					id: "mode-fast",
@@ -200,18 +221,16 @@ export function NextCommandPalette() {
 		}
 		return list;
 	}, [
-		activeStoryId,
 		close,
 		navigate,
+		openTab,
 		playActionsRef,
 		setStageMode,
 		setZenMode,
-		shellStore,
 		stageMode,
+		storyId,
 		zenMode,
 	]);
-
-	if (!paletteOpen) return null;
 
 	const q = query.trim().toLowerCase();
 	const filtered = q
@@ -221,17 +240,73 @@ export function NextCommandPalette() {
 					item.keywords.toLowerCase().includes(q),
 			)
 		: commands;
+	const effectiveIndex =
+		filtered.length === 0 ? -1 : Math.min(activeIndex, filtered.length - 1);
+	const activeItem = effectiveIndex >= 0 ? filtered[effectiveIndex] : undefined;
+
+	useEffect(() => {
+		if (!paletteOpen || activeItem === undefined) return;
+		const option = document.getElementById(paletteOptionId(activeItem.id));
+		if (option !== null && typeof option.scrollIntoView === "function") {
+			option.scrollIntoView({ block: "nearest" });
+		}
+	}, [activeItem, paletteOpen]);
+
+	const moveActive = (delta: 1 | -1) => {
+		if (filtered.length === 0) return;
+		setActiveIndex((previous) => {
+			const current = Math.min(previous, filtered.length - 1);
+			return (current + delta + filtered.length) % filtered.length;
+		});
+	};
+
+	const handleInputKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+		const native = event.nativeEvent;
+		if (
+			native.isComposing ||
+			native.keyCode === 229 ||
+			event.key === "Process"
+		) {
+			return;
+		}
+		if (event.key === "ArrowDown") {
+			event.preventDefault();
+			moveActive(1);
+			return;
+		}
+		if (event.key === "ArrowUp") {
+			event.preventDefault();
+			moveActive(-1);
+			return;
+		}
+		if (event.key === "Home") {
+			event.preventDefault();
+			if (filtered.length > 0) setActiveIndex(0);
+			return;
+		}
+		if (event.key === "End") {
+			event.preventDefault();
+			if (filtered.length > 0) setActiveIndex(filtered.length - 1);
+			return;
+		}
+		if (event.key === "Enter") {
+			if (activeItem === undefined) return;
+			event.preventDefault();
+			activeItem.run();
+		}
+	};
+
+	if (!paletteOpen) return null;
 
 	return (
-		<div
-			className="next-modal-backdrop"
-			onClick={(event) => {
-				if (event.target === event.currentTarget) close();
-			}}
-			onKeyDown={(event) => {
-				if (event.key === "Escape") close();
-			}}
-		>
+		<div className="next-modal-backdrop">
+			<button
+				type="button"
+				className="next-modal-backdrop-dismiss"
+				aria-label="关闭命令面板"
+				tabIndex={-1}
+				onClick={close}
+			/>
 			<dialog
 				ref={modalRef}
 				open
@@ -243,35 +318,42 @@ export function NextCommandPalette() {
 				<input
 					ref={inputRef}
 					type="search"
+					aria-label="搜索命令"
 					className="next-input"
 					placeholder="输入命令或搜索（例如：写法：深度、检视器、书架）"
 					value={query}
-					onChange={(event) => setQuery(event.target.value)}
-					onKeyDown={(event) => {
-						if (event.key === "Enter" && filtered[0] !== undefined) {
-							event.preventDefault();
-							filtered[0].run();
-						}
+					onChange={(event) => {
+						setQuery(event.target.value);
+						setActiveIndex(0);
 					}}
+					onKeyDown={handleInputKeyDown}
 					data-testid={NEXT_TESTIDS.paletteInput}
 				/>
-				<div className="next-stack" aria-label="可用命令">
-					{filtered.map((item) => (
+				<div className="next-stack">
+					{filtered.map((item, index) => (
 						<button
 							key={item.id}
+							id={paletteOptionId(item.id)}
 							type="button"
+							aria-current={index === effectiveIndex ? "true" : undefined}
 							className="next-push-item"
 							data-testid={`${NEXT_TESTIDS.paletteItemPrefix}${item.id}`}
+							onMouseEnter={() => setActiveIndex(index)}
 							onClick={item.run}
 						>
 							<span style={{ flex: 1 }}>{item.label}</span>
 							<span className="next-badge">{item.hint}</span>
 						</button>
 					))}
-					{filtered.length === 0 ? (
-						<p className="next-muted">没有匹配的命令</p>
-					) : null}
 				</div>
+				<output
+					className={filtered.length === 0 ? "next-muted" : "next-sr-only"}
+					aria-live="polite"
+				>
+					{activeItem === undefined
+						? "没有匹配的命令"
+						: `当前命令：${activeItem.label}，共 ${filtered.length} 项`}
+				</output>
 			</dialog>
 		</div>
 	);
