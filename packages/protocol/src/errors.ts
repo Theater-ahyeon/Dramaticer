@@ -9,6 +9,7 @@ export const API_ERROR_CODES = [
 	"conflict",
 	"payload_too_large",
 	"too_many_requests",
+	"canon_chapter_in_use",
 	"upstream_error",
 	"not_implemented",
 	"internal",
@@ -24,6 +25,15 @@ export interface ApiErrorBody {
 	readonly message: string;
 	/** 字段路径或其它可展示的补充信息，结构由具体接口决定。 */
 	readonly details?: unknown;
+	readonly bookId?: string;
+	readonly chapterId?: string;
+	readonly chapterTitle?: string;
+	readonly storyIds?: readonly string[];
+	readonly blockedChapters?: readonly {
+		readonly chapterId: string;
+		readonly chapterTitle: string;
+		readonly storyIds: readonly string[];
+	}[];
 }
 
 /** 服务端的统一错误形状。 */

@@ -17,7 +17,7 @@ import type {
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { api, syncAutoApi } from "../src/api";
+import { ApiError, api, syncAutoApi } from "../src/api";
 import {
 	loadLocalCanonCursor,
 	saveLocalCanonCursor,
@@ -614,6 +614,109 @@ describe("W3-M1 按需原著同人引擎（零首屏开销、懒加载、切入�
 			);
 		});
 		expect(titleInput.value).toBe("旧账入港·修订");
+	});
+
+	it("CanonShelfPanel 章节预览提供合并与拆分操作并在 409 时保留输入与预览", async () => {
+		vi.spyOn(api, "listCanonBooks").mockResolvedValue([SAMPLE_BOOK]);
+		vi.spyOn(api, "getCanonBook").mockResolvedValue(SAMPLE_BOOK_DETAIL);
+		vi.spyOn(api, "getCanonChapter").mockImplementation(
+			async (_bookId, chapterId) =>
+				SAMPLE_CHAPTERS.find((chapter) => chapter.id === chapterId) ??
+				SAMPLE_CHAPTERS[0],
+		);
+		const mergedDetail: CanonBookDetailView = {
+			book: { ...SAMPLE_BOOK, chapterCount: 2 },
+			chapters: SAMPLE_BOOK_DETAIL.chapters.slice(0, 2),
+		};
+		const mergeSpy = vi
+			.spyOn(api, "mergeCanonChapter")
+			.mockResolvedValue(mergedDetail);
+		const splitDetail: CanonBookDetailView = {
+			book: { ...SAMPLE_BOOK, chapterCount: 4 },
+			chapters: [
+				...SAMPLE_BOOK_DETAIL.chapters.slice(0, 2),
+				{
+					...(SAMPLE_BOOK_DETAIL.chapters[1] ?? SAMPLE_BOOK_DETAIL.chapters[0]),
+					id: "ch-2b",
+					ordinal: 3,
+					title: "旧账入港（续）",
+					paragraphCount: 1,
+				},
+				{
+					...(SAMPLE_BOOK_DETAIL.chapters[2] ?? SAMPLE_BOOK_DETAIL.chapters[0]),
+					ordinal: 4,
+				},
+			],
+		};
+		const splitSpy = vi
+			.spyOn(api, "splitCanonChapter")
+			.mockResolvedValueOnce(splitDetail)
+			.mockRejectedValueOnce(
+				new ApiError(409, {
+					code: "canon_chapter_in_use",
+					message:
+						"这一章有故事绑定或游标引用，不能拆分或重新抽取：「旧账入港」（故事：s-bound）",
+					bookId: "book-1",
+					chapterId: "ch-2",
+					chapterTitle: "旧账入港",
+					storyIds: ["s-bound"],
+				}),
+			);
+		const { CanonShelfPanel } = await import(
+			"../src/features/canon/CanonShelfPanel"
+		);
+		render(
+			<ToastProvider>
+				<CanonShelfPanel onOpenStory={() => {}} />
+			</ToastProvider>,
+		);
+
+		fireEvent.click(await screen.findByTestId("canon-chapter-item-2"));
+		await screen.findByTestId(NEXT_TESTIDS.canonChapterPreview);
+		expect(
+			screen.getByText("合并会删除下一章并把它的内容并入当前章，且不可撤销。"),
+		).toBeTruthy();
+		expect(
+			screen.getByText("拆分会生成「（续）」章，且不可撤销。"),
+		).toBeTruthy();
+		fireEvent.click(screen.getByTestId(NEXT_TESTIDS.canonChapterMergeBtn));
+		await waitFor(() => {
+			expect(mergeSpy).toHaveBeenCalledWith("book-1", "ch-2");
+			expect(
+				screen.getByTestId("canon-chapters-list").textContent,
+			).not.toContain("钟楼密信");
+		});
+
+		fireEvent.change(
+			screen.getByTestId(NEXT_TESTIDS.canonChapterSplitIndexInput),
+			{
+				target: { value: "1" },
+			},
+		);
+		fireEvent.click(screen.getByTestId(NEXT_TESTIDS.canonChapterSplitBtn));
+		await waitFor(() => {
+			expect(splitSpy).toHaveBeenCalledWith("book-1", "ch-2", 1);
+			expect(screen.getByTestId("canon-chapters-list").textContent).toContain(
+				"旧账入港（续）",
+			);
+		});
+
+		fireEvent.click(await screen.findByTestId("canon-chapter-item-2"));
+		const draftInput = (await screen.findByTestId(
+			NEXT_TESTIDS.canonChapterTitleInput,
+		)) as HTMLInputElement;
+		fireEvent.change(draftInput, { target: { value: "未保存草稿标题" } });
+		fireEvent.click(screen.getByTestId(NEXT_TESTIDS.canonChapterSplitBtn));
+		const alert = await screen.findByTestId(
+			NEXT_TESTIDS.canonChapterInUseAlert,
+		);
+		expect(alert.textContent).toContain("旧账入港");
+		expect(alert.textContent).toContain("s-bound");
+		expect(screen.getByTestId(NEXT_TESTIDS.canonChapterPreview)).toBeTruthy();
+		expect(draftInput.value).toBe("未保存草稿标题");
+		expect(screen.getByTestId("canon-chapters-list").textContent).toContain(
+			"旧账入港（续）",
+		);
 	});
 
 	it("CanonCursorBar 展示原著游标、支持上下章/跳章、防剧透开关与蝴蝶效应偏离度计算", async () => {

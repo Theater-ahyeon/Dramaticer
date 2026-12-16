@@ -1,4 +1,5 @@
 import type {
+	CanonBookDetailView,
 	CanonBookView,
 	CanonChapterRecord,
 	CanonChapterView,
@@ -217,6 +218,29 @@ export function CanonShelfPanel({
 		}
 	};
 
+	const handleBookDetail = useCallback(
+		(detail: CanonBookDetailView, chapterId: string) => {
+			setBooks((prev) =>
+				prev.map((book) => (book.id === detail.book.id ? detail.book : book)),
+			);
+			setChapters(detail.chapters);
+			setSelectedChapterId((prev) => {
+				if (detail.chapters.some((chapter) => chapter.id === chapterId)) {
+					return chapterId;
+				}
+				if (prev && detail.chapters.some((chapter) => chapter.id === prev)) {
+					return prev;
+				}
+				return detail.chapters[0]?.id ?? null;
+			});
+			api
+				.getCanonChapter(detail.book.id, chapterId)
+				.then((record) => setChapterDetail(record))
+				.catch((err) => setError(err));
+		},
+		[],
+	);
+
 	const handleChapterUpdated = useCallback((updated: CanonChapterRecord) => {
 		setChapters((prev) =>
 			prev.map((chapter) =>
@@ -376,6 +400,7 @@ export function CanonShelfPanel({
 										onError={setError}
 										onOpenStory={onOpenStory}
 										onChapterUpdated={handleChapterUpdated}
+										onBookDetail={handleBookDetail}
 									/>
 								) : null}
 							</>
