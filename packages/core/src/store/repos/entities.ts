@@ -39,6 +39,120 @@ interface NormalisedAlias {
 	readonly normalized: string;
 }
 
+/** 故事实体的纯身份索引：本名优先于别名，共享歧义与空缺分开记录。 */
+export class EntityReferenceIndex {
+	readonly byId: ReadonlyMap<string, Entity>;
+	readonly #canonical: ReadonlyMap<string, string | null>;
+	readonly #alias: ReadonlyMap<string, string | null>;
+
+	constructor(entities: readonly Entity[]) {
+		const byId = new Map<string, Entity>();
+		const canonical = new Map<string, Set<string>>();
+		const alias = new Map<string, Set<string>>();
+		const add = (
+			map: Map<string, Set<string>>,
+			key: string,
+			entityId: string,
+		) => {
+			const ids = map.get(key);
+			if (ids === undefined) map.set(key, new Set([entityId]));
+			else ids.add(entityId);
+		};
+		for (const entity of entities) {
+			byId.set(entity.id, entity);
+			const canonicalKey = normalizeEntityName(entity.name);
+			if (canonicalKey.length > 0) add(canonical, canonicalKey, entity.id);
+			for (const value of [entity.name, ...entity.aliases]) {
+				const aliasKey = normalizeEntityName(value);
+				if (aliasKey.length > 0) add(alias, aliasKey, entity.id);
+			}
+		}
+		const seal = (
+			map: ReadonlyMap<string, Set<string>>,
+		): ReadonlyMap<string, string | null> =>
+			new Map(
+				[...map].map(([key, ids]) => {
+					const only = ids.size === 1 ? [...ids][0] : undefined;
+					return [key, only ?? null] as const;
+				}),
+			);
+		this.byId = byId;
+		this.#canonical = seal(canonical);
+		this.#alias = seal(alias);
+	}
+
+	#resolveId(ref: string): string | null | undefined {
+		const trimmed = ref.trim();
+		if (trimmed.length === 0) return undefined;
+		if (this.byId.has(trimmed)) return trimmed;
+		const normalized = normalizeEntityName(trimmed);
+		if (normalized.length === 0) return undefined;
+		const canonical = this.#canonical.get(normalized);
+		if (canonical !== undefined) return canonical;
+		return this.#alias.get(normalized);
+	}
+
+	/** 显式 ID 优先，其次唯一本名，再其次唯一别名；空缺与共享歧义均返回 null。 */
+	resolve(ref: string): Entity | null {
+		const id = this.#resolveId(ref);
+		return id == null ? null : (this.byId.get(id) ?? null);
+	}
+
+	isAmbiguous(ref: string): boolean {
+		const trimmed = ref.trim();
+		if (trimmed.length === 0 || this.byId.has(trimmed)) return false;
+		const normalized = normalizeEntityName(trimmed);
+		if (normalized.length === 0) return false;
+		const canonical = this.#canonical.get(normalized);
+		if (canonical !== undefined) return canonical === null;
+		return this.#alias.get(normalized) === null;
+	}
+
+	/** 未知但非歧义文本保留规范化键与原文，供人物视图区分非实体角色。 */
+	resolveIdentity(
+		ref: string,
+	): { readonly key: string; readonly name: string } | null {
+		const trimmed = ref.trim();
+		if (trimmed.length === 0) return null;
+		const entity = this.resolve(trimmed);
+		if (entity !== null) {
+			return { key: `entity:${entity.id}`, name: entity.name };
+		}
+		if (this.isAmbiguous(trimmed)) return null;
+		const normalized = normalizeEntityName(trimmed);
+		if (normalized.length === 0) return null;
+		return { key: `name:${normalized}`, name: trimmed };
+	}
+
+	/** 实体身份比较：未知但非歧义文本按规范化文本比较。 */
+	refersToSame(left: string, right: string): boolean {
+		const resolvedLeft = this.resolve(left);
+		const resolvedRight = this.resolve(right);
+		if (resolvedLeft !== null || resolvedRight !== null) {
+			return (
+				resolvedLeft !== null &&
+				resolvedRight !== null &&
+				resolvedLeft.id === resolvedRight.id
+			);
+		}
+		if (this.isAmbiguous(left) || this.isAmbiguous(right)) return false;
+		return normalizeEntityName(left) === normalizeEntityName(right);
+	}
+
+	/** 知情者不再保留对应的局部误解；共享别名不匹配任何实体。 */
+	pruneKnownBeliefs(
+		beliefs: Readonly<Record<string, string>>,
+		knowers: readonly string[],
+	): Record<string, string> {
+		return Object.fromEntries(
+			Object.entries(beliefs).filter(
+				([actor]) =>
+					!knowers.some((knower) => this.refersToSame(knower, actor)),
+			),
+		);
+	}
+}
+
 function normaliseAliases(aliases: readonly string[]): NormalisedAlias[] {
 	if (!Array.isArray(aliases)) {
 		throw new Error("实体别名必须是数组");
@@ -180,6 +294,10 @@ export class EntitiesRepo extends StoreRepo {
 			)
 			.get(storyId, normalized) as EntityRow | undefined;
 		return row ? this.#rowToEntity(row) : null;
+	}
+
+	readEntityReferenceIndex(storyId: string): EntityReferenceIndex {
+		return new EntityReferenceIndex(this.listEntities(storyId));
 	}
 
 	listEntities(storyId: string, options: ListEntitiesOptions = {}): Entity[] {

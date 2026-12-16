@@ -163,6 +163,7 @@ export const STORY_STORE_DELEGATES = {
 		"getEntity",
 		"findEntityByName",
 		"listEntities",
+		"readEntityReferenceIndex",
 		"resolveEntities",
 		"addEntityAlias",
 		"renameEntity",

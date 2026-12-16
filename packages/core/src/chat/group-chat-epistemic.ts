@@ -3,15 +3,17 @@ import type {
 	StoryCastMemberRecord,
 } from "../domain/assets.js";
 import type { CompiledPromptMessage } from "../domain/compiled-turn.js";
-import type { MemoryEvent } from "../domain/memory.js";
 import { readEffectiveEdits } from "../edits/index.js";
-import { type Entity, normalizeEntityName } from "../entity.js";
+import type { Entity } from "../entity.js";
 import { isJsonObject } from "../json.js";
 import {
+	type MemorySecret,
 	SECRET_ACQUISITION_LABELS,
 	type SecretAcquisition,
-	parseSecretAcquisition,
+	readAllPathEvents,
+	readMemorySecrets,
 } from "../memory/epistemic.js";
+import type { EntityReferenceIndex } from "../store/repos/entities.js";
 import type { StoryStore } from "../store/story-store.js";
 import type { TimelineNode } from "../timeline.js";
 
@@ -57,11 +59,6 @@ export interface GroupChatSpeakerContext {
 	readonly derivedHistory: readonly GroupChatDerivedHistoryEntry[];
 }
 
-export interface EntityIdentityIndex {
-	readonly byId: ReadonlyMap<string, Entity>;
-	readonly byNormalizedName: ReadonlyMap<string, string>;
-}
-
 /** 为群聊单角色生成独立前缀缓存键，保障各角色独立命中前缀缓存。 */
 export function buildGroupChatPromptCacheKey(
 	storyId: string,
@@ -89,42 +86,14 @@ export function recordGroupChatSpeakerMetadata(
 export function buildEntityIdentityIndex(
 	store: StoryStore,
 	storyId: string,
-): EntityIdentityIndex {
-	const entities = store.listEntities(storyId);
-	const byId = new Map<string, Entity>();
-	const byNormalizedName = new Map<string, string>();
-	for (const entity of entities) {
-		byId.set(entity.id, entity);
-		const normName = normalizeEntityName(entity.name);
-		if (normName.length > 0 && !byNormalizedName.has(normName)) {
-			byNormalizedName.set(normName, entity.id);
-		}
-		for (const alias of entity.aliases) {
-			const normAlias = normalizeEntityName(alias);
-			if (normAlias.length > 0 && !byNormalizedName.has(normAlias)) {
-				byNormalizedName.set(normAlias, entity.id);
-			}
-		}
-	}
-	return { byId, byNormalizedName };
-}
-
-function resolveRefToEntityId(
-	ref: string,
-	index: EntityIdentityIndex,
-): string | null {
-	const trimmed = ref.trim();
-	if (trimmed.length === 0) return null;
-	if (index.byId.has(trimmed)) return trimmed;
-	const norm = normalizeEntityName(trimmed);
-	if (norm.length === 0) return null;
-	return index.byNormalizedName.get(norm) ?? null;
+): EntityReferenceIndex {
+	return store.readEntityReferenceIndex(storyId);
 }
 
 export function resolveCastMembers(
 	store: StoryStore,
 	storyId: string,
-	index: EntityIdentityIndex,
+	index: EntityReferenceIndex,
 ): ResolvedCastMember[] {
 	return store.listStoryCastMembers(storyId).map((member) => {
 		const profile = store.getCharacterProfile(member.profileId);
@@ -143,164 +112,112 @@ export function resolveCastMembers(
 	});
 }
 
-interface InternalEpistemicSecret {
-	readonly id: string;
-	readonly text: string;
-	readonly knowerEntityIds: ReadonlySet<string>;
-	readonly knowerFallbackNames: readonly string[];
-	readonly mistakenBeliefByEntityId: ReadonlyMap<string, string>;
-	readonly acquisition?: SecretAcquisition;
+function resolveKnowerRefs(
+	rawKnowers: readonly string[],
+	index: EntityReferenceIndex,
+): {
+	readonly knowerEntityIds: readonly string[];
+	readonly knowerNames: readonly string[];
+} {
+	const ids = new Set<string>();
+	const fallbackNames: string[] = [];
+	for (const item of rawKnowers) {
+		if (item === "*") continue;
+		const resolvedId = index.resolve(item)?.id ?? null;
+		if (resolvedId !== null) ids.add(resolvedId);
+		else if (item.trim().length > 0) fallbackNames.push(item.trim());
+	}
+	const knowerEntityIds = [...ids];
+	return {
+		knowerEntityIds,
+		knowerNames: [
+			...knowerEntityIds.map((id) => index.byId.get(id)?.name ?? id),
+			...fallbackNames,
+		],
+	};
 }
 
-function collectEntityScopedSecrets(
+function collectRestrictedEventsByNode(
 	store: StoryStore,
 	storyId: string,
 	anchorNodeId: string | null,
-	index: EntityIdentityIndex,
+	index: EntityReferenceIndex,
+): ReadonlyMap<
+	string,
+	{
+		readonly knowerEntityIds: ReadonlySet<string>;
+		readonly hasPublic: boolean;
+		readonly hasRestricted: boolean;
+	}
+> {
+	const restrictedEventsByNode = new Map<
+		string,
+		{
+			knowerEntityIds: Set<string>;
+			hasPublic: boolean;
+			hasRestricted: boolean;
+		}
+	>();
+	if (anchorNodeId === null) return restrictedEventsByNode;
+	const edits = readEffectiveEdits(store, storyId, anchorNodeId, "secret");
+	for (const ev of readAllPathEvents(store, anchorNodeId)) {
+		const entry = restrictedEventsByNode.get(ev.sourceNodeId) ?? {
+			knowerEntityIds: new Set<string>(),
+			hasPublic: false,
+			hasRestricted: false,
+		};
+		restrictedEventsByNode.set(ev.sourceNodeId, entry);
+		const edit = edits.get(ev.id);
+		if (edit?.disabled === true) continue;
+		if (ev.knowers.length === 0 || ev.knowers.includes("*")) {
+			entry.hasPublic = true;
+			continue;
+		}
+		entry.hasRestricted = true;
+		const ov = isJsonObject(edit?.value) ? edit.value : null;
+		const rawKnowers = Array.isArray(ov?.knowers)
+			? (ov.knowers.filter(
+					(v): v is string => typeof v === "string",
+				) as string[])
+			: [...ev.knowers, ...ev.participants];
+		for (const item of rawKnowers) {
+			if (item === "*") continue;
+			const resolvedId = index.resolve(item)?.id ?? null;
+			if (resolvedId !== null) entry.knowerEntityIds.add(resolvedId);
+		}
+	}
+	return restrictedEventsByNode;
+}
+
+function collectEpistemicSecrets(
+	store: StoryStore,
+	storyId: string,
+	anchorNodeId: string | null,
+	index: EntityReferenceIndex,
 ): {
-	readonly secrets: readonly InternalEpistemicSecret[];
+	readonly secrets: readonly MemorySecret[];
 	readonly restrictedEventsByNode: ReadonlyMap<
 		string,
 		{
 			readonly knowerEntityIds: ReadonlySet<string>;
 			readonly hasPublic: boolean;
+			readonly hasRestricted: boolean;
 		}
 	>;
 } {
-	const edits = readEffectiveEdits(store, storyId, anchorNodeId, "secret");
-	const secrets: InternalEpistemicSecret[] = [];
-	const seen = new Set<string>();
-	const restrictedEventsByNode = new Map<
-		string,
-		{ knowerEntityIds: Set<string>; hasPublic: boolean }
-	>();
-
-	const resolveListToIds = (
-		raw: readonly string[],
-	): { ids: Set<string>; fallbackNames: string[] } => {
-		const ids = new Set<string>();
-		const fallbackNames: string[] = [];
-		for (const item of raw) {
-			if (item === "*") continue;
-			const resolvedId = resolveRefToEntityId(item, index);
-			if (resolvedId !== null) ids.add(resolvedId);
-			else if (item.trim().length > 0) fallbackNames.push(item.trim());
-		}
-		return { ids, fallbackNames };
-	};
-
-	const resolveBeliefs = (raw: unknown): Map<string, string> => {
-		const out = new Map<string, string>();
-		if (!isJsonObject(raw)) return out;
-		for (const [actorKey, belief] of Object.entries(raw)) {
-			if (typeof belief !== "string" || belief.trim().length === 0) continue;
-			const resolvedId = resolveRefToEntityId(actorKey, index);
-			if (resolvedId !== null) out.set(resolvedId, belief.trim());
-		}
-		return out;
-	};
-
-	if (anchorNodeId !== null) {
-		const events: readonly MemoryEvent[] = store.getEventsForPath(
+	const secrets = readMemorySecrets(store, storyId, anchorNodeId, {
+		allEvents: true,
+		includeKnownEventSecrets: true,
+	});
+	return {
+		secrets,
+		restrictedEventsByNode: collectRestrictedEventsByNode(
+			store,
+			storyId,
 			anchorNodeId,
-			{
-				limit: 1000,
-			},
-		);
-		for (const ev of events) {
-			const entry = restrictedEventsByNode.get(ev.sourceNodeId) ?? {
-				knowerEntityIds: new Set<string>(),
-				hasPublic: false,
-			};
-			restrictedEventsByNode.set(ev.sourceNodeId, entry);
-			const edit = edits.get(ev.id);
-			if (edit?.disabled === true) continue;
-			if (ev.knowers.length === 0 || ev.knowers.includes("*")) {
-				entry.hasPublic = true;
-				continue;
-			}
-			const ov = isJsonObject(edit?.value) ? edit.value : null;
-			const rawKnowers = Array.isArray(ov?.knowers)
-				? (ov.knowers.filter(
-						(v): v is string => typeof v === "string",
-					) as string[])
-				: [...ev.knowers, ...ev.participants];
-			const { ids, fallbackNames } = resolveListToIds(rawKnowers);
-			for (const id of ids) entry.knowerEntityIds.add(id);
-			seen.add(ev.id);
-			const acq = parseSecretAcquisition(ov?.acquisition);
-			secrets.push({
-				id: ev.id,
-				text: typeof ov?.text === "string" ? ov.text : ev.text,
-				knowerEntityIds: ids,
-				knowerFallbackNames: fallbackNames,
-				mistakenBeliefByEntityId: resolveBeliefs(ov?.mistakenBeliefs),
-				...(acq ? { acquisition: acq } : {}),
-			});
-		}
-	}
-
-	for (const profile of store.listEntityProfiles(storyId)) {
-		for (const secret of profile.secrets) {
-			const edit = edits.get(secret.id);
-			if (seen.has(secret.id) || edit?.disabled === true) continue;
-			seen.add(secret.id);
-			const ov = isJsonObject(edit?.value) ? edit.value : null;
-			const rawKnowers = Array.isArray(ov?.knowers ?? ov?.knownBy)
-				? ((ov?.knowers ?? ov?.knownBy) as unknown[]).filter(
-						(v): v is string => typeof v === "string",
-					)
-				: [...secret.knownBy];
-			const { ids, fallbackNames } = resolveListToIds(rawKnowers);
-			const acq = parseSecretAcquisition(ov?.acquisition);
-			const text =
-				typeof ov?.text === "string"
-					? ov.text
-					: typeof ov?.fact === "string"
-						? ov.fact
-						: secret.fact;
-			secrets.push({
-				id: secret.id,
-				text,
-				knowerEntityIds: ids,
-				knowerFallbackNames: fallbackNames,
-				mistakenBeliefByEntityId: resolveBeliefs(
-					ov?.mistakenBeliefs ?? secret.mistakenBeliefs,
-				),
-				...(acq ? { acquisition: acq } : {}),
-			});
-		}
-	}
-
-	for (const [target, edit] of edits) {
-		if (seen.has(target) || edit.disabled || !isJsonObject(edit.value))
-			continue;
-		const text =
-			typeof edit.value.text === "string"
-				? edit.value.text
-				: typeof edit.value.fact === "string"
-					? edit.value.fact
-					: null;
-		if (text === null) continue;
-		seen.add(target);
-		const rawKnowers = Array.isArray(edit.value.knowers ?? edit.value.knownBy)
-			? ((edit.value.knowers ?? edit.value.knownBy) as unknown[]).filter(
-					(v): v is string => typeof v === "string",
-				)
-			: [];
-		const { ids, fallbackNames } = resolveListToIds(rawKnowers);
-		const acq = parseSecretAcquisition(edit.value.acquisition);
-		secrets.push({
-			id: target,
-			text,
-			knowerEntityIds: ids,
-			knowerFallbackNames: fallbackNames,
-			mistakenBeliefByEntityId: resolveBeliefs(edit.value.mistakenBeliefs),
-			...(acq ? { acquisition: acq } : {}),
-		});
-	}
-
-	return { secrets, restrictedEventsByNode };
+			index,
+		),
+	};
 }
 
 /**
@@ -312,7 +229,7 @@ export function buildGroupChatSpeakerContext(
 	speakerProfileId: string,
 	options: { readonly anchorNodeId?: string | null } = {},
 ): GroupChatSpeakerContext {
-	const index = buildEntityIdentityIndex(store, storyId);
+	const index = store.readEntityReferenceIndex(storyId);
 	const castList = resolveCastMembers(store, storyId, index);
 	const castByProfileId = new Map(
 		castList.map((item) => [item.member.profileId, item] as const),
@@ -328,7 +245,7 @@ export function buildGroupChatSpeakerContext(
 		options.anchorNodeId !== undefined
 			? options.anchorNodeId
 			: (store.getHead(storyId)?.id ?? null);
-	const { secrets, restrictedEventsByNode } = collectEntityScopedSecrets(
+	const { secrets, restrictedEventsByNode } = collectEpistemicSecrets(
 		store,
 		storyId,
 		anchorNodeId,
@@ -340,26 +257,32 @@ export function buildGroupChatSpeakerContext(
 	const beliefLines: string[] = [];
 
 	for (const secret of secrets) {
+		const { knowerEntityIds, knowerNames } = resolveKnowerRefs(
+			secret.knowers,
+			index,
+		);
 		const speakerKnows =
-			speaker.entityId !== null && secret.knowerEntityIds.has(speaker.entityId);
+			speaker.entityId !== null && knowerEntityIds.includes(speaker.entityId);
 		if (speakerKnows) {
-			const knowerNames = [
-				...[...secret.knowerEntityIds].map(
-					(id) => index.byId.get(id)?.name ?? id,
-				),
-				...secret.knowerFallbackNames,
-			];
 			visibleSecrets.push({
 				id: secret.id,
 				text: secret.text,
-				knowerEntityIds: [...secret.knowerEntityIds],
+				knowerEntityIds,
 				knowerNames,
 				...(secret.acquisition ? { acquisition: secret.acquisition } : {}),
 			});
 		} else {
 			withheldSecretIds.push(secret.id);
 			if (speaker.entityId !== null) {
-				const belief = secret.mistakenBeliefByEntityId.get(speaker.entityId);
+				let belief: string | undefined;
+				for (const [actorKey, value] of Object.entries(
+					secret.mistakenBeliefs,
+				)) {
+					if (typeof value !== "string" || value.trim().length === 0) continue;
+					if ((index.resolve(actorKey)?.id ?? null) === speaker.entityId) {
+						belief = value.trim();
+					}
+				}
 				if (belief !== undefined) {
 					beliefLines.push(`${speaker.displayName} 当前认为：「${belief}」`);
 				}
@@ -391,7 +314,7 @@ export function buildGroupChatSpeakerContext(
 			const isRestrictedPrivateFloor =
 				restriction !== undefined &&
 				!restriction.hasPublic &&
-				restriction.knowerEntityIds.size > 0 &&
+				restriction.hasRestricted &&
 				(speaker.entityId === null ||
 					!restriction.knowerEntityIds.has(speaker.entityId));
 

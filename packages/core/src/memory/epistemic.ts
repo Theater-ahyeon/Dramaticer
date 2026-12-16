@@ -3,6 +3,7 @@ import type { CodexSecret } from "../domain/world-codex.js";
 import { readEffectiveEdits } from "../edits/index.js";
 import { normalizeEntityName } from "../entity.js";
 import { isJsonObject } from "../json.js";
+import type { EntityReferenceIndex } from "../store/repos/entities.js";
 import type { StoryStore } from "../store/story-store.js";
 import { indexPath, requireAnchor } from "./view-shared.js";
 
@@ -59,15 +60,12 @@ const readTextOrFact = (v: Record<string, unknown> | null): string | null =>
 			? v.fact
 			: null;
 
-function readNames(
-	value: unknown,
-	names?: ReadonlyMap<string, string>,
-): string[] {
+function readNames(value: unknown, index: EntityReferenceIndex): string[] {
 	if (!Array.isArray(value)) return [];
 	const seen = new Set<string>();
 	for (const item of value) {
 		if (typeof item !== "string") continue;
-		const resolved = (names?.get(item) ?? item).trim();
+		const resolved = (index.byId.get(item)?.name ?? item).trim();
 		if (resolved.length > 0) seen.add(resolved);
 	}
 	return [...seen];
@@ -75,13 +73,13 @@ function readNames(
 
 function readMistakenBeliefs(
 	value: unknown,
-	names: ReadonlyMap<string, string>,
+	index: EntityReferenceIndex,
 ): Record<string, string> {
 	if (!isJsonObject(value)) return {};
 	const out: Record<string, string> = {};
 	for (const [actorKey, belief] of Object.entries(value)) {
 		const cleanBelief = optText(belief);
-		const actor = (names.get(actorKey) ?? actorKey).trim();
+		const actor = (index.byId.get(actorKey)?.name ?? actorKey).trim();
 		if (cleanBelief !== null && actor.length > 0) out[actor] = cleanBelief;
 	}
 	return out;
@@ -112,55 +110,33 @@ const acqField = (raw: unknown): Pick<MemorySecret, "acquisition"> => {
 	return acquisition ? { acquisition } : {};
 };
 
-function projectCodexSecret(
-	secret: CodexSecret,
-	toldNames: ReadonlySet<string>,
-	names: ReadonlyMap<string, string>,
-	override: ReturnType<typeof readEffectiveEdits> extends Map<string, infer V>
-		? V | undefined
-		: never,
-	anchor: string | null,
-	floorOf: ReadonlyMap<string, number>,
+function projectSecret(
+	index: EntityReferenceIndex,
+	id: string,
+	text: string,
+	rawKnowers: unknown,
+	rawBeliefs: unknown,
+	rawUnlockWhen: unknown,
+	rawAcquisition: unknown,
+	nodeId: string | null,
+	floorNo: number | null,
+	locked: boolean,
+	edited: boolean,
 ): MemorySecret {
-	const ov = isJsonObject(override?.value) ? override.value : null;
-	const rawKnowers = ov?.knowers ?? ov?.knownBy;
-	const knowers =
-		rawKnowers !== undefined
-			? readNames(rawKnowers, names)
-			: [...new Set([...readNames(secret.knownBy, names), ...toldNames])];
-	const knowerNorms = new Set(knowers.map((n) => normalizeEntityName(n)));
-	const mistakenBeliefs: Record<string, string> = {};
-	for (const [actor, belief] of Object.entries(
-		readMistakenBeliefs(ov?.mistakenBeliefs ?? secret.mistakenBeliefs, names),
-	)) {
-		// 角色一旦成为知情者，就不再保留此秘密对应的错误局部认知。
-		if (!knowerNorms.has(normalizeEntityName(actor)))
-			mistakenBeliefs[actor] = belief;
-	}
+	const knowers = readNames(rawKnowers, index);
+	const beliefs = readMistakenBeliefs(rawBeliefs, index);
 	return {
-		id: secret.id,
-		text: readTextOrFact(ov) ?? secret.fact,
+		id,
+		text,
 		knowers,
-		mistakenBeliefs,
-		unlockWhen:
-			ov?.unlockWhen !== undefined
-				? optText(ov.unlockWhen)
-				: (secret.unlockWhen ?? null),
-		...acqField(
-			ov?.acquisition ??
-				("acquisition" in secret ? secret.acquisition : undefined),
-		),
-		nodeId: override?.nodeId ?? anchor,
-		floorNo:
-			override?.nodeId != null ? (floorOf.get(override.nodeId) ?? null) : null,
-		locked: override?.locked === true,
-		edited: ov !== null,
+		mistakenBeliefs: index.pruneKnownBeliefs(beliefs, knowers),
+		unlockWhen: optText(rawUnlockWhen),
+		...acqField(rawAcquisition),
+		nodeId,
+		floorNo,
+		locked,
+		edited,
 	};
-}
-
-export interface MemorySecretsOptions {
-	/** 玩家查看的完整视图读全路径事件；上下文组装保留默认窗口防失控。 */
-	readonly allEvents?: boolean;
 }
 
 /** 事件按根到锚点排序分页；完整视图必须读全路径，不能停在第一页。 */
@@ -184,11 +160,14 @@ export function readMemorySecrets(
 	store: StoryStore,
 	storyId: string,
 	nodeId: string | null = null,
-	options: MemorySecretsOptions = {},
+	options: {
+		readonly allEvents?: boolean;
+		readonly includeKnownEventSecrets?: boolean;
+	} = {},
 ): MemorySecret[] {
 	const anchor = requireAnchor(store, storyId, nodeId);
 	const edits = readEffectiveEdits(store, storyId, anchor, "secret");
-	const names = new Map(store.listEntities(storyId).map((e) => [e.id, e.name]));
+	const index = store.readEntityReferenceIndex(storyId);
 	const secrets: MemorySecret[] = [];
 	const seen = new Set<string>();
 	const floorOf =
@@ -221,21 +200,28 @@ export function readMemorySecrets(
 				...(told.get(e.id) ?? []),
 			]);
 			const ov = isJsonObject(edit?.value) ? edit.value : null;
-			if (![...cast].some((n) => !knowers.has(n)) && ov === null) continue;
+			if (
+				options.includeKnownEventSecrets !== true &&
+				![...cast].some((n) => !knowers.has(n)) &&
+				ov === null
+			)
+				continue;
 			seen.add(e.id);
-			secrets.push({
-				id: e.id,
-				text: typeof ov?.text === "string" ? ov.text : e.text,
-				knowers:
-					ov?.knowers !== undefined ? readNames(ov.knowers) : [...knowers],
-				mistakenBeliefs: readMistakenBeliefs(ov?.mistakenBeliefs, names),
-				unlockWhen: optText(ov?.unlockWhen),
-				...acqField(ov?.acquisition),
-				nodeId: e.sourceNodeId,
-				floorNo: floorOf.get(e.sourceNodeId) ?? null,
-				locked: edit?.locked === true,
-				edited: ov !== null,
-			});
+			secrets.push(
+				projectSecret(
+					index,
+					e.id,
+					typeof ov?.text === "string" ? ov.text : e.text,
+					ov?.knowers !== undefined ? ov.knowers : [...knowers],
+					ov?.mistakenBeliefs,
+					ov?.unlockWhen,
+					ov?.acquisition,
+					e.sourceNodeId,
+					floorOf.get(e.sourceNodeId) ?? null,
+					edit?.locked === true,
+					ov !== null,
+				),
+			);
 		}
 	}
 
@@ -244,14 +230,23 @@ export function readMemorySecrets(
 			const edit = edits.get(s.id);
 			if (seen.has(s.id) || edit?.disabled === true) continue;
 			seen.add(s.id);
+			const ov = isJsonObject(edit?.value) ? edit.value : null;
+			const rawKnowers = ov?.knowers ?? ov?.knownBy;
 			secrets.push(
-				projectCodexSecret(
-					s,
-					told.get(s.id) ?? new Set(),
-					names,
-					edit,
-					anchor,
-					floorOf,
+				projectSecret(
+					index,
+					s.id,
+					readTextOrFact(ov) ?? s.fact,
+					rawKnowers !== undefined
+						? rawKnowers
+						: [...s.knownBy, ...(told.get(s.id) ?? [])],
+					ov?.mistakenBeliefs ?? s.mistakenBeliefs,
+					ov?.unlockWhen !== undefined ? ov.unlockWhen : (s.unlockWhen ?? null),
+					ov?.acquisition ?? ("acquisition" in s ? s.acquisition : undefined),
+					edit?.nodeId ?? anchor,
+					edit?.nodeId != null ? (floorOf.get(edit.nodeId) ?? null) : null,
+					edit?.locked === true,
+					ov !== null,
 				),
 			);
 		}
@@ -262,18 +257,21 @@ export function readMemorySecrets(
 			continue;
 		const text = readTextOrFact(edit.value);
 		if (text === null) continue;
-		secrets.push({
-			id: target,
-			text,
-			knowers: readNames(edit.value.knowers ?? edit.value.knownBy, names),
-			mistakenBeliefs: readMistakenBeliefs(edit.value.mistakenBeliefs, names),
-			unlockWhen: optText(edit.value.unlockWhen),
-			...acqField(edit.value.acquisition),
-			nodeId: edit.nodeId,
-			floorNo: null,
-			locked: edit.locked,
-			edited: true,
-		});
+		secrets.push(
+			projectSecret(
+				index,
+				target,
+				text,
+				edit.value.knowers ?? edit.value.knownBy,
+				edit.value.mistakenBeliefs,
+				edit.value.unlockWhen,
+				edit.value.acquisition,
+				edit.nodeId,
+				null,
+				edit.locked,
+				true,
+			),
+		);
 	}
 	return secrets;
 }

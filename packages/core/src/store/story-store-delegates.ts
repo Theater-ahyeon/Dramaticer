@@ -28,6 +28,7 @@ const CACHED_READ_METHODS: ReadonlySet<StoryStoreMethodName> = new Set([
 	"getStorySettings",
 	"getStory",
 	"listEntities",
+	"readEntityReferenceIndex",
 	"listEntityProfiles",
 	"listWorldAxioms",
 	"listOpenThreads",
