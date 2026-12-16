@@ -5,12 +5,8 @@ import {
 	parseCharacterCardJson,
 	parseCharacterCardPng,
 } from "../character-card.js";
-import {
-	type StChatDocument,
-	type StChatHeader,
-	type StChatMessage,
-	parseChatJsonl,
-} from "../chat-jsonl.js";
+import { restoredSelectionWarning } from "../chat-import.js";
+import { type StChatDocument, parseChatForImport } from "../chat-jsonl.js";
 import { parsePresetJson } from "../preset.js";
 import {
 	type ParsedStPersonaBundle,
@@ -182,21 +178,6 @@ function extractDomainsFromText(text: string, target: Set<string>): void {
 			target.add(host);
 		}
 	}
-}
-
-async function collectChatDocument(text: string): Promise<StChatDocument> {
-	let header: StChatHeader | null = null;
-	const messages: StChatMessage[] = [];
-	for await (const entry of parseChatJsonl(text)) {
-		if (entry.kind === "header") {
-			if (header !== null) throw new Error("聊天记录包含重复头部");
-			header = entry.header;
-		} else {
-			messages.push(entry.message);
-		}
-	}
-	if (header === null) throw new Error("聊天记录缺少头部");
-	return { header, messages };
 }
 
 /**
@@ -393,10 +374,11 @@ export async function scanStArchive(
 	let lwbChats = 0;
 	let qrfPlotChats = 0;
 	let chatu8Chats = 0;
+	let restoredCount = 0;
 
 	for (const rawChat of rawChats) {
 		try {
-			const document = await collectChatDocument(rawChat.text);
+			const document = await parseChatForImport(rawChat.text);
 			const candidateKeys = [
 				rawChat.folder,
 				document.header.characterName,
@@ -420,6 +402,9 @@ export async function scanStArchive(
 				qrfPlotChats += 1;
 			if (tierB.contributions.some((c) => c.adapterId === "st-chatu8"))
 				chatu8Chats += 1;
+			for (const message of document.messages) {
+				if (message.restoredSelection) restoredCount += 1;
+			}
 			chats.push({
 				path: rawChat.path,
 				characterFolder: rawChat.folder,
@@ -437,6 +422,8 @@ export async function scanStArchive(
 			});
 		}
 	}
+
+	if (restoredCount > 0) warnings.push(restoredSelectionWarning(restoredCount));
 
 	const redosRegexScripts = regexScripts
 		.filter((r) => r.redosSuspected)

@@ -13,6 +13,7 @@ import { useNavigate } from "react-router-dom";
 import { ApiError, api } from "../api";
 import { ErrorNotice } from "../components/ErrorNotice";
 import { useToast } from "../lib/toast";
+import { chatImportSummary } from "./chat-import-summary";
 import { NEXT_TESTIDS } from "./testids";
 
 export interface NextShelfImportDropzoneProps {
@@ -149,7 +150,7 @@ export function NextShelfImportDropzone({
 				const text = new TextDecoder("utf-8").decode(bytes);
 				const res = await api.importChat({ content: text });
 				onImported();
-				toast(`已导入对话记录「${res.story.title}」（共 ${res.nodeCount} 楼）`);
+				toast(chatImportSummary(res));
 				onOpenStory(res.story.id);
 				return;
 			}
@@ -367,6 +368,13 @@ export function NextShelfImportDropzone({
 						{previewManifest.tierBPreview.qrfPlotChats} 局 · 媒体记录{" "}
 						{previewManifest.tierBPreview.chatu8Chats} 局
 					</div>
+					{Array.from(
+						new Set(previewManifest.warnings.map((w) => w.message)),
+					).map((message) => (
+						<div className="next-muted" key={message}>
+							{message}
+						</div>
+					))}
 					{previewManifest.riskSummary.highRiskScripts.length > 0 ||
 					previewManifest.riskSummary.redosRegexScripts.length > 0 ||
 					previewManifest.skippedOrDowngraded.length > 0 ? (

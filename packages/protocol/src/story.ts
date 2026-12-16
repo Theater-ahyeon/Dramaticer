@@ -13,6 +13,7 @@ import type {
 import type { BackgroundHealthView } from "./background.js";
 import type { DirectionView } from "./direction.js";
 import type { NodeImage } from "./images.js";
+import type { ImportAuditWarning } from "./import-audit.js";
 import type { StoryDockView, StoryGreetingsView } from "./panels.js";
 import type { StoryPluginsView } from "./plugins.js";
 import type { SandboxDomainSuggestionView } from "./sandbox-surface.js";
@@ -366,6 +367,8 @@ export interface ImportChatResult {
 	readonly stateDiffCount: number;
 	readonly authorNoteImported: boolean;
 	readonly importedCard?: ImportStoryCounts;
+	/** 本次导入中需要告知玩家的调整，完整记录也可在导入体检中查看。 */
+	readonly warnings?: readonly ImportAuditWarning[];
 }
 
 export interface ExportChatResult {

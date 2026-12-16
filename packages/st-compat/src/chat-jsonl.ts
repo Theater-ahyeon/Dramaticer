@@ -33,6 +33,8 @@ export interface StChatMessage {
 	readonly text: string;
 	readonly swipes: readonly StSwipe[];
 	readonly swipeId: number | null;
+	/** 仅导入时出现。当前正文唯一确定了一个被越界下标遮住的候选。 */
+	readonly restoredSelection?: true;
 	/** extra.reasoning */
 	readonly reasoning: string | null;
 	/** 当前 swipe 对应的 MVU 变量快照 */
@@ -57,6 +59,8 @@ export interface ChatJsonlParseOptions {
 	 * 只读分析传 false，把无法对应的 swipe_id 记为 null。
 	 */
 	readonly strictSwipeId?: boolean;
+	/** 导入入口可恢复未写完的末尾候选下标。分析和常规解析不启用。 */
+	readonly restoreSelection?: boolean;
 }
 
 interface SourceLine {
@@ -115,9 +119,15 @@ export async function* parseChatJsonl(
 			yield { kind: "header", header };
 			continue;
 		}
+		const raw =
+			strictSwipeId && options.restoreSelection
+				? restoreSelection(record)
+				: record;
+		const message = toMessage(raw, messageIndex, lineNumber, strictSwipeId);
 		yield {
 			kind: "message",
-			message: toMessage(record, messageIndex, lineNumber, strictSwipeId),
+			message:
+				raw === record ? message : { ...message, restoredSelection: true },
 		};
 		messageIndex += 1;
 	}
@@ -160,6 +170,11 @@ export async function parseChatDocument(
 	options: ChatJsonlParseOptions = {},
 ): Promise<StChatDocument> {
 	return collectChatDocument(parseChatJsonl(chunks, options));
+}
+
+/** 单独的对话记录与备份中的对话共用相同的导入规则。 */
+export function parseChatForImport(content: string): Promise<StChatDocument> {
+	return parseChatDocument([content], { restoreSelection: true });
 }
 
 export async function parseChatDocumentFile(
@@ -266,6 +281,32 @@ function toMessage(
 		variables: variables[swipeId ?? 0] ?? null,
 		raw,
 	};
+}
+
+/**
+ * 酒馆向右切到待生成的位置时，下标可能正好在候选末尾之外。
+ * 仅在正文逐字唯一匹配、末尾没有独立状态时恢复。其余情况仍交给严格校验。
+ */
+function restoreSelection(raw: JsonObject): JsonObject {
+	const { swipes, mes } = raw;
+	if (
+		!Array.isArray(swipes) ||
+		swipes.length === 0 ||
+		raw.swipe_id !== swipes.length ||
+		typeof mes !== "string" ||
+		mes.trim().length === 0
+	)
+		return raw;
+	for (const values of [raw.variables, raw.swipe_info]) {
+		if (
+			values != null &&
+			(!Array.isArray(values) || values.length > swipes.length)
+		)
+			return raw;
+	}
+	const index = swipes.indexOf(mes);
+	if (index < 0 || index !== swipes.lastIndexOf(mes)) return raw;
+	return { ...raw, swipe_id: index };
 }
 
 /**

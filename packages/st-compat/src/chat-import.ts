@@ -1,4 +1,5 @@
 import {
+	type ImportAuditWarning,
 	type JsonObject,
 	type NewStateDiff,
 	type NodeTurnKind,
@@ -7,6 +8,7 @@ import {
 	type TimelineRole,
 	type WritingEntry,
 	isJsonObject,
+	mergeImportAuditWarnings,
 	mvuLedgerPath,
 	readWritingEntries,
 	writeWritingEntries,
@@ -31,6 +33,15 @@ export const ST_AUTHOR_NOTE_ENTRY_ID = "st:author-note";
 
 /** 在 ST 消息 `extra` 字段中记录可逆 Dramaticer OOC 元信息的键名。 */
 export const ST_DRAMATICER_EXTRA_KEY = "dramaticer";
+
+export function restoredSelectionWarning(count: number): ImportAuditWarning {
+	return {
+		code: "st-chat-selection-restored",
+		severity: "info",
+		title: "已按正文恢复候选位置",
+		message: `${count} 条消息的候选编号越界。已根据唯一匹配的正文恢复选中位置，保留各候选原有的变量。`,
+	};
+}
 
 export interface ImportChatOptions {
 	readonly storyId: string;
@@ -89,6 +100,7 @@ export async function importChatToStore(
 		let currentVariables: JsonObject | null = null;
 		const mainPathNodeIds: string[] = [];
 		let nodeCount = 0;
+		let restoredCount = 0;
 		let stateDiffCount = 0;
 		let authorNoteImported = false;
 
@@ -139,6 +151,7 @@ export async function importChatToStore(
 				throw new Error("聊天记录缺少头部");
 			}
 			const message = entry.message;
+			if (message.restoredSelection) restoredCount += 1;
 			sourceMessages.push(message);
 			const oocMeta = readDramaticerOocMeta(message.raw);
 			const role =
@@ -204,6 +217,11 @@ export async function importChatToStore(
 		if (!story || !header) {
 			throw new Error("聊天记录为空：缺少头部");
 		}
+		if (restoredCount > 0) {
+			mergeImportAuditWarnings(stories, storyId, [
+				restoredSelectionWarning(restoredCount),
+			]);
+		}
 		// 最后写入的候选未必被选中，head 要回到主路径末端。
 		const lastMainNodeId = mainPathNodeIds[mainPathNodeIds.length - 1];
 		if (lastMainNodeId !== undefined) {
@@ -226,7 +244,11 @@ export async function importChatFileToStore(
 	path: string,
 	options: ImportChatOptions,
 ): Promise<ChatImportResult> {
-	return importChatToStore(store, parseChatJsonlFile(path), options);
+	return importChatToStore(
+		store,
+		parseChatJsonlFile(path, { restoreSelection: true }),
+		options,
+	);
 }
 
 function requireNonEmpty(value: string, label: string): string {

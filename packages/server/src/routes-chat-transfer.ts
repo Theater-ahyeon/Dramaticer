@@ -1,6 +1,10 @@
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { type ParsedChatHandle, normalizeEntityName } from "@dramaticer/core";
+import {
+	type ParsedChatHandle,
+	normalizeEntityName,
+	readImportAuditWarnings,
+} from "@dramaticer/core";
 import type { ExportChatResult, ImportChatResult } from "@dramaticer/protocol";
 import { HttpError, sendJson } from "./http.js";
 import {
@@ -172,12 +176,14 @@ export async function handleCreateFromChat(
 	}
 	applyResolvedStoryPreset(options, storyId, resolvedPreset);
 
+	const warnings = readImportAuditWarnings(options.store, storyId);
 	const result: ImportChatResult = {
 		story: toStoryView(requireStory(options.store, storyId), options.store),
 		mainPathNodeIds: importedChat.mainPathNodeIds,
 		nodeCount: importedChat.nodeCount,
 		stateDiffCount: importedChat.stateDiffCount,
 		authorNoteImported: importedChat.authorNoteImported,
+		...(warnings.length > 0 ? { warnings } : {}),
 		...(importedCardCounts === undefined
 			? {}
 			: { importedCard: importedCardCounts }),
