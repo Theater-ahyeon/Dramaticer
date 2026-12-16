@@ -7,8 +7,8 @@ import {
 	isForbiddenSsrfHost,
 } from "@dramaticer/protocol";
 import { useState } from "react";
-import { Link, useInRouterContext } from "react-router-dom";
 import { api } from "../api";
+import { SandboxSettingsLink } from "./StorySandboxChrome";
 import { notifyStorySandboxRefresh } from "./story-sandbox-context";
 
 export interface PublicAssetPartition {
@@ -135,7 +135,6 @@ export function CardFrontendBanner({
 	onDismiss,
 	compact = false,
 }: CardFrontendBannerProps) {
-	const inRouter = useInRouterContext();
 	const [busy, setBusy] = useState(false);
 	const [confirmFull, setConfirmFull] = useState(false);
 	const [error, setError] = useState<string | null>(null);
@@ -287,21 +286,7 @@ export function CardFrontendBanner({
 							) : null}
 						</>
 					)}
-					{inRouter ? (
-						<Link
-							to={`/stories/${encodeURIComponent(storyId)}/lore?tab=sandbox`}
-							className="btn ghost sm"
-						>
-							管理权限
-						</Link>
-					) : (
-						<a
-							href={`/stories/${encodeURIComponent(storyId)}/lore?tab=sandbox`}
-							className="btn ghost sm"
-						>
-							管理权限
-						</a>
-					)}
+					<SandboxSettingsLink storyId={storyId} label="管理权限" />
 					{onDismiss !== undefined ? (
 						<button
 							type="button"
@@ -341,7 +326,6 @@ export function SandboxBlockedDomainsNotice({
 	) => Promise<unknown>;
 	readonly onDismiss: () => void;
 }) {
-	const inRouter = useInRouterContext();
 	const [selected, setSelected] = useState<
 		Readonly<Record<string, Partial<Record<SandboxDomainGroup, boolean>>>>
 	>({});
@@ -354,7 +338,6 @@ export function SandboxBlockedDomainsNotice({
 			(groups.media === true || groups.cdn === true || groups.api === true)
 		);
 	});
-	const target = `/stories/${encodeURIComponent(storyId)}/lore?tab=sandbox`;
 
 	return (
 		<output className="sandbox-notice">
@@ -459,15 +442,7 @@ export function SandboxBlockedDomainsNotice({
 				>
 					{trustingPublicAssets ? "处理中…" : "允许图片与脚本资源"}
 				</button>
-				{inRouter ? (
-					<Link className="btn ghost sm" to={target}>
-						管理权限
-					</Link>
-				) : (
-					<a className="btn ghost sm" href={target}>
-						管理权限
-					</a>
-				)}
+				<SandboxSettingsLink storyId={storyId} label="管理权限" />
 				<button type="button" className="btn ghost sm" onClick={onDismiss}>
 					忽略
 				</button>
