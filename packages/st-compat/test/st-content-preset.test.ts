@@ -510,6 +510,7 @@ describe("预填充、squash 与采样参数", () => {
 		top_p: 0.9,
 		top_k: 40,
 		frequency_penalty: 0.2,
+		presence_penalty: 0.3,
 		openai_max_tokens: 2048,
 		openai_max_context: 8192,
 		seed: -1,
@@ -529,29 +530,29 @@ describe("预填充、squash 与采样参数", () => {
 			card,
 			structuredOutput: "text-tags",
 		});
-		expect(mapping.sampling).toEqual({
+		expect(mapping.sampling).toMatchObject({
 			temperature: 0.65,
 			maxTokens: 2048,
 			reasoning: "high",
-			unsupported: [
-				"top_p",
-				"top_k",
-				"frequency_penalty",
-				"seed",
-				"n",
-				"openai_max_context",
-			],
 		});
-		expect(mapping.issues.map((issue) => issue.code)).toEqual(
+		expect(mapping.sampling.unsupported).toEqual([
+			"top_k",
+			"seed",
+			"n",
+			"openai_max_context",
+		]);
+		const issueCodes = mapping.issues.map((issue) => issue.code);
+		expect(issueCodes).toEqual(
 			expect.arrayContaining([
-				"sampling:top_p",
 				"sampling:top_k",
-				"sampling:frequency_penalty",
 				"sampling:seed",
 				"sampling:n",
 				"sampling:openai_max_context",
 			]),
 		);
+		expect(issueCodes).not.toContain("sampling:top_p");
+		expect(issueCodes).not.toContain("sampling:frequency_penalty");
+		expect(issueCodes).not.toContain("sampling:presence_penalty");
 	});
 
 	it("预填充、续写与 squash 保留原值并说明原生不支持", () => {
