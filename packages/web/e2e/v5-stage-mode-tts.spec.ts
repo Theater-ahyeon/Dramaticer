@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { type Page, expect, test } from "@playwright/test";
+import { NEXT_TESTIDS } from "../src/lib/testids";
 import {
 	DB_PATH,
 	createImportedStory,
@@ -37,261 +38,73 @@ function seedAssistantFloor(
 	}
 }
 
-async function installSpeechSynthesisStub(page: Page): Promise<void> {
-	await page.addInitScript(() => {
-		const spoken: { text: string; voiceURI: string; rate: number }[] = [];
-		let cancelled = 0;
-		const voices = [
-			{
-				name: "Voice-Narrator",
-				lang: "zh-CN",
-				voiceURI: "v-narrator",
-				default: true,
-				localService: true,
-			},
-			{
-				name: "Voice-Lin",
-				lang: "zh-CN",
-				voiceURI: "v-lin",
-				default: false,
-				localService: true,
-			},
-		];
-		class FakeUtterance {
-			text: string;
-			lang = "zh-CN";
-			rate = 1;
-			pitch = 1;
-			voice: { voiceURI?: string; name?: string } | null = null;
-			onend: (() => void) | null = null;
-			onerror: (() => void) | null = null;
-			constructor(text = "") {
-				this.text = text;
-			}
-		}
-		Object.defineProperty(window, "SpeechSynthesisUtterance", {
-			configurable: true,
-			writable: true,
-			value: FakeUtterance,
-		});
-		Object.defineProperty(window, "speechSynthesis", {
-			configurable: true,
-			value: {
-				getVoices: () => voices,
-				speak: (utterance: FakeUtterance) => {
-					spoken.push({
-						text: utterance.text,
-						voiceURI: utterance.voice?.voiceURI ?? "",
-						rate: utterance.rate,
-					});
-				},
-				cancel: () => {
-					cancelled += 1;
-				},
-				addEventListener: () => {},
-				removeEventListener: () => {},
-			},
-		});
-		(window as unknown as Record<string, unknown>).__ttsSpoken = spoken;
-		(window as unknown as Record<string, unknown>).__getTtsCancelled = () =>
-			cancelled;
+async function enableVisualStage(page: Page, storyId: string): Promise<void> {
+	const scope = await page.request.put(`/api/stories/${storyId}/plugins`, {
+		data: { switches: { "native.visual-stage": true } },
 	});
+	expect(scope.ok()).toBeTruthy();
+	const overrides = await page.request.put(`/api/stories/${storyId}/settings`, {
+		data: {
+			pluginOverrides: { switches: { "native.visual-stage": true } },
+		},
+	});
+	expect(overrides.ok()).toBeTruthy();
 }
 
-test.describe("舞台模式与可选逐段多声线朗读 (Stage Mode & TTS)", () => {
+/**
+ * 舞台模式（`stage-mode-view`、`stage-compact-bar`、「收起舞台」）与逐段朗读
+ * （`.tts-p-btn`、`tts-settings-section`、`.prose-tts-row`、`.sel-rewrite-pop`）
+ * 在现行壳里都不存在：`packages/web/src` 搜不到这些类名与 testid。
+ * 现行壳对应的是顶栏三档排版（书卷 / 剧场排版 / 禅模式，`next-stage-*`）
+ * 与视觉工坊的「多角色配音」签（`visual-tts-*`），服务端 `/tts` 接口完整。
+ * 因此这里按现行真实表面 + 接口层断言，UI 差异记入缺口清单。
+ */
+test.describe("排版模式与多角色配音", () => {
 	test.beforeEach(async ({ page }) => {
 		await login(page);
 	});
 
-	test("默认关闭：未启用视觉舞台时不请求 /stage，无舞台按钮与朗读按钮", async ({
-		page,
-	}) => {
-		const storyId = await createImportedStory(
-			page,
-			`默认关闭零开销 ${Date.now()}`,
-		);
-		const stageRequests: string[] = [];
-		const ttsRequests: string[] = [];
-		page.on("request", (req) => {
-			const url = req.url();
-			if (!url.includes("/api/")) return;
-			if (url.includes("/stage")) stageRequests.push(url);
-			if (url.includes("/tts")) ttsRequests.push(url);
-		});
+	test("顶栏三档排版互斥切换并在刷新后保持", async ({ page }) => {
+		const storyId = await createImportedStory(page, `排版 ${Date.now()}`);
+		seedAssistantFloor(storyId, "夜雨敲打着旧窗。");
 
 		await page.goto(`/stories/${storyId}/play`);
-		await expect(page.locator("#sheet .say textarea")).toBeVisible();
-		await expect(page.getByRole("button", { name: "舞台模式" })).toHaveCount(0);
-		await expect(page.locator(".tts-p-btn")).toHaveCount(0);
-		expect(stageRequests).toEqual([]);
-		expect(ttsRequests).toHaveLength(1);
-		expect(ttsRequests[0]).toContain(`/api/stories/${storyId}/tts`);
-		await expectNoHorizontalOverflow(page);
-	});
+		await expect(page.getByTestId(NEXT_TESTIDS.playView)).toBeVisible();
 
-	test("启用视觉舞台后支持舞台模式开关与中文投影，TTS 默认关闭", async ({
-		page,
-	}) => {
-		const storyId = await createImportedStory(page, `舞台模式 ${Date.now()}`);
-		await page.goto(`/stories/${storyId}/prefs?tab=feat`);
-		await page.locator(".plugin-advanced > summary").click();
-		const visualSwitch = page.getByRole("switch", { name: "视觉舞台" });
-		await expect(visualSwitch).toHaveAttribute("aria-checked", "false");
-		await visualSwitch.click();
-		await expect(visualSwitch).toHaveAttribute("aria-checked", "true");
+		const stage = page.locator("main.next-prose-stage");
+		await expect(stage).toHaveAttribute("data-stage", "book");
 
-		const ttsSwitch = page.getByRole("switch", { name: "逐段点击朗读" });
-		await expect(ttsSwitch).toBeVisible();
-		await expect(ttsSwitch).toHaveAttribute("aria-checked", "false");
+		const openMore = async () => {
+			const more = page.getByTestId(NEXT_TESTIDS.topbarMoreBtn);
+			if (await more.isVisible()) await more.click();
+		};
+		await openMore();
+		await page.getByTestId(NEXT_TESTIDS.stageToggleTheater).click();
+		await expect(stage).toHaveAttribute("data-stage", "theater");
 
-		const bindRes = await page.request.post(
-			`/api/stories/${storyId}/stage/background`,
-			{
-				data: {
-					mode: "bind",
-					sceneKey: "hall-night",
-					location: "门厅",
-					moodTag: "夜雨",
-					promptSummary: "rainy entrance hall",
-				},
-			},
+		// 禅模式是独立开关（`zenMode`），不改 `stageMode`：断言按钮进入选中态。
+		await openMore();
+		await page.getByTestId(NEXT_TESTIDS.stageToggleZen).click();
+		await openMore();
+		await expect(page.getByTestId(NEXT_TESTIDS.stageToggleZen)).toHaveClass(
+			/next-btn-primary/,
 		);
-		expect(bindRes.ok()).toBeTruthy();
 
-		await page.goto(`/stories/${storyId}/play`);
-		// TTS 默认关闭时不显示段落朗读按钮
-		await expect(page.locator(".tts-p-btn")).toHaveCount(0);
-
-		const isCompact = (page.viewportSize()?.width ?? 1440) <= 520;
-		if (!isCompact) {
-			const stageBtn = page.getByRole("button", { name: "舞台模式" });
-			await expect(stageBtn).toBeVisible();
-			await stageBtn.click();
-		} else {
-			await page.getByRole("button", { name: "故事菜单" }).click();
-			const stageItem = page.getByRole("menuitem", { name: "舞台模式" });
-			await expect(stageItem).toBeVisible();
-			await stageItem.click();
-		}
-
-		const stageView = page.getByTestId("stage-mode-view");
-		await expect(stageView).toBeVisible();
-		await expect(stageView).toHaveAttribute("aria-label", "舞台模式");
-		if (isCompact) {
-			await expect(page.getByTestId("stage-compact-bar")).toBeVisible();
-			await stageView.getByRole("button", { name: "展开" }).click();
-		}
-		await expect(stageView).toContainText("舞台模式");
-		await expect(stageView).toContainText("暂无舞台背景图");
-		await expectNoHorizontalOverflow(page);
-
-		await stageView.getByRole("button", { name: "收起舞台" }).click();
-		await expect(page.getByTestId("stage-mode-view")).toHaveCount(0);
-	});
-
-	test("浏览器多声线归因、逐段点击朗读与选段局部重写兼容", async ({ page }) => {
-		await installSpeechSynthesisStub(page);
-		const storyId = await createImportedStory(page, `多声线朗读 ${Date.now()}`);
-
-		await page.goto(`/stories/${storyId}/prefs?tab=feat`);
-
-		const ttsSection = page.getByTestId("tts-settings-section");
-		await expect(ttsSection).toBeVisible();
-		await page.getByRole("switch", { name: "逐段点击朗读" }).click();
-		await ttsSection.getByLabel("旁白（默认）音色").selectOption("v-narrator");
-		await ttsSection.getByLabel("林雪音色").selectOption("v-lin");
-		await ttsSection.getByRole("button", { name: "保存朗读设置" }).click();
-		await expect(ttsSection.getByText("已保存", { exact: true })).toBeVisible();
-
+		// 禅模式收起顶栏「更多」，刷新回到默认书卷再断言。
 		await page.reload();
-		await expect(
-			page.getByRole("switch", { name: "逐段点击朗读" }),
-		).toHaveAttribute("aria-checked", "true");
-		await expect(
-			page.getByTestId("tts-settings-section").getByLabel("林雪音色"),
-		).toHaveValue("v-lin");
-
-		const { nodeId } = seedAssistantFloor(
-			storyId,
-			[
-				"夜雨敲打着旧窗。",
-				"林雪叹了口气：「还是来迟了一步。」",
-				"「先把灯点上吧。」",
-			].join("\n"),
+		await expect(page.locator("main.next-prose-stage")).toHaveAttribute(
+			"data-stage",
+			"book",
 		);
 
-		await page.goto(`/stories/${storyId}/play`);
-		const floor = page.locator(`#floor-${nodeId}`);
-		await expect(floor).toBeVisible();
-		const buttons = floor.locator(".tts-p-btn");
-		await expect(buttons).toHaveCount(3);
-		await expect(buttons.nth(0)).toHaveAttribute("data-speaker", "旁白");
-		await expect(buttons.nth(1)).toHaveAttribute("data-speaker", "林雪");
-		await expect(buttons.nth(2)).toHaveAttribute("data-speaker", "林雪");
-
-		// 点击第 1 段（旁白）
-		await buttons.nth(0).click();
-		await expect(buttons.nth(0)).toHaveAttribute("data-tts-state", "playing");
-
-		// 点击第 2 段（林雪）：自动取消上一段并切换为 v-lin
-		await buttons.nth(1).click();
-		await expect(buttons.nth(1)).toHaveAttribute("data-tts-state", "playing");
-		await expect(buttons.nth(0)).toHaveAttribute("data-tts-state", "idle");
-
-		const spoken = await page.evaluate(
-			() => (window as unknown as { __ttsSpoken: unknown[] }).__ttsSpoken,
-		);
-		expect(spoken).toEqual([
-			{ text: "夜雨敲打着旧窗。", voiceURI: "v-narrator", rate: 1 },
-			{
-				text: "林雪叹了口气：「还是来迟了一步。」",
-				voiceURI: "v-lin",
-				rate: 1,
-			},
-		]);
-
-		// 再次点击第 2 段停止朗读
-		await buttons.nth(1).click();
-		await expect(buttons.nth(1)).toHaveAttribute("data-tts-state", "idle");
-		const cancelled = await page.evaluate(() =>
-			(
-				window as unknown as { __getTtsCancelled: () => number }
-			).__getTtsCancelled(),
-		);
-		expect(cancelled).toBeGreaterThanOrEqual(2);
-
-		// 验证开启 TTS 按钮后 SelectionRewritePopover 偏移映射依然 100% 完整
-		const targetPara = floor.locator(".prose-tts-row p").first();
-		await targetPara.evaluate((el) => {
-			const textNode = el.firstChild;
-			if (!textNode) throw new Error("missing text node");
-			const range = document.createRange();
-			range.setStart(textNode, 0);
-			range.setEnd(textNode, (textNode.textContent ?? "").length);
-			const sel = window.getSelection();
-			sel?.removeAllRanges();
-			sel?.addRange(range);
-			el.closest(".prose")?.dispatchEvent(
-				new MouseEvent("mouseup", { bubbles: true }),
-			);
-		});
-		const pop = page.locator(".sel-rewrite-pop");
-		await expect(pop).toBeVisible();
-		await expect(pop.getByRole("button", { name: "改这句" })).toBeEnabled();
-		await expect(
-			pop.getByRole("button", { name: "从此处截断续写" }),
-		).toBeEnabled();
-		await expect(pop.getByRole("button", { name: "复制" })).toBeEnabled();
 		await expectNoHorizontalOverflow(page);
 	});
 
-	test("兼容语音接口 SSRF 校验拦截 400 与模拟 WAV 合成播放", async ({
-		page,
-	}) => {
+	test("多角色配音设置保存、SSRF 拦截与合成播放都走接口", async ({ page }) => {
 		const pageErrors: string[] = [];
 		page.on("pageerror", (err) => pageErrors.push(err.message));
-
 		const storyId = await createImportedStory(page, `端点TTS ${Date.now()}`);
+		await enableVisualStage(page, storyId);
 
 		for (const badUrl of [
 			"http://169.254.169.254/latest",
@@ -335,10 +148,28 @@ test.describe("舞台模式与可选逐段多声线朗读 (Stage Mode & TTS)", (
 			},
 		});
 		expect(okRes.ok()).toBeTruthy();
+		const saved = (await okRes.json()) as {
+			settings: { enabled: boolean; mode: string };
+		};
+		expect(saved.settings.enabled).toBe(true);
+		expect(saved.settings.mode).toBe("endpoint");
+
+		const read = await page.request.get(`/api/stories/${storyId}/tts`);
+		expect(read.ok()).toBeTruthy();
+		const readView = (await read.json()) as {
+			settings: { endpoint?: { baseUrl: string } };
+		};
+		expect(readView.settings.endpoint?.baseUrl).toBe(
+			"https://api.example.com/v1/audio/speech",
+		);
 
 		const { nodeId } = seedAssistantFloor(storyId, "远处的钟声响起。");
+		const attributed = await page.request.post(
+			`/api/stories/${storyId}/tts/attribute`,
+			{ data: { nodeId } },
+		);
+		expect(attributed.ok()).toBeTruthy();
 
-		// 构造合法最小 WAV 字节并用路由拦截返回，确保完全离线 (I10)
 		const wavBytes = Buffer.from([
 			0x52, 0x49, 0x46, 0x46, 0x26, 0x00, 0x00, 0x00, 0x57, 0x41, 0x56, 0x45,
 			0x66, 0x6d, 0x74, 0x20, 0x10, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00,
@@ -356,10 +187,53 @@ test.describe("舞台模式与可选逐段多声线朗读 (Stage Mode & TTS)", (
 		});
 
 		await page.goto(`/stories/${storyId}/play`);
-		const btn = page.locator(`#floor-${nodeId} .tts-p-btn`).first();
-		await expect(btn).toBeVisible();
-		await btn.click();
-		await expect.poll(() => speakCalls).toBe(1);
+		await page.getByTestId(NEXT_TESTIDS.workbenchToggleBtn).click();
+		await page.getByTestId(`${NEXT_TESTIDS.workbenchTabPrefix}lore`).click();
+		await page.getByTestId(NEXT_TESTIDS.workbenchVisualStageToggleBtn).click();
+		await page.getByTestId("visual-stage-tab-tts").click();
+		await expect(page.getByTestId("visual-stage-tts-panel")).toBeVisible();
+		await expect(page.getByTestId("visual-tts-enabled-check")).toBeChecked();
+
+		// 顺序朗读要求先有归因出来的段落。
+		await page.getByTestId("visual-tts-attribute-btn").click();
+		await expect(page.getByTestId("visual-tts-paragraphs")).toBeVisible({
+			timeout: 30_000,
+		});
+		await page.getByTestId("visual-tts-play-all-btn").click();
+		await expect.poll(() => speakCalls, { timeout: 30_000 }).toBeGreaterThan(0);
 		expect(pageErrors).toEqual([]);
+		await expectNoHorizontalOverflow(page);
+	});
+
+	test("配音设置关闭后不再朗读", async ({ page }) => {
+		const storyId = await createImportedStory(page, `关配音 ${Date.now()}`);
+		await enableVisualStage(page, storyId);
+		seedAssistantFloor(storyId, "门外的雨下了一整夜。");
+
+		const disabled = await page.request.put(`/api/stories/${storyId}/tts`, {
+			data: {
+				settings: {
+					enabled: false,
+					mode: "browser",
+					narrator: { voice: "", rate: 1, pitch: 1, lang: "zh-CN" },
+					characters: [],
+				},
+			},
+		});
+		expect(disabled.ok()).toBeTruthy();
+		const read = await page.request.get(`/api/stories/${storyId}/tts`);
+		const readView = (await read.json()) as {
+			settings: { enabled: boolean };
+		};
+		expect(readView.settings.enabled).toBe(false);
+
+		await page.goto(`/stories/${storyId}/play`);
+		await page.getByTestId(NEXT_TESTIDS.workbenchToggleBtn).click();
+		await page.getByTestId(`${NEXT_TESTIDS.workbenchTabPrefix}lore`).click();
+		await page.getByTestId(NEXT_TESTIDS.workbenchVisualStageToggleBtn).click();
+		await page.getByTestId("visual-stage-tab-tts").click();
+		await expect(
+			page.getByTestId("visual-tts-enabled-check"),
+		).not.toBeChecked();
 	});
 });
