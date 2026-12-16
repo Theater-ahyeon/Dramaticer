@@ -170,6 +170,8 @@ export function NextShelfView() {
 	const selectedPreset =
 		ONBOARDING_PRESETS.find((item) => item.id === selectedPresetId) ??
 		ONBOARDING_PRESETS[0];
+	const selectedPresetTitle = selectedPreset?.title.trim() ?? "";
+	const effectiveNewStoryTitle = newTitle.trim() || selectedPresetTitle;
 
 	const openStory = (storyId: string) => {
 		setActiveStoryId(storyId);
@@ -178,12 +180,11 @@ export function NextShelfView() {
 
 	const handleCreateStory = async (event: FormEvent) => {
 		event.preventDefault();
-		const title = newTitle.trim();
-		if (!title || creating) return;
+		if (!effectiveNewStoryTitle || creating) return;
 		setCreating(true);
 		setError(null);
 		try {
-			const story = await api.createStory({ title });
+			const story = await api.createStory({ title: effectiveNewStoryTitle });
 			setNewTitle("");
 			toast(`已新建故事「${story.title}」`);
 			openStory(story.id);
@@ -195,13 +196,12 @@ export function NextShelfView() {
 	};
 
 	const handleStartOnboardingStory = async () => {
-		if (creating || !selectedPreset) return;
+		if (creating || !selectedPreset || !effectiveNewStoryTitle) return;
 		setCreating(true);
 		setError(null);
 		try {
-			const title = newTitle.trim() || selectedPreset.title;
 			const story = await api.createStory({
-				title,
+				title: effectiveNewStoryTitle,
 				openingText: selectedPreset.floorZero,
 			});
 			toast(`已创建「${story.title}」，进入第 0 楼舞台`);
@@ -351,8 +351,7 @@ export function NextShelfView() {
 						data-testid={NEXT_TESTIDS.onboardingFloorZero}
 					>
 						<div className="next-muted" style={{ marginBottom: "6px" }}>
-							第 0 楼 · {newTitle.trim() || selectedPreset.title} ·{" "}
-							{selectedPreset.tag}
+							第 0 楼 · {effectiveNewStoryTitle} · {selectedPreset.tag}
 						</div>
 						<p style={{ margin: 0 }}>{selectedPreset.floorZero}</p>
 					</div>
@@ -375,7 +374,7 @@ export function NextShelfView() {
 						<button
 							type="submit"
 							className="next-btn"
-							disabled={creating || !newTitle.trim()}
+							disabled={creating || !effectiveNewStoryTitle}
 							data-testid={NEXT_TESTIDS.shelfNewStorySubmit}
 						>
 							新建空白故事

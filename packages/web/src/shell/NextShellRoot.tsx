@@ -42,6 +42,10 @@ import {
 import { NextShellProvider, useNextShell } from "./next-context";
 import "./shell.css";
 import { NEXT_TESTIDS } from "./testids";
+import {
+	WORKBENCH_TAB_ROUTES,
+	useStoryWorkbenchNavigation,
+} from "./workbench-navigation";
 
 const LazyOnboardingWizard = lazy(() =>
 	import("./NextOnboardingWizard").then((m) => ({
@@ -91,6 +95,7 @@ function NextShellFrame({ active = true }: { readonly active?: boolean }) {
 		updateAppearance,
 		playActionsRef,
 	} = useNextShell();
+	const { openTab: openWorkbenchTab } = useStoryWorkbenchNavigation();
 	const [channels, setChannels] = useState<ChannelsView | null>(null);
 	const [wizardDismissed, setWizardDismissed] = useState(
 		readOnboardingDismissed,
@@ -215,12 +220,11 @@ function NextShellFrame({ active = true }: { readonly active?: boolean }) {
 				event,
 				{
 					"palette.open": () => setPaletteOpen(true),
-					"workbench.tab.1": () => shellStore.setWorkbenchTab("memory", true),
-					"workbench.tab.2": () => shellStore.setWorkbenchTab("director", true),
-					"workbench.tab.3": () => shellStore.setWorkbenchTab("timeline", true),
-					"workbench.tab.4": () => shellStore.setWorkbenchTab("lore", true),
-					"workbench.inspector": () =>
-						shellStore.setWorkbenchTab("inspector", true),
+					"workbench.tab.1": () => openWorkbenchTab("memory"),
+					"workbench.tab.2": () => openWorkbenchTab("director"),
+					"workbench.tab.3": () => openWorkbenchTab("timeline"),
+					"workbench.tab.4": () => openWorkbenchTab("lore"),
+					"workbench.inspector": () => openWorkbenchTab("inspector"),
 					"story.undo": () => playActionsRef.current.undo?.(),
 					"floor.edit.inline": () =>
 						playActionsRef.current.editFocusedInline?.(),
@@ -239,7 +243,7 @@ function NextShellFrame({ active = true }: { readonly active?: boolean }) {
 		return () => {
 			window.removeEventListener("keydown", onKeyDown);
 		};
-	}, [active, isMobile, playActionsRef, setPaletteOpen, shellStore]);
+	}, [active, isMobile, openWorkbenchTab, playActionsRef, setPaletteOpen]);
 
 	const isLogin = pathname === "/login";
 	const isShelf = pathname === "/" || pathname.startsWith("/canon");
@@ -367,27 +371,18 @@ function NextShellFrame({ active = true }: { readonly active?: boolean }) {
 								path="/stories/:storyId/play"
 								element={<NextPlayView active={active} />}
 							/>
-							<Route
-								path="/stories/:storyId/memory"
-								element={
-									<NextPlayView active={active} initialWorkbenchTab="memory" />
-								}
-							/>
-							<Route
-								path="/stories/:storyId/outline"
-								element={
-									<NextPlayView
-										active={active}
-										initialWorkbenchTab="director"
-									/>
-								}
-							/>
-							<Route
-								path="/stories/:storyId/lore"
-								element={
-									<NextPlayView active={active} initialWorkbenchTab="lore" />
-								}
-							/>
+							{WORKBENCH_TAB_ROUTES.map((route) => (
+								<Route
+									key={route.tab}
+									path={`/stories/:storyId/${route.segment}`}
+									element={
+										<NextPlayView
+											active={active}
+											initialWorkbenchTab={route.tab}
+										/>
+									}
+								/>
+							))}
 							<Route
 								path="/stories/:storyId/*"
 								element={<NextPlayView active={active} />}

@@ -849,9 +849,22 @@ html.kbd-open .next-nav {
 	cursor: pointer;
 }
 
-.next-push-item:hover {
+.next-push-item:hover,
+.next-push-item[aria-current="true"] {
 	border-color: var(--cinnabar);
 	background: var(--cinnabar-wash);
+}
+
+.next-sr-only {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	padding: 0;
+	margin: -1px;
+	overflow: hidden;
+	clip: rect(0, 0, 0, 0);
+	white-space: nowrap;
+	border: 0;
 }
 
 /* 写作台（U4 / U10） */
@@ -1007,6 +1020,23 @@ html.kbd-open .next-nav {
 	justify-content: center;
 	padding: 10vh var(--s-4) var(--s-4);
 	background: var(--soft);
+}
+
+.next-modal-backdrop-dismiss {
+	position: absolute;
+	inset: 0;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	cursor: default;
+}
+
+.next-modal-backdrop-dismiss + .next-modal {
+	position: relative;
+}
+
+.next-modal-backdrop-dismiss + .next-modal output {
+	display: block;
 }
 
 .next-modal {
