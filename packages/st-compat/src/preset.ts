@@ -75,6 +75,18 @@ export interface StRegexScript {
 	readonly raw: JsonObject;
 }
 
+export interface StPresetSamplingIssue {
+	readonly code: string;
+	readonly detail: string;
+}
+
+export interface StPresetSamplingResolution {
+	readonly topP: number | null;
+	readonly frequencyPenalty: number | null;
+	readonly presencePenalty: number | null;
+	readonly unsupported: readonly string[];
+}
+
 export interface StPreset {
 	readonly name: string | null;
 	readonly temperature: number | null;
@@ -257,6 +269,74 @@ function normalizePromptOrder(
 			raw: item,
 		};
 	});
+}
+
+function hasSamplingSetting(value: unknown): boolean {
+	return (
+		value !== undefined &&
+		value !== null &&
+		!(typeof value === "string" && value.trim().length === 0)
+	);
+}
+
+function describeSamplingSetting(value: unknown): string {
+	if (typeof value === "string") return value;
+	if (typeof value === "number" || typeof value === "boolean") {
+		return String(value);
+	}
+	try {
+		return JSON.stringify(value) ?? String(value);
+	} catch {
+		return String(value);
+	}
+}
+
+/**
+ * 采样参数的唯一决议口：请求注入与兼容报告共用同一份解析结果。
+ * 仅 top_p、frequency_penalty、presence_penalty 进入当前支持的请求路径；
+ * 其余字段保留在原件里并逐项产出兼容提示，显式 0 保持为 0。
+ */
+export function resolveStPresetSampling(
+	raw: JsonObject,
+	issues?: StPresetSamplingIssue[],
+): StPresetSamplingResolution {
+	const unsupported: string[] = [];
+	const addUnsupported = (name: string, value: unknown): void => {
+		unsupported.push(name);
+		issues?.push({
+			code: `sampling:${name}`,
+			detail: describeSamplingSetting(value),
+		});
+	};
+	const topP = readConfigNumber(raw, "top_p", "预设");
+	const frequencyPenalty = readConfigNumber(raw, "frequency_penalty", "预设");
+	const presencePenalty = readConfigNumber(raw, "presence_penalty", "预设");
+	const unsupportedNumbers: readonly (readonly [string, number | null])[] = [
+		["top_k", readConfigNumber(raw, "top_k", "预设")],
+		["top_a", readConfigNumber(raw, "top_a", "预设")],
+		["min_p", readConfigNumber(raw, "min_p", "预设")],
+		["repetition_penalty", readConfigNumber(raw, "repetition_penalty", "预设")],
+		["seed", readConfigNumber(raw, "seed", "预设")],
+		["n", readConfigNumber(raw, "n", "预设")],
+		["openai_max_context", readConfigNumber(raw, "openai_max_context", "预设")],
+	];
+	for (const [name, value] of unsupportedNumbers) {
+		if (value !== null) addUnsupported(name, value);
+	}
+	const thinkingBudget = raw.thinking_budget_tokens ?? raw.thinkingBudgetTokens;
+	if (hasSamplingSetting(thinkingBudget)) {
+		addUnsupported("thinking_budget_tokens", thinkingBudget);
+	}
+	const postProcessing = raw.prompt_post_processing ?? raw.promptPostProcessing;
+	if (hasSamplingSetting(postProcessing)) {
+		addUnsupported("prompt_post_processing", postProcessing);
+	}
+	return {
+		topP,
+		frequencyPenalty,
+		presencePenalty,
+		unsupported,
+	};
 }
 
 /** 酒馆部分预设把数值配置保存成字符串（例如 openai_max_context），这里统一成数字 */
