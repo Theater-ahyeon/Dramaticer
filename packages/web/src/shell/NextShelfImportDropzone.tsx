@@ -13,7 +13,7 @@ import { useNavigate } from "react-router-dom";
 import { ApiError, api } from "../api";
 import { ErrorNotice } from "../components/ErrorNotice";
 import { useToast } from "../lib/toast";
-import { chatImportSummary } from "./chat-import-summary";
+import { chatImportSummary, withImportNotices } from "./chat-import-summary";
 import { NEXT_TESTIDS } from "./testids";
 
 export interface NextShelfImportDropzoneProps {
@@ -225,7 +225,12 @@ export function NextShelfImportDropzone({
 			onImported();
 			const storyCount = res.imported?.storyIds.length ?? 0;
 			const profileCount = res.imported?.characterProfileIds.length ?? 0;
-			toast(`已导入归档：${storyCount} 个故事、${profileCount} 份角色档案`);
+			toast(
+				withImportNotices(
+					`已导入归档：${storyCount} 个故事、${profileCount} 份角色档案`,
+					res.manifest.warnings,
+				),
+			);
 		} catch (err) {
 			setError(err);
 		} finally {

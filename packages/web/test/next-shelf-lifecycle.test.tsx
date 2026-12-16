@@ -1,5 +1,6 @@
 import type {
 	GlobalPluginsView,
+	ImportAuditWarning,
 	ImportCanonBookResult,
 	ImportChatResult,
 	ImportStoryPackResult,
@@ -657,5 +658,411 @@ describe("W0-M2 书架拖拽导入、floorZero 持久化与故事卡生命周期
 		const modal2 = screen.getByTestId(NEXT_TESTIDS.shelfPurgeModal);
 		if (modal2.parentElement) fireEvent.click(modal2.parentElement);
 		expect(screen.queryByTestId(NEXT_TESTIDS.shelfPurgeModal)).toBeNull();
+	});
+
+	it("书架直接导入 JSONL 摘要显示去重后的恢复标题、不带详情正文且不被后续提示覆盖", async () => {
+		stubShelfBaselineApis();
+		const restoredTitle = "已按正文恢复候选位置_SHELF_TITLE";
+		const otherTitle = "归档次要提示_SHELF_TITLE";
+		const privateDetail = "详情正文_PRIVATE_BODY_MARK";
+		const secondDetail = "第二条详情_PRIVATE_BODY2";
+		const thirdDetail = "其他详情_PRIVATE_BODY3";
+		const warnings: readonly ImportAuditWarning[] = [
+			{
+				code: "st-chat-selection-restored",
+				severity: "info",
+				title: restoredTitle,
+				message: privateDetail,
+			},
+			{
+				code: "st-chat-selection-restored",
+				severity: "info",
+				title: restoredTitle,
+				message: secondDetail,
+			},
+			{
+				code: "other-warning",
+				severity: "warning",
+				title: otherTitle,
+				message: thirdDetail,
+			},
+		];
+		const chatSpy = vi.spyOn(api, "importChat").mockResolvedValue({
+			story: {
+				id: "s-chat-notice",
+				title: "提示聊天",
+				createdAt: "2026-01-03T00:00:00Z",
+				headNodeId: "n-chat-notice",
+			},
+			mainPathNodeIds: ["n-chat-notice"],
+			nodeCount: 4,
+			stateDiffCount: 0,
+			authorNoteImported: false,
+			warnings,
+		} satisfies ImportChatResult);
+		const cardSpy = vi.spyOn(api, "createStoryFromCard").mockResolvedValue({
+			story: {
+				id: "s-later-card",
+				title: "后续角色",
+				createdAt: "2026-01-03T00:00:00Z",
+				headNodeId: "n-later-card",
+			},
+			cardName: "后续角色",
+		} as unknown as ImportStoryResult);
+
+		render(
+			<MemoryRouter initialEntries={["/"]}>
+				<ToastProvider>
+					<NextShellProvider active>
+						<NextShelfView />
+					</NextShellProvider>
+				</ToastProvider>
+			</MemoryRouter>,
+		);
+
+		const dropzone = await screen.findByTestId(NEXT_TESTIDS.shelfDropzone);
+		await act(async () => {
+			fireEvent.drop(dropzone, {
+				dataTransfer: {
+					files: [
+						makeFakeFile(
+							"chat.jsonl",
+							new TextEncoder().encode('{"user_name":"U"}'),
+						),
+					],
+				},
+			});
+		});
+		await waitFor(() => {
+			expect(chatSpy).toHaveBeenCalledTimes(1);
+			const text = screen
+				.queryAllByRole("status")
+				.map((node) => node.textContent ?? "")
+				.join("\n");
+			expect(text).toContain("已导入对话记录「提示聊天」（共 4 楼）");
+		});
+		const notificationText = screen
+			.queryAllByRole("status")
+			.map((node) => node.textContent ?? "")
+			.join("\n");
+		expect(notificationText).toContain(restoredTitle);
+		expect(notificationText).toContain(otherTitle);
+		expect(notificationText.split(restoredTitle).length - 1).toBe(1);
+		expect(notificationText.split(otherTitle).length - 1).toBe(1);
+		expect(notificationText).not.toContain(privateDetail);
+		expect(notificationText).not.toContain(secondDetail);
+		expect(notificationText).not.toContain(thirdDetail);
+
+		await act(async () => {
+			fireEvent.drop(dropzone, {
+				dataTransfer: {
+					files: [makeFakeFile("later.png", new Uint8Array([137, 80, 78, 71]))],
+				},
+			});
+		});
+		await waitFor(() => {
+			expect(cardSpy).toHaveBeenCalledTimes(1);
+			const text = screen
+				.queryAllByRole("status")
+				.map((node) => node.textContent ?? "")
+				.join("\n");
+			expect(text).toContain("已导入角色卡「后续角色」");
+		});
+		const afterLaterToast = screen
+			.queryAllByRole("status")
+			.map((node) => node.textContent ?? "")
+			.join("\n");
+		expect(afterLaterToast).toContain("已导入对话记录「提示聊天」（共 4 楼）");
+		expect(afterLaterToast).toContain(restoredTitle);
+		expect(afterLaterToast).toContain(otherTitle);
+		expect(afterLaterToast.split(restoredTitle).length - 1).toBe(1);
+	});
+
+	it("书架归档预览按不同 message 去重、确认消息追加去重标题且不被后续提示覆盖", async () => {
+		stubShelfBaselineApis();
+		const restoredTitle = "已按正文恢复候选位置_ARCHIVE_TITLE";
+		const otherTitle = "归档其他提示_ARCHIVE_TITLE";
+		const anotherTitle = "归档再一条提示_ARCHIVE_TITLE";
+		const detailOne = "恢复详情一_ARCHIVE_MSG_MARK";
+		const detailTwo = "恢复详情二_ARCHIVE_MSG_MARK";
+		const warnings: readonly ImportAuditWarning[] = [
+			{
+				code: "st-chat-selection-restored",
+				severity: "info",
+				title: restoredTitle,
+				message: detailOne,
+			},
+			{
+				code: "st-chat-selection-restored",
+				severity: "info",
+				title: restoredTitle,
+				message: detailOne,
+			},
+			{
+				code: "other-warning",
+				severity: "warning",
+				title: otherTitle,
+				message: detailTwo,
+			},
+			{
+				code: "another-warning",
+				severity: "warning",
+				title: anotherTitle,
+				message: detailTwo,
+			},
+		];
+		const manifest: StArchiveImportResponse["manifest"] = {
+			format: "sillytavern-archive",
+			counts: {
+				characterCards: 0,
+				chats: 1,
+				matchedChats: 0,
+				unmatchedChats: 1,
+				worldbooks: 0,
+				presets: 0,
+				personas: 0,
+				quickReplies: 0,
+				regexScripts: 0,
+			},
+			skippedOrDowngraded: [],
+			riskSummary: {
+				highRiskScripts: [],
+				externalDomains: [],
+				xiaobaixTaskCards: [],
+				redosRegexScripts: [],
+			},
+			tierBPreview: {
+				acuChats: 0,
+				reasoningFloors: 0,
+				lwbChats: 0,
+				qrfPlotChats: 0,
+				chatu8Chats: 0,
+			},
+			warnings: [...warnings],
+		};
+		const previewPayload: StArchiveImportResponse = {
+			dryRun: true,
+			importBatchId: "batch-archive-notice",
+			manifest,
+			imported: null,
+		};
+		const commitPayload: StArchiveImportResponse = {
+			dryRun: false,
+			importBatchId: "batch-archive-notice",
+			manifest,
+			imported: {
+				characterProfileIds: [],
+				storyIds: ["s-archive-notice"],
+				loreLibraryIds: [],
+				writingPresetIds: [],
+				personaIds: [],
+				textTransformIds: [],
+				quickReplySetIds: [],
+				rescuedAcuStories: 0,
+				preservedReasoningFloors: 0,
+				rescuedOutlineStories: 0,
+				rescuedMediaRecords: 0,
+			},
+		};
+		const archiveSpy = vi
+			.spyOn(api, "importStArchive")
+			.mockImplementation(async (_bytes, opts) =>
+				opts?.dryRun ? previewPayload : commitPayload,
+			);
+		const cardSpy = vi.spyOn(api, "createStoryFromCard").mockResolvedValue({
+			story: {
+				id: "s-archive-later-card",
+				title: "归档后续角色",
+				createdAt: "2026-01-03T00:00:00Z",
+				headNodeId: "n-archive-later-card",
+			},
+			cardName: "归档后续角色",
+		} as unknown as ImportStoryResult);
+
+		render(
+			<MemoryRouter initialEntries={["/"]}>
+				<ToastProvider>
+					<NextShellProvider active>
+						<NextShelfView />
+					</NextShellProvider>
+				</ToastProvider>
+			</MemoryRouter>,
+		);
+
+		const dropzone = await screen.findByTestId(NEXT_TESTIDS.shelfDropzone);
+		await act(async () => {
+			fireEvent.drop(dropzone, {
+				dataTransfer: {
+					files: [
+						makeFakeFile("backup.tar.gz", new Uint8Array([0x1f, 0x8b, 8, 0])),
+					],
+				},
+			});
+		});
+		await waitFor(() => {
+			expect(archiveSpy).toHaveBeenCalledWith(expect.any(Uint8Array), {
+				dryRun: true,
+				contentType: "application/gzip",
+			});
+		});
+		const previewBox = await screen.findByTestId(
+			NEXT_TESTIDS.shelfArchivePreview,
+		);
+		const previewText = previewBox.textContent ?? "";
+		expect(previewText).toContain(detailOne);
+		expect(previewText).toContain(detailTwo);
+		expect(previewText.split(detailOne).length - 1).toBe(1);
+		expect(previewText.split(detailTwo).length - 1).toBe(1);
+
+		fireEvent.click(screen.getByTestId(NEXT_TESTIDS.shelfArchiveConfirmBtn));
+		await waitFor(() => {
+			expect(archiveSpy).toHaveBeenCalledWith(expect.any(Uint8Array), {
+				dryRun: false,
+				importBatchId: "batch-archive-notice",
+				contentType: "application/gzip",
+			});
+			const text = screen
+				.queryAllByRole("status")
+				.map((node) => node.textContent ?? "")
+				.join("\n");
+			expect(text).toContain("已导入归档：1 个故事、0 份角色档案");
+		});
+		const confirmText = screen
+			.queryAllByRole("status")
+			.map((node) => node.textContent ?? "")
+			.join("\n");
+		expect(confirmText).toContain(restoredTitle);
+		expect(confirmText).toContain(otherTitle);
+		expect(confirmText).toContain(anotherTitle);
+		expect(confirmText.split(restoredTitle).length - 1).toBe(1);
+		expect(confirmText.split(otherTitle).length - 1).toBe(1);
+		expect(confirmText.split(anotherTitle).length - 1).toBe(1);
+		expect(confirmText).not.toContain(detailOne);
+
+		await act(async () => {
+			fireEvent.drop(dropzone, {
+				dataTransfer: {
+					files: [
+						makeFakeFile(
+							"archive-later.png",
+							new Uint8Array([137, 80, 78, 71]),
+						),
+					],
+				},
+			});
+		});
+		await waitFor(() => {
+			expect(cardSpy).toHaveBeenCalledTimes(1);
+			const text = screen
+				.queryAllByRole("status")
+				.map((node) => node.textContent ?? "")
+				.join("\n");
+			expect(text).toContain("已导入角色卡「归档后续角色」");
+		});
+		const afterLaterToast = screen
+			.queryAllByRole("status")
+			.map((node) => node.textContent ?? "")
+			.join("\n");
+		expect(afterLaterToast).toContain("已导入归档：1 个故事、0 份角色档案");
+		expect(afterLaterToast.split(restoredTitle).length - 1).toBe(1);
+	});
+
+	it("书架无警告归档的预览与确认消息不追加恢复提示", async () => {
+		stubShelfBaselineApis();
+		const manifest: StArchiveImportResponse["manifest"] = {
+			format: "sillytavern-archive",
+			counts: {
+				characterCards: 0,
+				chats: 1,
+				matchedChats: 0,
+				unmatchedChats: 1,
+				worldbooks: 0,
+				presets: 0,
+				personas: 0,
+				quickReplies: 0,
+				regexScripts: 0,
+			},
+			skippedOrDowngraded: [],
+			riskSummary: {
+				highRiskScripts: [],
+				externalDomains: [],
+				xiaobaixTaskCards: [],
+				redosRegexScripts: [],
+			},
+			tierBPreview: {
+				acuChats: 0,
+				reasoningFloors: 0,
+				lwbChats: 0,
+				qrfPlotChats: 0,
+				chatu8Chats: 0,
+			},
+			warnings: [],
+		};
+		const previewPayload: StArchiveImportResponse = {
+			dryRun: true,
+			importBatchId: "batch-archive-clean",
+			manifest,
+			imported: null,
+		};
+		const commitPayload: StArchiveImportResponse = {
+			dryRun: false,
+			importBatchId: "batch-archive-clean",
+			manifest,
+			imported: {
+				characterProfileIds: [],
+				storyIds: ["s-archive-clean"],
+				loreLibraryIds: [],
+				writingPresetIds: [],
+				personaIds: [],
+				textTransformIds: [],
+				quickReplySetIds: [],
+				rescuedAcuStories: 0,
+				preservedReasoningFloors: 0,
+				rescuedOutlineStories: 0,
+				rescuedMediaRecords: 0,
+			},
+		};
+		vi.spyOn(api, "importStArchive").mockImplementation(async (_bytes, opts) =>
+			opts?.dryRun ? previewPayload : commitPayload,
+		);
+
+		render(
+			<MemoryRouter initialEntries={["/"]}>
+				<ToastProvider>
+					<NextShellProvider active>
+						<NextShelfView />
+					</NextShellProvider>
+				</ToastProvider>
+			</MemoryRouter>,
+		);
+
+		const dropzone = await screen.findByTestId(NEXT_TESTIDS.shelfDropzone);
+		await act(async () => {
+			fireEvent.drop(dropzone, {
+				dataTransfer: {
+					files: [
+						makeFakeFile("clean.tar.gz", new Uint8Array([0x1f, 0x8b, 8, 0])),
+					],
+				},
+			});
+		});
+		const previewBox = await screen.findByTestId(
+			NEXT_TESTIDS.shelfArchivePreview,
+		);
+		expect(previewBox.textContent).not.toContain("已按正文恢复候选位置");
+		fireEvent.click(screen.getByTestId(NEXT_TESTIDS.shelfArchiveConfirmBtn));
+		await waitFor(() => {
+			const text = screen
+				.queryAllByRole("status")
+				.map((node) => node.textContent ?? "")
+				.join("\n");
+			expect(text).toContain("已导入归档：1 个故事、0 份角色档案");
+		});
+		const cleanText = screen
+			.queryAllByRole("status")
+			.map((node) => node.textContent ?? "")
+			.join("\n");
+		expect(cleanText).toBe("已导入归档：1 个故事、0 份角色档案");
+		expect(cleanText).not.toContain("已按正文恢复候选位置");
 	});
 });
