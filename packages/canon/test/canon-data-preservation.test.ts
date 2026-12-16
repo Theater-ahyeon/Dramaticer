@@ -225,6 +225,58 @@ function insertChapterEvent(
 		);
 }
 
+function chunkRangeFromRequest(request: LlmRequest): {
+	readonly start: number;
+	readonly end: number;
+} {
+	const user =
+		request.messages.find((message) => message.role === "user")?.content ?? "";
+	const block = /<块 段落="(\d+)-(\d+)">/.exec(user);
+	if (block === null) throw new Error("提示词里没有块范围");
+	return { start: Number(block[1]), end: Number(block[2]) };
+}
+
+function chapterOrdinalFromRequest(request: LlmRequest): number {
+	const user =
+		request.messages.find((message) => message.role === "user")?.content ?? "";
+	const chapter = /<本章 序号="(\d+)" 标题="[^"]*">/.exec(user);
+	return Number(chapter?.[1] ?? "0");
+}
+
+function extractionTextFor(request: LlmRequest): string {
+	const range = chunkRangeFromRequest(request);
+	return JSON.stringify({
+		events: [
+			{
+				title: `事件 ${range.start}`,
+				summary: "摘要",
+				digest: "第一句。第二句。",
+				participants: ["少年"],
+				location: null,
+				time: null,
+				paragraphStart: range.start,
+				paragraphEnd: range.end,
+				isInterlude: false,
+			},
+		],
+		voices: [
+			{
+				character: "少年",
+				kind: "thought",
+				text: `少年心声 ${range.start}`,
+			},
+		],
+		facts: [
+			{
+				name: "少年",
+				aliases: [],
+				kind: "人物",
+				fact: `少年事实 ${range.start}`,
+			},
+		],
+	});
+}
+
 describe("原著数据保留复验", () => {
 	it("无原文导入包拒绝整书抽取与单章 resume，已有结果与进度原样保留", async () => {
 		const { store } = openTempStore();
@@ -384,6 +436,135 @@ describe("原著数据保留复验", () => {
 			}
 		}
 		expect(canon.listCanonEvents(bookId)).toHaveLength(0);
+	});
+
+	it("失败对照：首章成功次章失败保留旧结果与可见进度，重试不重复发布", async () => {
+		const { store } = openTempStore();
+		const { bookId } = makeTextBook(store, [
+			["少年推门。", "少年抬头。"],
+			["少年坐下。", "少年离开。"],
+		]);
+		let firstCalls = 0;
+		const firstClient: LlmClient = {
+			async complete(request: LlmRequest): Promise<LlmResult> {
+				firstCalls += 1;
+				if (chapterOrdinalFromRequest(request) === 2) {
+					throw new Error("次章模型故意失败");
+				}
+				return result(extractionTextFor(request));
+			},
+		};
+		const first = await runCanonBookExtraction({
+			store,
+			client: firstClient,
+			model: "fake-background",
+			bookId,
+		});
+		expect(firstCalls).toBe(2);
+		expect(first.status).toBe("failed");
+		expect(first.doneChapters).toBe(1);
+		expect(first.failedChapters).toBe(1);
+		const canon = canonStore(store);
+		const chapters = canon.listCanonChapterRecords(bookId);
+		const firstChapterId = chapters[0]?.id ?? "";
+		const secondChapterId = chapters[1]?.id ?? "";
+		const firstChapterEvents = canon.listCanonEvents(bookId, {
+			chapterId: firstChapterId,
+		});
+		expect(firstChapterEvents).toHaveLength(1);
+		const keptEventId = firstChapterEvents[0]?.id;
+		expect(
+			canon.listCanonVoices(bookId, { chapterId: firstChapterId }),
+		).toHaveLength(1);
+		expect(
+			canon.listCanonFacts(bookId, { chapterId: firstChapterId }),
+		).toHaveLength(1);
+		expect(canon.getCanonChapterExtraction(firstChapterId)?.status).toBe(
+			"done",
+		);
+		const failedExtraction = canon.getCanonChapterExtraction(secondChapterId);
+		expect(failedExtraction?.status).toBe("failed");
+		expect(failedExtraction?.lastError).toContain("次章模型故意失败");
+
+		let retryCalls = 0;
+		const retryClient: LlmClient = {
+			async complete(request: LlmRequest): Promise<LlmResult> {
+				retryCalls += 1;
+				return result(extractionTextFor(request));
+			},
+		};
+		const retried = await runCanonBookExtraction({
+			store,
+			client: retryClient,
+			model: "fake-background",
+			bookId,
+		});
+		expect(retryCalls).toBe(1);
+		expect(retried.status).toBe("done");
+		expect(retried.doneChapters).toBe(2);
+		expect(
+			canon.listCanonEvents(bookId, { chapterId: firstChapterId }),
+		).toHaveLength(1);
+		expect(
+			canon.listCanonEvents(bookId, { chapterId: firstChapterId })[0]?.id,
+		).toBe(keptEventId);
+		expect(
+			canon.listCanonEvents(bookId, { chapterId: secondChapterId }),
+		).toHaveLength(1);
+		expect(canon.listCanonEvents(bookId)).toHaveLength(2);
+		expect(canon.listCanonVoices(bookId)).toHaveLength(2);
+		expect(canon.listCanonFacts(bookId)).toHaveLength(2);
+	});
+
+	it("成功对照：同一输入完整成功且重跑不重复发布", async () => {
+		const { store } = openTempStore();
+		const { bookId } = makeTextBook(store, [
+			["少年推门。", "少年抬头。"],
+			["少年坐下。", "少年离开。"],
+		]);
+		let calls = 0;
+		const client: LlmClient = {
+			async complete(request: LlmRequest): Promise<LlmResult> {
+				calls += 1;
+				return result(extractionTextFor(request));
+			},
+		};
+		const first = await runCanonBookExtraction({
+			store,
+			client,
+			model: "fake-background",
+			bookId,
+		});
+		expect(calls).toBe(2);
+		expect(first.status).toBe("done");
+		expect(first.doneChapters).toBe(2);
+		expect(first.failedChapters).toBe(0);
+		const canon = canonStore(store);
+		expect(canon.listCanonEvents(bookId)).toHaveLength(2);
+		expect(canon.listCanonVoices(bookId)).toHaveLength(2);
+		expect(canon.listCanonFacts(bookId)).toHaveLength(2);
+		const eventIds = canon.listCanonEvents(bookId).map((event) => event.id);
+
+		let rerunCalls = 0;
+		const second = await runCanonBookExtraction({
+			store,
+			client: {
+				async complete(): Promise<LlmResult> {
+					rerunCalls += 1;
+					throw new Error("已完成的章节不应再次调用模型");
+				},
+			},
+			model: "fake-background",
+			bookId,
+		});
+		expect(rerunCalls).toBe(0);
+		expect(second.status).toBe("done");
+		expect(canon.listCanonEvents(bookId).map((event) => event.id)).toEqual(
+			eventIds,
+		);
+		expect(canon.listCanonEvents(bookId)).toHaveLength(2);
+		expect(canon.listCanonVoices(bookId)).toHaveLength(2);
+		expect(canon.listCanonFacts(bookId)).toHaveLength(2);
 	});
 
 	it("抽取挂起时拆分更前章，迟到结果不写入过期章号", async () => {
