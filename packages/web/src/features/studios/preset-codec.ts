@@ -61,12 +61,80 @@ export function emptyPreset(): PresetDraft {
 			},
 		],
 		sampling: EMPTY_SAMPLING,
-		rawExtra: {},
+		rawExtra: { prompt_order: [{ character_id: 100001, order: [] }] },
 	};
 }
 
+type RawObject = Record<string, unknown>;
+
+function isObject(value: unknown): value is RawObject {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 function numStr(val: unknown): string {
+	if (typeof val === "string" && /^-?\d+(?:\.\d+)?$/.test(val)) return val;
 	return typeof val === "number" && Number.isFinite(val) ? String(val) : "";
+}
+
+function readPromptLayout(raw: RawObject) {
+	const groups: unknown[] = Array.isArray(raw.prompt_order)
+		? raw.prompt_order
+		: [];
+	const candidates = groups.filter(isObject);
+	// 与 selectStPromptOrderGroup 保持一致，其他角色的顺序组原样留存。
+	const group =
+		candidates.find((item) => item.character_id === 100001) ??
+		candidates.find((item) => (item.character_id ?? 100000) === 100000) ??
+		candidates[0];
+	const order: unknown[] = Array.isArray(group?.order) ? group.order : [];
+	const positions = new Map<string, { index: number; entry: RawObject }>();
+	order.forEach((entry, index) => {
+		if (isObject(entry) && typeof entry.identifier === "string") {
+			positions.set(entry.identifier, { index, entry });
+		}
+	});
+
+	const items: unknown[] = Array.isArray(raw.prompts) ? raw.prompts : [];
+	const definitions = items.filter(isObject).map((item, index) => {
+		const identifier =
+			typeof item.identifier === "string" && item.identifier
+				? item.identifier
+				: `prompt-${index + 1}`;
+		const position = positions.get(identifier);
+		const prompt: PromptItem = {
+			identifier,
+			name:
+				typeof item.name === "string" && item.name
+					? item.name
+					: `条目 ${index + 1}`,
+			role:
+				item.role === "model" || item.role === "assistant"
+					? "assistant"
+					: item.role === "user"
+						? "user"
+						: "system",
+			content: typeof item.content === "string" ? item.content : "",
+			enabled: group
+				? position !== undefined && position.entry.enabled !== false
+				: item.enabled !== false,
+			...(item.marker === true ? { marker: true } : {}),
+		};
+		return { item, prompt, index: position?.index ?? order.length + index };
+	});
+	return { groups, group, order, positions, definitions };
+}
+
+function readPostProcessing(
+	value: unknown,
+): SamplingDraft["promptPostProcessing"] {
+	return value === "auto" ||
+		value === "none" ||
+		value === "merge_consecutive" ||
+		value === "semi_strict" ||
+		value === "strict" ||
+		value === "single_user"
+		? value
+		: "";
 }
 
 export function parsePresetJson(
@@ -76,48 +144,16 @@ export function parsePresetJson(
 	rawJson: string,
 ): PresetDraft {
 	try {
-		const obj = JSON.parse(rawJson) as Record<string, unknown>;
-		if (!obj || typeof obj !== "object" || Array.isArray(obj)) {
-			return { ...emptyPreset(), id, name, isDefault };
-		}
-		const rawPrompts = Array.isArray(obj.prompts) ? obj.prompts : [];
-		const prompts: PromptItem[] = rawPrompts
-			.filter(
-				(item): item is Record<string, unknown> =>
-					typeof item === "object" && item !== null,
-			)
-			.map((item, idx) => ({
-				identifier:
-					typeof item.identifier === "string" && item.identifier
-						? item.identifier
-						: `prompt-${idx + 1}`,
-				name:
-					typeof item.name === "string" && item.name
-						? item.name
-						: `条目 ${idx + 1}`,
-				role:
-					item.role === "user" || item.role === "assistant"
-						? item.role
-						: "system",
-				content: typeof item.content === "string" ? item.content : "",
-				enabled: item.enabled !== false,
-				...(item.marker === true ? { marker: true } : {}),
-			}));
-		const pp = obj.prompt_post_processing;
-		const postProcessing: PromptPostProcessingMode | "" =
-			pp === "auto" ||
-			pp === "none" ||
-			pp === "merge_consecutive" ||
-			pp === "semi_strict" ||
-			pp === "strict" ||
-			pp === "single_user"
-				? pp
-				: "";
+		const obj: unknown = JSON.parse(rawJson);
+		if (!isObject(obj)) return { ...emptyPreset(), id, name, isDefault };
+		const { definitions } = readPromptLayout(obj);
 		return {
 			id,
 			name,
 			isDefault,
-			prompts,
+			prompts: definitions
+				.sort((a, b) => a.index - b.index)
+				.map(({ prompt }) => prompt),
 			sampling: {
 				temperature: numStr(obj.temperature),
 				topP: numStr(obj.top_p ?? obj.topP),
@@ -132,7 +168,7 @@ export function parsePresetJson(
 				thinkingBudgetTokens: numStr(
 					obj.thinking_budget_tokens ?? obj.thinkingBudgetTokens,
 				),
-				promptPostProcessing: postProcessing,
+				promptPostProcessing: readPostProcessing(obj.prompt_post_processing),
 				assistantPrefill:
 					typeof obj.assistant_prefill === "string"
 						? obj.assistant_prefill
@@ -147,45 +183,127 @@ export function parsePresetJson(
 	}
 }
 
+function writePrompts(out: RawObject, prompts: readonly PromptItem[]): void {
+	const { groups, group, order, positions, definitions } =
+		readPromptLayout(out);
+	if (prompts.length === 0 && definitions.length === 0) return;
+	const original = new Map(
+		definitions.map((def) => [def.prompt.identifier, def]),
+	);
+	const updated = new Map<string, RawObject>();
+	const entries: RawObject[] = [];
+	for (const prompt of prompts) {
+		const { identifier, enabled } = prompt;
+		const source = original.get(identifier);
+		const item: RawObject = source ? { ...source.item } : { ...prompt };
+		if (source) {
+			for (const key of ["name", "role", "content"] as const) {
+				if (prompt[key] !== source.prompt[key]) item[key] = prompt[key];
+			}
+			if (!group && enabled !== source.prompt.enabled) item.enabled = enabled;
+		}
+		updated.set(identifier, item);
+
+		if (!group) continue;
+		const current = positions.get(identifier)?.entry;
+		if (current) {
+			entries.push(
+				enabled === source?.prompt.enabled ? current : { ...current, enabled },
+			);
+		} else if (!source || enabled) {
+			entries.push({ identifier, enabled });
+		}
+	}
+
+	if (!group) {
+		out.prompts = [...updated.values()];
+		return;
+	}
+
+	// 定义数组与生效顺序互相独立，拖动只改变选中组，保留没有定义的历史标记。
+	out.prompts = [
+		...definitions.flatMap(
+			({ prompt }) => updated.get(prompt.identifier) ?? [],
+		),
+		...prompts.filter((p) => !original.has(p.identifier)),
+	];
+	let cursor = 0;
+	const nextOrder: unknown[] = [];
+	for (const [index, entry] of order.entries()) {
+		if (
+			!isObject(entry) ||
+			typeof entry.identifier !== "string" ||
+			!original.has(entry.identifier)
+		) {
+			nextOrder.push(entry);
+		} else if (updated.has(entry.identifier)) {
+			if (positions.get(entry.identifier)?.index === index) {
+				nextOrder.push(entries[cursor]);
+				cursor += 1;
+			} else {
+				nextOrder.push(entry);
+			}
+		}
+	}
+	nextOrder.push(...entries.slice(cursor));
+	out.prompt_order = groups.map((item) =>
+		item === group ? { ...group, order: nextOrder } : item,
+	);
+}
+
 export function serializePresetJson(draft: PresetDraft): string {
-	const out: Record<string, unknown> = { ...draft.rawExtra, name: draft.name };
-	const setNum = (key: string, val: string) => {
+	const out: RawObject = { ...draft.rawExtra, name: draft.name };
+	const setNum = (key: string, val: string, alias?: string) => {
 		const trimmed = val.trim();
+		const previous = out[key] ?? (alias ? out[alias] : undefined);
+		if (trimmed === numStr(previous)) return;
 		if (!trimmed) {
 			out[key] = undefined;
+			if (alias) out[alias] = undefined;
 			return;
 		}
 		const n = Number(trimmed);
-		if (Number.isFinite(n)) out[key] = n;
+		if (!Number.isFinite(n)) return;
+		out[key] = n;
+		if (alias && alias in out) out[alias] = n;
 	};
 	setNum("temperature", draft.sampling.temperature);
-	setNum("top_p", draft.sampling.topP);
-	setNum("top_k", draft.sampling.topK);
-	setNum("min_p", draft.sampling.minP);
-	setNum("frequency_penalty", draft.sampling.frequencyPenalty);
-	setNum("presence_penalty", draft.sampling.presencePenalty);
-	setNum("repetition_penalty", draft.sampling.repetitionPenalty);
-	setNum("openai_max_tokens", draft.sampling.maxTokens);
-	setNum("thinking_budget_tokens", draft.sampling.thinkingBudgetTokens);
-	out.prompt_post_processing = draft.sampling.promptPostProcessing || undefined;
-	out.assistant_prefill = draft.sampling.assistantPrefill || undefined;
-	out.prompts = draft.prompts.map((p) => ({
-		identifier: p.identifier,
-		name: p.name,
-		role: p.role,
-		content: p.content,
-		enabled: p.enabled,
-		...(p.marker ? { marker: true } : {}),
-	}));
-	out.prompt_order = [
-		{
-			character_id: 100001,
-			order: draft.prompts.map((p) => ({
-				identifier: p.identifier,
-				enabled: p.enabled,
-			})),
-		},
-	];
+	setNum("top_p", draft.sampling.topP, "topP");
+	setNum("top_k", draft.sampling.topK, "topK");
+	setNum("min_p", draft.sampling.minP, "minP");
+	setNum(
+		"frequency_penalty",
+		draft.sampling.frequencyPenalty,
+		"frequencyPenalty",
+	);
+	setNum("presence_penalty", draft.sampling.presencePenalty, "presencePenalty");
+	setNum(
+		"repetition_penalty",
+		draft.sampling.repetitionPenalty,
+		"repetitionPenalty",
+	);
+	setNum("openai_max_tokens", draft.sampling.maxTokens, "max_tokens");
+	setNum(
+		"thinking_budget_tokens",
+		draft.sampling.thinkingBudgetTokens,
+		"thinkingBudgetTokens",
+	);
+	if (
+		draft.sampling.promptPostProcessing !==
+		readPostProcessing(out.prompt_post_processing)
+	) {
+		out.prompt_post_processing =
+			draft.sampling.promptPostProcessing || undefined;
+	}
+	const prefill = out.assistant_prefill ?? out.assistantPrefill;
+	if (
+		draft.sampling.assistantPrefill !==
+		(typeof prefill === "string" ? prefill : "")
+	) {
+		out.assistant_prefill = draft.sampling.assistantPrefill || undefined;
+		if ("assistantPrefill" in out) out.assistantPrefill = out.assistant_prefill;
+	}
+	writePrompts(out, draft.prompts);
 	return JSON.stringify(out, null, 2);
 }
 

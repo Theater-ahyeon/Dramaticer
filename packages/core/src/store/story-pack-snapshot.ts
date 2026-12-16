@@ -2,6 +2,10 @@ import type Database from "better-sqlite3";
 import type { StoryPackSandboxStorageEntry } from "../domain/host-extensions.js";
 import type { SandboxStorageScope } from "../domain/sandbox.js";
 import type { Story } from "../timeline.js";
+import {
+	WRITING_PRESET_SOURCE_DIGEST_KV_KEY,
+	writingPresetJsonSourceDigest,
+} from "./revisions.js";
 import { type RawSqlRow, readStoryPackAssets } from "./story-pack-assets.js";
 
 export type { RawSqlRow };
@@ -113,52 +117,81 @@ function selectByStoryIfExists(
 	return selectByStory(db, table, storyId, orderBy);
 }
 
+function presetRawDigest(rawJson: unknown): string | null {
+	if (typeof rawJson !== "string") return null;
+	try {
+		return writingPresetJsonSourceDigest(rawJson);
+	} catch {
+		return null;
+	}
+}
+
 function readBoundWritingPreset(
 	db: Database.Database,
 	storyKv: readonly RawSqlRow[],
-): RawSqlRow | null {
-	if (!tableExists(db, "writing_presets")) return null;
+): {
+	readonly boundWritingPreset: RawSqlRow | null;
+	readonly stripLibraryId: boolean;
+} {
 	const libraryIdRow = storyKv.find(
 		(row) => row.key === "writing.preset_library_id",
 	);
-	if (typeof libraryIdRow?.value === "string") {
+	if (libraryIdRow === undefined) {
+		return { boundWritingPreset: null, stripLibraryId: false };
+	}
+	let libraryId: string | null = null;
+	if (typeof libraryIdRow.value === "string") {
 		try {
 			const parsed: unknown = JSON.parse(libraryIdRow.value);
 			if (typeof parsed === "string" && parsed.trim().length > 0) {
-				const found = db
-					.prepare("SELECT * FROM writing_presets WHERE id = ?")
-					.get(parsed.trim()) as RawSqlRow | undefined;
-				if (found !== undefined) return found;
+				libraryId = parsed.trim();
 			}
 		} catch {
-			// 忽略损坏 JSON，继续按名称回退匹配。
+			libraryId = null;
 		}
 	}
-	const presetRow = storyKv.find((row) => row.key === "writing.preset");
-	if (typeof presetRow?.value === "string") {
+	if (libraryId === null) {
+		return { boundWritingPreset: null, stripLibraryId: true };
+	}
+	if (!tableExists(db, "writing_presets")) {
+		return { boundWritingPreset: null, stripLibraryId: true };
+	}
+	const found = db
+		.prepare("SELECT * FROM writing_presets WHERE id = ?")
+		.get(libraryId) as RawSqlRow | undefined;
+	const hasSummary = storyKv.some((row) => row.key === "writing.preset");
+	const digestRow = storyKv.find(
+		(row) => row.key === WRITING_PRESET_SOURCE_DIGEST_KV_KEY,
+	);
+	let sourceDigest: string | null = null;
+	if (typeof digestRow?.value === "string") {
 		try {
-			const parsed: unknown = JSON.parse(presetRow.value);
-			if (
-				typeof parsed === "object" &&
-				parsed !== null &&
-				!Array.isArray(parsed) &&
-				typeof (parsed as { readonly name?: unknown }).name === "string"
-			) {
-				const name = (parsed as { readonly name: string }).name.trim();
-				if (name.length > 0) {
-					const found = db
-						.prepare(
-							"SELECT * FROM writing_presets WHERE name = ? ORDER BY updated_at DESC LIMIT 1",
-						)
-						.get(name) as RawSqlRow | undefined;
-					if (found !== undefined) return found;
-				}
+			const parsed: unknown = JSON.parse(digestRow.value);
+			if (typeof parsed === "string" && parsed.length > 0) {
+				sourceDigest = parsed;
 			}
 		} catch {
-			// 忽略损坏 JSON。
+			sourceDigest = null;
 		}
 	}
-	return null;
+	if (sourceDigest !== null) {
+		if (found === undefined) {
+			return { boundWritingPreset: null, stripLibraryId: true };
+		}
+		const libraryDigest = presetRawDigest(found.raw_json);
+		if (libraryDigest !== null && libraryDigest === sourceDigest) {
+			return { boundWritingPreset: found, stripLibraryId: false };
+		}
+		return { boundWritingPreset: null, stripLibraryId: true };
+	}
+	// 故事已有生效预设摘要却没有原件指纹时不能拿同名库预设顶替。
+	if (hasSummary) {
+		return { boundWritingPreset: null, stripLibraryId: true };
+	}
+	if (found !== undefined) {
+		return { boundWritingPreset: found, stripLibraryId: false };
+	}
+	return { boundWritingPreset: null, stripLibraryId: true };
 }
 
 /** 按拓扑顺序（父节点永远先于子节点）排列故事节点。 */
@@ -306,13 +339,19 @@ export function readStoryPackDbSnapshot(
 			)
 		: [];
 
-	const storyKv = selectByStory(db, "story_kv", storyId, "key ASC");
+	const rawStoryKv = selectByStory(db, "story_kv", storyId, "key ASC");
 	const pluginInstallations = tableExists(db, "plugin_installations")
 		? (db
 				.prepare("SELECT * FROM plugin_installations ORDER BY name ASC")
 				.all() as RawSqlRow[])
 		: [];
-	const boundWritingPreset = readBoundWritingPreset(db, storyKv);
+	const { boundWritingPreset, stripLibraryId } = readBoundWritingPreset(
+		db,
+		rawStoryKv,
+	);
+	const storyKv = stripLibraryId
+		? rawStoryKv.filter((row) => row.key !== "writing.preset_library_id")
+		: rawStoryKv;
 
 	return {
 		schemaVersion,

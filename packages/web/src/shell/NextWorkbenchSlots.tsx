@@ -391,6 +391,7 @@ export const NextWorkbenchLoreTab = memo(function NextWorkbenchLoreTab(
 							await api.applyStoryPreset(storyId, {
 								preset: d.rawJson,
 								name: d.name,
+								presetLibraryId: selectedPresetId,
 							});
 							const nextSettings = await api.getSettings(storyId);
 							onSettingsUpdated?.(nextSettings);

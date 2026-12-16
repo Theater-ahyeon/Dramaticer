@@ -190,6 +190,7 @@ export const NextTopbarCapsule = memo(function NextTopbarCapsule({
 			await api.applyStoryPreset(storyId, {
 				preset: detail.rawJson,
 				name: detail.name,
+				presetLibraryId: selectedPresetId,
 			});
 			const refreshed = await api.getSettings(storyId);
 			onSettingsUpdated?.(refreshed);

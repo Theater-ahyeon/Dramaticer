@@ -19,6 +19,7 @@ import {
 	saveStoryGreetings,
 	scanSandboxDomains,
 	storyCardVersion,
+	writingPresetJsonSourceDigest,
 } from "@dramaticer/core";
 import type {
 	ImportWritingPresetResult,
@@ -28,7 +29,7 @@ import type {
 	StoryCardView,
 	StoryFeatureStatsView,
 } from "@dramaticer/protocol";
-import { sendJson } from "./http.js";
+import { HttpError, sendJson } from "./http.js";
 
 function parsePresetCompatReport(
 	raw: JsonValue | null,
@@ -408,11 +409,54 @@ export async function handleCardRoute(
 		const body = await readObjectBody(req, options.maxJsonBodyBytes);
 		if (typeof body.preset !== "string")
 			throw fieldError("preset", "必须提供预设文件的内容");
+		const rawLibraryId = body.presetLibraryId;
+		if (
+			rawLibraryId !== undefined &&
+			rawLibraryId !== null &&
+			typeof rawLibraryId !== "string"
+		) {
+			throw fieldError(
+				"presetLibraryId",
+				"presetLibraryId 必须是字符串或 null",
+			);
+		}
+		let libraryId: string | null = null;
+		if (typeof rawLibraryId === "string") {
+			const trimmed = rawLibraryId.trim();
+			if (trimmed.length === 0) {
+				throw fieldError("presetLibraryId", "presetLibraryId 必须是非空字符串");
+			}
+			const record = store.getWritingPreset(trimmed);
+			if (record === null) {
+				throw new HttpError(404, "not_found", `预设不存在：${trimmed}`);
+			}
+			let submittedDigest: string;
+			try {
+				submittedDigest = writingPresetJsonSourceDigest(body.preset, "preset");
+			} catch (error) {
+				throw fieldError(
+					"preset",
+					error instanceof Error ? error.message : String(error),
+				);
+			}
+			if (
+				submittedDigest !==
+				writingPresetJsonSourceDigest(record.rawJson, "presetLibraryId")
+			) {
+				throw fieldError("presetLibraryId", "提交的预设原件与所选库预设不一致");
+			}
+			libraryId = trimmed;
+		}
 		try {
 			const imported = presetCodec.importPreset(store, storyId, {
 				preset: body.preset,
 				...(typeof body.name === "string" ? { name: body.name } : {}),
 			});
+			if (libraryId !== null) {
+				store.setStoryValue(storyId, "writing.preset_library_id", libraryId);
+			} else if (rawLibraryId === null) {
+				store.setStoryValue(storyId, "writing.preset_library_id", null);
+			}
 			const view: ImportWritingPresetResult = {
 				...imported.view,
 				report: imported.report,
