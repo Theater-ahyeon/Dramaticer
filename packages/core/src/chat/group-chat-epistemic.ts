@@ -4,7 +4,7 @@ import type {
 } from "../domain/assets.js";
 import type { CompiledPromptMessage } from "../domain/compiled-turn.js";
 import { readEffectiveEdits } from "../edits/index.js";
-import { type Entity, normalizeEntityName } from "../entity.js";
+import type { Entity } from "../entity.js";
 import { isJsonObject } from "../json.js";
 import {
 	type MemorySecret,
@@ -13,6 +13,7 @@ import {
 	readAllPathEvents,
 	readMemorySecrets,
 } from "../memory/epistemic.js";
+import type { EntityReferenceIndex } from "../store/repos/entities.js";
 import type { StoryStore } from "../store/story-store.js";
 import type { TimelineNode } from "../timeline.js";
 
@@ -58,11 +59,6 @@ export interface GroupChatSpeakerContext {
 	readonly derivedHistory: readonly GroupChatDerivedHistoryEntry[];
 }
 
-export interface EntityIdentityIndex {
-	readonly byId: ReadonlyMap<string, Entity>;
-	readonly byNormalizedName: ReadonlyMap<string, string>;
-}
-
 /** 为群聊单角色生成独立前缀缓存键，保障各角色独立命中前缀缓存。 */
 export function buildGroupChatPromptCacheKey(
 	storyId: string,
@@ -90,42 +86,14 @@ export function recordGroupChatSpeakerMetadata(
 export function buildEntityIdentityIndex(
 	store: StoryStore,
 	storyId: string,
-): EntityIdentityIndex {
-	const entities = store.listEntities(storyId);
-	const byId = new Map<string, Entity>();
-	const byNormalizedName = new Map<string, string>();
-	for (const entity of entities) {
-		byId.set(entity.id, entity);
-		const normName = normalizeEntityName(entity.name);
-		if (normName.length > 0 && !byNormalizedName.has(normName)) {
-			byNormalizedName.set(normName, entity.id);
-		}
-		for (const alias of entity.aliases) {
-			const normAlias = normalizeEntityName(alias);
-			if (normAlias.length > 0 && !byNormalizedName.has(normAlias)) {
-				byNormalizedName.set(normAlias, entity.id);
-			}
-		}
-	}
-	return { byId, byNormalizedName };
-}
-
-function resolveRefToEntityId(
-	ref: string,
-	index: EntityIdentityIndex,
-): string | null {
-	const trimmed = ref.trim();
-	if (trimmed.length === 0) return null;
-	if (index.byId.has(trimmed)) return trimmed;
-	const norm = normalizeEntityName(trimmed);
-	if (norm.length === 0) return null;
-	return index.byNormalizedName.get(norm) ?? null;
+): EntityReferenceIndex {
+	return store.readEntityReferenceIndex(storyId);
 }
 
 export function resolveCastMembers(
 	store: StoryStore,
 	storyId: string,
-	index: EntityIdentityIndex,
+	index: EntityReferenceIndex,
 ): ResolvedCastMember[] {
 	return store.listStoryCastMembers(storyId).map((member) => {
 		const profile = store.getCharacterProfile(member.profileId);
@@ -146,7 +114,7 @@ export function resolveCastMembers(
 
 function resolveKnowerRefs(
 	rawKnowers: readonly string[],
-	index: EntityIdentityIndex,
+	index: EntityReferenceIndex,
 ): {
 	readonly knowerEntityIds: readonly string[];
 	readonly knowerNames: readonly string[];
@@ -155,7 +123,7 @@ function resolveKnowerRefs(
 	const fallbackNames: string[] = [];
 	for (const item of rawKnowers) {
 		if (item === "*") continue;
-		const resolvedId = resolveRefToEntityId(item, index);
+		const resolvedId = index.resolve(item)?.id ?? null;
 		if (resolvedId !== null) ids.add(resolvedId);
 		else if (item.trim().length > 0) fallbackNames.push(item.trim());
 	}
@@ -173,17 +141,22 @@ function collectRestrictedEventsByNode(
 	store: StoryStore,
 	storyId: string,
 	anchorNodeId: string | null,
-	index: EntityIdentityIndex,
+	index: EntityReferenceIndex,
 ): ReadonlyMap<
 	string,
 	{
 		readonly knowerEntityIds: ReadonlySet<string>;
 		readonly hasPublic: boolean;
+		readonly hasRestricted: boolean;
 	}
 > {
 	const restrictedEventsByNode = new Map<
 		string,
-		{ knowerEntityIds: Set<string>; hasPublic: boolean }
+		{
+			knowerEntityIds: Set<string>;
+			hasPublic: boolean;
+			hasRestricted: boolean;
+		}
 	>();
 	if (anchorNodeId === null) return restrictedEventsByNode;
 	const edits = readEffectiveEdits(store, storyId, anchorNodeId, "secret");
@@ -191,6 +164,7 @@ function collectRestrictedEventsByNode(
 		const entry = restrictedEventsByNode.get(ev.sourceNodeId) ?? {
 			knowerEntityIds: new Set<string>(),
 			hasPublic: false,
+			hasRestricted: false,
 		};
 		restrictedEventsByNode.set(ev.sourceNodeId, entry);
 		const edit = edits.get(ev.id);
@@ -199,6 +173,7 @@ function collectRestrictedEventsByNode(
 			entry.hasPublic = true;
 			continue;
 		}
+		entry.hasRestricted = true;
 		const ov = isJsonObject(edit?.value) ? edit.value : null;
 		const rawKnowers = Array.isArray(ov?.knowers)
 			? (ov.knowers.filter(
@@ -207,7 +182,7 @@ function collectRestrictedEventsByNode(
 			: [...ev.knowers, ...ev.participants];
 		for (const item of rawKnowers) {
 			if (item === "*") continue;
-			const resolvedId = resolveRefToEntityId(item, index);
+			const resolvedId = index.resolve(item)?.id ?? null;
 			if (resolvedId !== null) entry.knowerEntityIds.add(resolvedId);
 		}
 	}
@@ -218,7 +193,7 @@ function collectEpistemicSecrets(
 	store: StoryStore,
 	storyId: string,
 	anchorNodeId: string | null,
-	index: EntityIdentityIndex,
+	index: EntityReferenceIndex,
 ): {
 	readonly secrets: readonly MemorySecret[];
 	readonly restrictedEventsByNode: ReadonlyMap<
@@ -226,6 +201,7 @@ function collectEpistemicSecrets(
 		{
 			readonly knowerEntityIds: ReadonlySet<string>;
 			readonly hasPublic: boolean;
+			readonly hasRestricted: boolean;
 		}
 	>;
 } {
@@ -253,7 +229,7 @@ export function buildGroupChatSpeakerContext(
 	speakerProfileId: string,
 	options: { readonly anchorNodeId?: string | null } = {},
 ): GroupChatSpeakerContext {
-	const index = buildEntityIdentityIndex(store, storyId);
+	const index = store.readEntityReferenceIndex(storyId);
 	const castList = resolveCastMembers(store, storyId, index);
 	const castByProfileId = new Map(
 		castList.map((item) => [item.member.profileId, item] as const),
@@ -303,7 +279,7 @@ export function buildGroupChatSpeakerContext(
 					secret.mistakenBeliefs,
 				)) {
 					if (typeof value !== "string" || value.trim().length === 0) continue;
-					if (resolveRefToEntityId(actorKey, index) === speaker.entityId) {
+					if ((index.resolve(actorKey)?.id ?? null) === speaker.entityId) {
 						belief = value.trim();
 					}
 				}
@@ -338,7 +314,7 @@ export function buildGroupChatSpeakerContext(
 			const isRestrictedPrivateFloor =
 				restriction !== undefined &&
 				!restriction.hasPublic &&
-				restriction.knowerEntityIds.size > 0 &&
+				restriction.hasRestricted &&
 				(speaker.entityId === null ||
 					!restriction.knowerEntityIds.has(speaker.entityId));
 

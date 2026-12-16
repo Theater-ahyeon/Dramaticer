@@ -66,11 +66,12 @@ export function saveKnowledgeEdit(
 	const existingEdit = readEffectiveEdits(store, storyId, nodeId, "secret").get(
 		secretId,
 	);
+	const identity = store.readEntityReferenceIndex(storyId);
 	let nextKnowers = [...current.knowers];
 	const nextBeliefs: Record<string, string> = { ...current.mistakenBeliefs };
-	const delBelief = (norm: string) => {
+	const delBelief = (actorRef: string) => {
 		for (const k of Object.keys(nextBeliefs)) {
-			if (normalizeEntityName(k) === norm) delete nextBeliefs[k];
+			if (identity.refersToSame(k, actorRef)) delete nextBeliefs[k];
 		}
 	};
 	if (body.knowers !== undefined) {
@@ -85,32 +86,35 @@ export function saveKnowledgeEdit(
 		for (const item of body.knowers as string[]) {
 			const clean = item.trim();
 			const norm = normalizeEntityName(clean);
-			if (norm && !seen.has(norm)) {
-				seen.add(norm);
-				nextKnowers.push(clean);
-				delBelief(norm);
+			if (!norm || seen.has(norm)) continue;
+			seen.add(norm);
+			if (
+				nextKnowers.some((existing) => identity.refersToSame(existing, clean))
+			) {
+				continue;
 			}
+			nextKnowers.push(clean);
+			delBelief(clean);
 		}
 	}
 	if (hasActorOp) {
-		const normWho = normalizeEntityName(rawWho);
 		if (body.knows === true) {
-			delBelief(normWho);
-			if (!nextKnowers.some((n) => normalizeEntityName(n) === normWho)) {
+			delBelief(rawWho);
+			if (!nextKnowers.some((n) => identity.refersToSame(n, rawWho))) {
 				nextKnowers.push(rawWho);
 			}
 		} else if (body.knows === false) {
 			nextKnowers = nextKnowers.filter(
-				(n) => normalizeEntityName(n) !== normWho,
+				(n) => !identity.refersToSame(n, rawWho),
 			);
 		}
 		if (body.belief !== undefined) {
-			delBelief(normWho);
+			delBelief(rawWho);
 			const cleanBelief =
 				typeof body.belief === "string" ? body.belief.trim() : "";
 			if (cleanBelief) {
 				nextKnowers = nextKnowers.filter(
-					(n) => normalizeEntityName(n) !== normWho,
+					(n) => !identity.refersToSame(n, rawWho),
 				);
 				nextBeliefs[rawWho] = cleanBelief;
 			}

@@ -1,4 +1,3 @@
-import { normalizeEntityName } from "../entity.js";
 import {
 	readKnowledgePositions,
 	splitKnowledgeKey,
@@ -105,22 +104,15 @@ export function readKnowledgeView(
 	const secrets = readMemorySecrets(store, storyId, anchor, {
 		allEvents: true,
 	});
-	const entityNameByNorm = new Map<string, string>();
-	for (const entity of store.listEntities(storyId)) {
-		const normalized = normalizeEntityName(entity.name);
-		if (normalized.length > 0 && !entityNameByNorm.has(normalized)) {
-			entityNameByNorm.set(normalized, entity.name);
-		}
-	}
+	const identity = store.readEntityReferenceIndex(storyId);
 	const cast = new Map<string, CastMember>();
 	const addCast = (rawName: string): string | null => {
-		const normalized = normalizeEntityName(rawName);
-		if (normalized.length === 0) return null;
-		const existing = cast.get(normalized);
-		if (existing !== undefined) return normalized;
-		const name = entityNameByNorm.get(normalized) ?? rawName.trim();
-		if (name.length > 0) cast.set(normalized, { who: name, lastFloorNo: null });
-		return normalized;
+		const actor = identity.resolveIdentity(rawName);
+		if (actor === null) return null;
+		const existing = cast.get(actor.key);
+		if (existing !== undefined) return actor.key;
+		cast.set(actor.key, { who: actor.name, lastFloorNo: null });
+		return actor.key;
 	};
 	const noteFloor = (rawName: string, floorNo: number | null): void => {
 		const normalized = addCast(rawName);
@@ -151,7 +143,9 @@ export function readKnowledgeView(
 		{ readonly nodeId: string | null; readonly floorNo: number | null }
 	>();
 	const selectedKey =
-		who === undefined || who === null ? null : normalizeEntityName(who);
+		who === undefined || who === null
+			? null
+			: (identity.resolveIdentity(who)?.key ?? null);
 	if (selectedKey !== null && cast.has(selectedKey)) {
 		const position = new Map(
 			[...floorOf].map(([id, floorNo]) => [id, floorNo - 1] as const),
@@ -161,7 +155,7 @@ export function readKnowledgeView(
 		);
 		for (const [key, at] of readKnowledgePositions(store, anchor, position)) {
 			const { who: rawWho, factId } = splitKnowledgeKey(key);
-			if (normalizeEntityName(rawWho) !== selectedKey) continue;
+			if (identity.resolveIdentity(rawWho)?.key !== selectedKey) continue;
 			learned.set(factId, {
 				nodeId: nodeAtPosition.get(at) ?? null,
 				floorNo: at + 1,
@@ -183,17 +177,21 @@ export function readKnowledgeView(
 		]),
 	);
 	for (const secret of secrets) {
-		const knowerNames = new Set(
-			secret.knowers.map((name) => normalizeEntityName(name)),
-		);
+		const knowerKeys = new Set<string>();
+		for (const name of secret.knowers) {
+			const identityKey = identity.resolveIdentity(name)?.key;
+			if (identityKey !== undefined) knowerKeys.add(identityKey);
+		}
 		const beliefs = new Map<string, string>();
 		for (const [name, belief] of Object.entries(secret.mistakenBeliefs)) {
-			const normalized = normalizeEntityName(name);
-			if (!beliefs.has(normalized)) beliefs.set(normalized, belief);
+			const identityKey = identity.resolveIdentity(name)?.key;
+			if (identityKey !== undefined && !beliefs.has(identityKey)) {
+				beliefs.set(identityKey, belief);
+			}
 		}
 		let selectedFact: KnowledgeFact | null = null;
 		for (const [normalized, count] of counts) {
-			if (knowerNames.has(normalized)) {
+			if (knowerKeys.has(normalized)) {
 				count.known += 1;
 				if (normalized === selectedExists) {
 					selectedFact ??= factOf(secret);
