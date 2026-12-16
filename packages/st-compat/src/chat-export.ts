@@ -21,6 +21,7 @@ import {
 	serializeChatJsonl,
 	writeChatJsonlFile,
 } from "./chat-jsonl.js";
+import { currentSwipeIndex } from "./node-id.js";
 import { readStAuthorNote } from "./st-content/author-note.js";
 
 export interface ExportChatHeader {
@@ -209,16 +210,16 @@ function buildMessage(store: StoryStore, input: BuildMessageInput): JsonObject {
 		Object.hasOwn(raw, "swipes") ||
 		Object.hasOwn(raw, "swipe_id")
 	) {
-		const sourceSwipes = Array.isArray(source?.raw.swipes)
-			? source.raw.swipes
-			: null;
-		const restoreSwipes = sourceSwipes !== null && source?.text === node.raw;
-		raw.swipes = siblings.map((sibling, index) => {
-			const sourceText = sourceSwipes?.[index];
-			return restoreSwipes && typeof sourceText === "string"
-				? sourceText
-				: sibling.raw;
-		});
+		// 只有原来选中的节点能恢复编辑前的候选正文。重试可能恰好与 mes 同文。
+		const originalText = source?.swipes[swipeId]?.text;
+		const restoreSelected =
+			source !== undefined &&
+			swipeId === currentSwipeIndex(source) &&
+			node.raw === source.text &&
+			originalText !== undefined;
+		raw.swipes = siblings.map((sibling) =>
+			restoreSelected && sibling.id === node.id ? originalText : sibling.raw,
+		);
 		raw.swipe_id = swipeId;
 	}
 	const sourceVariables = Array.isArray(source?.raw.variables)
@@ -288,24 +289,33 @@ function groupByParent(
 
 const SWIPE_NODE_ID = /:m\d+:s(\d+)$/;
 
-/**
- * 导入生成的兄弟楼层 id 带 swipe 下标，按它排序才能还原原来的 swipe 顺序；
- * 其他来源的兄弟楼层按创建顺序（listStoryNodes 的顺序）作为 swipe 顺序。
- */
+/** 旧库先写选中项。按同一条导入消息的原下标还原，之后的原生回复保持相对顺序。 */
 function sortSiblings(
 	siblings: readonly TimelineNode[],
 ): readonly TimelineNode[] {
-	const indexes: number[] = [];
+	if (siblings.length < 2) return siblings;
+	const imported = new Map<number, TimelineNode>();
+	const native: TimelineNode[] = [];
+	let group: string | undefined;
 	for (const sibling of siblings) {
 		const match = SWIPE_NODE_ID.exec(sibling.id);
-		if (!match) return siblings;
-		indexes.push(Number(match[1]));
+		if (!match) {
+			native.push(sibling);
+			continue;
+		}
+		const key = sibling.id.slice(0, -match[1].length);
+		const index = Number(match[1]);
+		group ??= key;
+		// 来源不唯一时无法比较不同消息的下标，保留原有次序。
+		if (key !== group || !Number.isSafeInteger(index) || imported.has(index))
+			return siblings;
+		imported.set(index, sibling);
 	}
-	if (new Set(indexes).size !== indexes.length) return siblings;
-	return siblings
-		.map((sibling, position) => ({ sibling, index: indexes[position] }))
-		.sort((left, right) => left.index - right.index)
-		.map((entry) => entry.sibling);
+	if (imported.size === 0) return siblings;
+	const ordered = [...imported.entries()].sort(
+		([left], [right]) => left - right,
+	);
+	return [...ordered.map(([, sibling]) => sibling), ...native];
 }
 
 interface StoredChatHeader {
