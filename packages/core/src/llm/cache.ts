@@ -61,6 +61,9 @@ export function requestCacheKey(
 	if (request.maxTokens !== undefined) {
 		body.max_tokens = request.maxTokens;
 	}
+	body.top_p = request.topP;
+	body.frequency_penalty = request.frequencyPenalty;
+	body.presence_penalty = request.presencePenalty;
 	if (request.reasoning !== undefined) {
 		body.reasoning_effort = request.reasoning;
 	}
@@ -165,6 +168,12 @@ function parseCachedResult(value: unknown): LlmResult | null {
 				: 1,
 		truncation: isTruncationReason(value.truncation) ? value.truncation : null,
 		continuation: null,
+		...(Array.isArray(value.droppedParams) &&
+		value.droppedParams.every(
+			(item): item is string => typeof item === "string",
+		)
+			? { droppedParams: value.droppedParams }
+			: {}),
 	};
 }
 

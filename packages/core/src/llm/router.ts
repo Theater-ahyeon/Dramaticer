@@ -270,6 +270,10 @@ export class LlmRouter implements LlmStreamingClient {
 			...(last.result.native === undefined
 				? {}
 				: { native: last.result.native }),
+			...("droppedParams" in last.result &&
+			Array.isArray(last.result.droppedParams)
+				? { droppedParams: last.result.droppedParams }
+				: {}),
 			cached: false,
 			attempts,
 			rounds,
@@ -348,6 +352,9 @@ export class LlmRouter implements LlmStreamingClient {
 					tools: input.request.tools,
 					temperature: input.request.temperature,
 					maxTokens: input.maxTokens,
+					topP: input.request.topP,
+					frequencyPenalty: input.request.frequencyPenalty,
+					presencePenalty: input.request.presencePenalty,
 					seed: input.request.seed,
 					reasoning: input.request.reasoning,
 					continuation: activeContinuation,

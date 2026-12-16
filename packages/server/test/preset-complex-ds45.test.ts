@@ -100,7 +100,7 @@ describe("复杂预设热切与真实采样透传（ds45）", () => {
 		expect(messagesContain(secondC, markerB)).toBe(false);
 	});
 
-	it("原始采样参数核对：temperature/maxTokens/reasoning_effort 生效，top_p 等未进入 writer 请求", async () => {
+	it("采样参数核对：top_p/频率/存在惩罚进入 writer 请求，其余不支持字段保持跳过与报告", async () => {
 		const { running, client } = await startRecordingServer();
 		const { origin } = running;
 		const storyId = await createStory(origin, "采样参数核对");
@@ -117,12 +117,9 @@ describe("复杂预设热切与真实采样透传（ds45）", () => {
 		const report = await readPresetReport(origin, storyId);
 		const conflicts = report.report?.conflicts ?? [];
 		for (const conflict of [
-			"sampling:top_p=0.6",
 			"sampling:top_k=40",
 			"sampling:top_a=0.5",
 			"sampling:min_p=0.05",
-			"sampling:frequency_penalty=0.2",
-			"sampling:presence_penalty=0.3",
 			"sampling:repetition_penalty=1.1",
 			"sampling:seed=0",
 			"sampling:n=1",
@@ -130,6 +127,21 @@ describe("复杂预设热切与真实采样透传（ds45）", () => {
 		]) {
 			expect(conflicts.some((item) => item.includes(conflict))).toBe(true);
 		}
+		expect(
+			conflicts.some((item) => item.includes("thinking_budget_tokens")),
+		).toBe(true);
+		expect(
+			conflicts.some((item) => item.includes("prompt_post_processing")),
+		).toBe(true);
+		expect(conflicts.some((item) => item.includes("sampling:top_p"))).toBe(
+			false,
+		);
+		expect(
+			conflicts.some((item) => item.includes("sampling:frequency_penalty")),
+		).toBe(false);
+		expect(
+			conflicts.some((item) => item.includes("sampling:presence_penalty")),
+		).toBe(false);
 		expect(
 			conflicts.some((item) => item.includes("sampling:temperature")),
 		).toBe(false);
@@ -155,12 +167,12 @@ describe("复杂预设热切与真实采样透传（ds45）", () => {
 		expect(writer.temperature).toBe(0);
 		expect(writer.maxTokens).toBe(1024);
 		expect(writer.reasoning).toBe("low");
-		expect(writer.topP).toBeUndefined();
+		expect(writer.topP).toBe(0.6);
+		expect(writer.frequencyPenalty).toBe(0.2);
+		expect(writer.presencePenalty).toBe(0.3);
 		expect(writer.topK).toBeUndefined();
 		expect(writer.topA).toBeUndefined();
 		expect(writer.minP).toBeUndefined();
-		expect(writer.frequencyPenalty).toBeUndefined();
-		expect(writer.presencePenalty).toBeUndefined();
 		expect(writer.repetitionPenalty).toBeUndefined();
 		expect(writer.seed).toBeUndefined();
 		expect(writer.thinkingBudgetTokens).toBeUndefined();

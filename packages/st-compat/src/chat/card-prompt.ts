@@ -1,16 +1,21 @@
-import type {
-	LlmCallOptions,
-	LlmClient,
-	LlmRequest,
-	LlmStream,
-	LlmStreamingClient,
-	StoryStore,
+import {
+	type LlmCallOptions,
+	type LlmClient,
+	type LlmRequest,
+	type LlmStream,
+	type LlmStreamingClient,
+	type StoryStore,
+	isJsonObject,
 } from "@dramaticer/core";
 import type { StCharacterCard } from "../character-card.js";
+import { resolveStPresetSampling } from "../preset.js";
 import { createStMacroEngine } from "../st-content/macros.js";
 import { parseStRegexScript } from "../st-content/regex.js";
 import { applyCardPromptRegexesToMessages } from "../subplugins/card-prompt-regex.js";
-import { readArchivedCardRegexScripts } from "../subplugins/importer.js";
+import {
+	ST_PRESET_RAW_KV_KEY,
+	readArchivedCardRegexScripts,
+} from "../subplugins/importer.js";
 import { createStStoryMacroRuntime } from "../subplugins/story-macros.js";
 
 /** 角色卡描述是提示词投影；导入与直接装配都先应用卡正则，避免后台路径绕过发送阶段。 */
@@ -81,6 +86,39 @@ function rewriteCardPromptRequest(
 	return messages === request.messages ? request : { ...request, messages };
 }
 
+function applyPresetSamplingToRequest(
+	request: LlmRequest,
+	store: StoryStore,
+	storyId: string,
+): LlmRequest {
+	const rawPreset = store.getStoryValue(storyId, ST_PRESET_RAW_KV_KEY);
+	if (!isJsonObject(rawPreset)) return request;
+	const sampling = resolveStPresetSampling(rawPreset);
+	const topP =
+		request.topP === undefined ? (sampling.topP ?? request.topP) : request.topP;
+	const frequencyPenalty =
+		request.frequencyPenalty === undefined
+			? (sampling.frequencyPenalty ?? request.frequencyPenalty)
+			: request.frequencyPenalty;
+	const presencePenalty =
+		request.presencePenalty === undefined
+			? (sampling.presencePenalty ?? request.presencePenalty)
+			: request.presencePenalty;
+	if (
+		topP === request.topP &&
+		frequencyPenalty === request.frequencyPenalty &&
+		presencePenalty === request.presencePenalty
+	) {
+		return request;
+	}
+	return {
+		...request,
+		...(topP === undefined ? {} : { topP }),
+		...(frequencyPenalty === undefined ? {} : { frequencyPenalty }),
+		...(presencePenalty === undefined ? {} : { presencePenalty }),
+	};
+}
+
 /** 主回合与后台任务在故事客户端出口统一应用卡正则。 */
 export function createCardPromptRegexClient(
 	client: LlmClient,
@@ -106,13 +144,21 @@ export function createCardPromptRegexStreamingClient(
 	return {
 		complete(request, options) {
 			return client.complete(
-				rewriteCardPromptRequest(request, store, storyId),
+				applyPresetSamplingToRequest(
+					rewriteCardPromptRequest(request, store, storyId),
+					store,
+					storyId,
+				),
 				options,
 			);
 		},
 		stream(request: LlmRequest, options?: LlmCallOptions): LlmStream {
 			return client.stream(
-				rewriteCardPromptRequest(request, store, storyId),
+				applyPresetSamplingToRequest(
+					rewriteCardPromptRequest(request, store, storyId),
+					store,
+					storyId,
+				),
 				options,
 			);
 		},

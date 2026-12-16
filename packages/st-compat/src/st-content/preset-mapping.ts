@@ -18,6 +18,7 @@ import { optionalString, readBoolean } from "../field-readers.js";
 import {
 	type StPreset,
 	type StPresetPrompt,
+	resolveStPresetSampling,
 	selectStPromptOrderGroup,
 } from "../preset.js";
 import type { StAuthorNote, StAuthorNotePlacement } from "./author-note.js";
@@ -81,6 +82,9 @@ export interface StPresetSamplingMapping {
 	readonly temperature: number | null;
 	readonly maxTokens: number | null;
 	readonly reasoning: LlmReasoningLevel | null;
+	readonly topP: number | null;
+	readonly frequencyPenalty: number | null;
+	readonly presencePenalty: number | null;
 	/** 原生请求与故事设置表达不了的采样字段。 */
 	readonly unsupported: readonly string[];
 }
@@ -882,24 +886,8 @@ export function mapSampling(
 	preset: StPreset,
 	issues: StPresetMappingIssue[],
 ): StPresetSamplingMapping {
-	const unsupported: string[] = [];
-	const fields: readonly (readonly [string, number | null])[] = [
-		["top_p", preset.topP],
-		["top_k", preset.topK],
-		["top_a", preset.topA],
-		["min_p", preset.minP],
-		["frequency_penalty", preset.frequencyPenalty],
-		["presence_penalty", preset.presencePenalty],
-		["repetition_penalty", preset.repetitionPenalty],
-		["seed", preset.seed],
-		["n", preset.n],
-		["openai_max_context", preset.contextSize],
-	];
-	for (const [name, value] of fields) {
-		if (value === null) continue;
-		unsupported.push(name);
-		issues.push({ code: `sampling:${name}`, detail: String(value) });
-	}
+	const resolved = resolveStPresetSampling(preset.raw, issues);
+	const unsupported = [...resolved.unsupported];
 	let reasoning: LlmReasoningLevel | null = null;
 	if (
 		preset.reasoningEffort !== null &&
@@ -919,6 +907,9 @@ export function mapSampling(
 		temperature: preset.temperature,
 		maxTokens: preset.maxTokens,
 		reasoning,
+		topP: resolved.topP,
+		frequencyPenalty: resolved.frequencyPenalty,
+		presencePenalty: resolved.presencePenalty,
 		unsupported,
 	};
 }
