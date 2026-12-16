@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { type Page, expect, test } from "@playwright/test";
+import { NEXT_TESTIDS } from "../src/lib/testids";
 import {
 	expectNoHorizontalOverflow,
 	login,
@@ -8,6 +9,8 @@ import {
 	totalNodeCount,
 } from "./helpers";
 
+// 旧 v4 的 `.rail`/`.subtabs`/`#dock`/`#script` 在现壳里不存在；本版按现壳真实表面断言：
+// 命令面板 `paletteDialog`、工作台各签、楼层重写与台账编辑、正文版式与移动端底栏。
 const CARD = {
 	spec: "chara_card_v2",
 	spec_version: "2.0",
@@ -30,21 +33,31 @@ const CARD = {
 	},
 };
 
-async function createStory(page: Page, storyId: string): Promise<void> {
+async function createStoryWithCard(page: Page): Promise<string> {
+	const storyId = `e2e-polish-${randomUUID()}`;
 	const created = await page.request.post("/api/stories", {
 		data: { id: storyId, title: `全流程 ${storyId}` },
 	});
 	expect(created.ok()).toBeTruthy();
+	const imported = await page.request.post(`/api/stories/${storyId}/import`, {
+		data: { card: { format: "json", data: JSON.stringify(CARD) } },
+	});
+	expect(imported.ok()).toBeTruthy();
+	return storyId;
 }
 
-async function palette(page: Page, text: string): Promise<void> {
-	await page.keyboard.press("Control+K");
-	const input = page.locator(".pal input");
+async function paletteRun(page: Page, text: string): Promise<void> {
+	await page.keyboard.press("Control+k");
+	const dialog = page.getByTestId(NEXT_TESTIDS.paletteDialog);
+	await expect(dialog).toBeVisible();
+	const input = page.getByTestId(NEXT_TESTIDS.paletteInput);
 	await expect(input).toBeFocused();
 	await input.fill(text);
-	await expect(page.locator(".pal li").first()).toContainText(text);
+	await expect(
+		page.locator(`[data-testid^="${NEXT_TESTIDS.paletteItemPrefix}"]`).first(),
+	).toContainText(text);
 	await page.keyboard.press("Enter");
-	await expect(page.locator(".pal")).toHaveCount(0);
+	await expect(dialog).toHaveCount(0);
 }
 
 test.describe("命令面板与手机全流程", () => {
@@ -52,70 +65,69 @@ test.describe("命令面板与手机全流程", () => {
 		await login(page);
 	});
 
-	test("Ctrl K 跳转与执行动作，窄屏完成导入、推进、重写与改记忆", async ({
-		page,
-	}) => {
-		const storyId = `e2e-polish-${randomUUID()}`;
-		await createStory(page, storyId);
+	test("Ctrl K 跳转与执行动作，导入、推进、重写与改记忆", async ({ page }) => {
+		const storyId = await createStoryWithCard(page);
+		await page.goto(`/stories/${storyId}/play`);
+		await expect(page.getByTestId(NEXT_TESTIDS.playView)).toBeVisible();
 
-		// 导入：在窄屏上选卡、提交，并看到卡片自身的数量统计。
-		await page.goto(`/stories/${storyId}/lore`);
-		await page.getByRole("button", { name: "导入", exact: true }).click();
-		const form = page.getByRole("region", { name: "导入" });
-		await form.getByLabel("角色卡文件").setInputFiles({
-			name: "lin-xue.json",
-			mimeType: "application/json",
-			buffer: Buffer.from(JSON.stringify(CARD), "utf8"),
-		});
-		await form.getByRole("button", { name: "导入", exact: true }).click();
-		await expect(form.locator(".import-result h2")).toHaveText("林雪");
-		await expectNoHorizontalOverflow(page);
+		// 导入卡片的设定副本在台账层读回。
+		const lore = (await (
+			await page.request.get(`/api/stories/${storyId}/lore-copy`)
+		).json()) as { entries: readonly { content: string }[] };
+		expect(
+			lore.entries.some((entry) => entry.content.includes("门厅的灯总是亮着")),
+		).toBe(true);
 
-		// 命令面板：先跳到剧情走向，再回到故事页。
-		await palette(page, "打开剧情走向");
-		await expect(page.locator('[data-view="direction"]')).toBeVisible();
-		await expect(page).toHaveURL(new RegExp(`/stories/${storyId}/outline$`));
-		await palette(page, "当前故事");
-		await expect(page.locator('[data-view="play"]')).toBeVisible();
-		await expect(page.locator(".cmp")).toBeVisible();
+		// 命令面板：先跳到工作台记忆签、再跳设定与写作签。
+		await paletteRun(page, "工作台：记忆");
+		await expect(
+			page.getByTestId(`${NEXT_TESTIDS.workbenchPanelPrefix}memory`),
+		).toBeVisible();
+		await paletteRun(page, "工作台：设定与写作");
+		await expect(
+			page.getByTestId(`${NEXT_TESTIDS.workbenchPanelPrefix}lore`),
+		).toBeVisible();
 
+		// 命令面板切回书架再返回故事。
+		await paletteRun(page, "前往书架");
+		await expect(page.getByTestId(NEXT_TESTIDS.shelfView)).toBeVisible();
+		await page.goto(`/stories/${storyId}/play`);
+		await expect(page.getByTestId(NEXT_TESTIDS.playView)).toBeVisible();
+
+		// 窄屏底栏贴底且不含横向溢出。
 		const viewport = page.viewportSize();
 		if (viewport !== null && viewport.width <= 760) {
-			const rail = page.locator(".rail");
-			await expect(rail.getByRole("link", { name: "故事" })).toBeVisible();
-			const box = await rail.boundingBox();
+			const nav = page.getByTestId(NEXT_TESTIDS.navBar);
+			await expect(nav).toBeVisible();
+			const box = await nav.boundingBox();
 			expect(box).not.toBeNull();
 			expect((box?.y ?? 0) + (box?.height ?? 0)).toBeGreaterThan(
 				viewport.height - 80,
 			);
 		}
 
-		// 命令面板执行动作：继续生成，正文与状态都落在这个故事上。
+		// 推进：继续生成 ▾ → 单段。
 		const beforePush = await pathNodeCount(page, storyId);
-		await palette(page, "继续生成");
+		await page.getByTestId(NEXT_TESTIDS.composerContinueBtn).click();
+		await page.getByRole("button", { name: "单段", exact: true }).click();
 		await expect
 			.poll(() => pathNodeCount(page, storyId), { timeout: 60_000 })
 			.toBeGreaterThan(beforePush);
-		await expect(
-			page.locator(".notes .fno").filter({ hasText: /^第 \d+ 楼$/ }),
-		).toHaveCount(1, { timeout: 60_000 });
-
-		// 手机输入台：写一句自己的行动并发送。
-		const beforeSay = await pathNodeCount(page, storyId);
-		await page.locator(".cmp textarea").fill("我推门进去，问门外的人是谁。");
-		await page.locator(".cmp").getByRole("button", { name: "发送" }).click();
-		await expect
-			.poll(() => pathNodeCount(page, storyId), { timeout: 60_000 })
-			.toBeGreaterThan(beforeSay);
-		await expectNoHorizontalOverflow(page);
+		await expect(page.getByTestId(NEXT_TESTIDS.composerStopBtn)).toHaveCount(
+			0,
+			{
+				timeout: 60_000,
+			},
+		);
 
 		// 重写：选中原因后才发出请求，旧楼层留在树里。
 		const beforeReroll = await totalNodeCount(page, storyId);
-		const rewrite = page.getByRole("button", { name: "重写", exact: true });
-		await expect(rewrite).toBeEnabled({ timeout: 60_000 });
-		await rewrite.click();
-		await expect(page.locator(".why")).toBeVisible();
-		await page.locator(".why .chip", { hasText: "太短" }).click();
+		await page.getByTestId(NEXT_TESTIDS.floorRerollBtn).click();
+		const option = page.getByTestId(
+			`${NEXT_TESTIDS.floorRerollOptionPrefix}too-short`,
+		);
+		await expect(option).toBeVisible();
+		await option.click();
 		await expect
 			.poll(() => readPreferenceCounts(storyId).get("swipe") ?? 0, {
 				timeout: 60_000,
@@ -125,154 +137,103 @@ test.describe("命令面板与手机全流程", () => {
 			.poll(() => totalNodeCount(page, storyId), { timeout: 60_000 })
 			.toBeGreaterThan(beforeReroll);
 
-		// 改记忆：这一轮记下的状态可以就地改，改完显示已锁定。
-		await page.goto(`/stories/${storyId}/memory?tab=state`);
-		const memory = page.locator('[data-view="memory"]');
-		const stateRow = memory
-			.locator(".tbl tbody tr")
-			.filter({ hasText: "状态" })
+		// 改记忆：台账里就地改一条，保存后显示已锁定。
+		await page.getByTestId(NEXT_TESTIDS.workbenchToggleBtn).click();
+		await page.getByTestId(`${NEXT_TESTIDS.workbenchTabPrefix}memory`).click();
+		await expect(page.getByTestId(NEXT_TESTIDS.ledgerPanel)).toBeVisible();
+		const firstRow = page
+			.locator(`[data-testid^="${NEXT_TESTIDS.ledgerRowPrefix}"]`)
 			.first();
-		await expect(stateRow).toBeVisible();
-		const cell = stateRow.locator("td").nth(2);
-		await cell.click();
-		await cell.fill("戒备");
-		await memory.locator("h1").click();
-		await expect(cell).toHaveText("戒备");
-		await expect(
-			stateRow.locator(".pill", { hasText: "已锁定" }),
-		).toBeVisible();
+		await expect(firstRow).toBeVisible();
+		await firstRow
+			.locator(`button[data-testid^="${NEXT_TESTIDS.ledgerEditBtnPrefix}"]`)
+			.click();
+		const input = page
+			.locator(`input[data-testid^="${NEXT_TESTIDS.ledgerEditInputPrefix}"]`)
+			.first();
+		await input.fill("戒备");
+		await input.press("Enter");
+		await expect(firstRow).toContainText("戒备");
+		await expect(firstRow).toContainText("已锁定");
 		await expectNoHorizontalOverflow(page);
 	});
 
-	test("P2 打磨：左对齐正文、停靠栏预算占比、结构化局面、空约束收起、悬停暂停撤销与 Esc 中断", async ({
+	test("正文版式、移动端底栏、导演签新增剧情线与检视器", async ({
 		page,
-	}) => {
+	}, info) => {
 		test.setTimeout(120_000);
-		const storyId = `e2e-p2-${randomUUID()}`;
-		await createStory(page, storyId);
-
-		// 导入卡并在故事页推一楼以生成上下文构成
-		await page.goto(`/stories/${storyId}/lore`);
-		await page.getByRole("button", { name: "导入", exact: true }).click();
-		const form = page.getByRole("region", { name: "导入" });
-		await form.getByLabel("角色卡文件").setInputFiles({
-			name: "lin-xue.json",
-			mimeType: "application/json",
-			buffer: Buffer.from(JSON.stringify(CARD), "utf8"),
-		});
-		await form.getByRole("button", { name: "导入", exact: true }).click();
-		await expect(form.locator(".import-result h2")).toHaveText("林雪");
-
+		const storyId = await createStoryWithCard(page);
 		await page.goto(`/stories/${storyId}/play`);
+		await expect(page.getByTestId(NEXT_TESTIDS.playView)).toBeVisible();
 		const before = await pathNodeCount(page, storyId);
-		await page.getByRole("button", { name: /^继续生成/ }).click();
+		await page.getByTestId(NEXT_TESTIDS.composerContinueBtn).click();
+		await page.getByRole("button", { name: "单段", exact: true }).click();
 		await expect
 			.poll(() => pathNodeCount(page, storyId), { timeout: 60_000 })
 			.toBeGreaterThan(before);
-		await expect(
-			page.locator(".notes .fno").filter({ hasText: /^第 \d+ 楼$/ }),
-		).toHaveCount(1, { timeout: 60_000 });
+		await expect(page.getByTestId(NEXT_TESTIDS.composerStopBtn)).toHaveCount(
+			0,
+			{
+				timeout: 60_000,
+			},
+		);
 
-		const viewport = page.viewportSize();
-		const isMobile = viewport !== null && viewport.width <= 760;
-
+		const isMobile = info.project.name === "mobile";
 		if (!isMobile) {
-			// 桌面正文居中（最大宽度 700px），无 text-indent: 2em 偏移
-			const prose = page.locator("#script .prose").first();
-			const sheet = page.locator("#sheet").first();
+			// 正文版心最大 700px、在内容区居中，首段没有 text-indent 偏移。
+			const prose = page.locator("main.next-prose-stage").first();
+			const main = page.locator(".next-main").first();
 			const proseBox = await prose.boundingBox();
-			const sheetBox = await sheet.boundingBox();
+			const mainBox = await main.boundingBox();
 			expect(proseBox).not.toBeNull();
-			expect(sheetBox).not.toBeNull();
+			expect(mainBox).not.toBeNull();
 			expect(proseBox?.width ?? 0).toBeLessThanOrEqual(701);
-			const leftMargin = (proseBox?.x ?? 0) - (sheetBox?.x ?? 0);
+			const leftMargin = (proseBox?.x ?? 0) - (mainBox?.x ?? 0);
 			const rightMargin =
-				(sheetBox?.x ?? 0) +
-				(sheetBox?.width ?? 0) -
+				(mainBox?.x ?? 0) +
+				(mainBox?.width ?? 0) -
 				((proseBox?.x ?? 0) + (proseBox?.width ?? 0));
 			expect(Math.abs(leftMargin - rightMargin)).toBeLessThanOrEqual(4);
-			const indent = await prose
-				.locator("p")
+			const indent = await page
+				.locator(".next-floor-body p")
 				.first()
 				.evaluate((el) => getComputedStyle(el).textIndent);
 			expect(indent).toBe("0px");
 		} else {
-			// P2-9：移动底栏文字 >= 11.5px 且含可见「工具」标签，零横向溢出
-			const navFont = await page
-				.locator(".rail a.nav")
+			const nav = page.getByTestId(NEXT_TESTIDS.navBar);
+			await expect(nav).toBeVisible();
+			const navFont = await nav
+				.locator("a")
 				.first()
 				.evaluate((el) => Number.parseFloat(getComputedStyle(el).fontSize));
 			expect(navFont).toBeGreaterThanOrEqual(11.5);
-			await expect(page.locator(".rail .toolsbtn")).toContainText("工具");
 			await expectNoHorizontalOverflow(page);
 		}
 
-		// P2-10 & P2-14 & P2-2：停靠栏导演空约束收起 + 上下文预算占比与分类百分比
-		if (isMobile) {
-			await page.locator(".dockbtn").click();
-			await expect(page.locator(".dockclose")).toContainText("收起");
-			await expect(
-				page.getByRole("button", { name: "收起停靠栏" }),
-			).toBeVisible();
-		}
-		const dock = page.locator("#dock");
-		await dock.getByRole("tab", { name: "导演" }).click();
-		const addConstraints = dock.getByRole("button", {
-			name: "＋ 添加剧情约束",
-		});
-		await expect(addConstraints).toBeVisible();
-		await expect(dock.locator('.dirrow[data-id^="premise:"]')).toHaveCount(0);
-		await addConstraints.click();
-		await expect(dock.locator('.dirrow[data-id^="premise:"]')).toHaveCount(3);
+		// 导演签：新增一条想发生的剧情线并落定。
+		await page.getByTestId(NEXT_TESTIDS.workbenchToggleBtn).click();
+		await page
+			.getByTestId(`${NEXT_TESTIDS.workbenchTabPrefix}director`)
+			.click();
+		await expect(
+			page.getByTestId(`${NEXT_TESTIDS.workbenchPanelPrefix}director`),
+		).toBeVisible();
+		await page
+			.getByTestId(NEXT_TESTIDS.wbDirectorAddWantInput)
+			.fill("让沈青交出青铜徽记");
+		await page.getByTestId(NEXT_TESTIDS.wbDirectorAddWantBtn).click();
+		await expect(
+			page.getByTestId(`${NEXT_TESTIDS.workbenchPanelPrefix}director`),
+		).toContainText("让沈青交出青铜徽记");
 
-		await dock.getByRole("tab", { name: "上下文" }).click();
-		await expect(dock.locator(".ctxhead-acts .num")).toContainText("字量");
-		await expect(dock.locator(".ctxhead-acts .num")).toContainText("%");
-		await expect(dock.locator(".ctxlegend")).toContainText("%");
-		await expect(dock).not.toContainText("token");
-
-		if (isMobile) {
-			await page.getByRole("button", { name: "收起停靠栏" }).click();
-			await expect(dock).toBeHidden();
-		}
-
-		// P2-13：生成中按 Escape 中断（无弹窗/抽屉打开时），且「停下」带 Esc 提示
-		await page.getByRole("button", { name: /^继续生成/ }).click();
-		const stopBtn = page.getByRole("button", { name: "停下" });
-		await expect(stopBtn).toBeVisible();
-		await expect(stopBtn).toHaveAttribute("aria-keyshortcuts", "Escape");
-		await page.keyboard.press("Escape");
-		await expect(stopBtn).toHaveCount(0, { timeout: 15_000 });
-
-		// P2-3 & P2-5 & P2-11：结构化此刻局面、移动端卡片式台账无横向溢出、悬停暂停撤销 toast 超过 6 秒
-		await page.goto(`/stories/${storyId}/memory?tab=state`);
-		const memory = page.locator('[data-view="memory"]');
-		const situationList = memory.locator(".situation .situation-list");
-		await expect(situationList).toBeVisible();
-		await expect(situationList).not.toContainText(/^- /m);
+		// 检视器签：能打开 CompiledTurnIR 与缓存分段。
+		await page
+			.getByTestId(`${NEXT_TESTIDS.workbenchTabPrefix}inspector`)
+			.click();
+		await expect(page.getByTestId(NEXT_TESTIDS.promptInspector)).toBeVisible();
+		await expect(page.getByTestId(NEXT_TESTIDS.promptInspector)).toContainText(
+			"缓存",
+		);
 		await expectNoHorizontalOverflow(page);
-
-		const stateRow = memory
-			.locator(".tbl tbody tr")
-			.filter({ hasText: "状态" })
-			.first();
-		const cell = stateRow.locator("td").nth(2);
-		await cell.click();
-		await cell.fill("戒备");
-		await memory.locator("h1").click();
-		const toast = page.locator(".toast");
-		await expect(toast).toBeVisible();
-		if (isMobile) {
-			await toast.getByRole("button", { name: "撤销" }).focus();
-			await page.waitForTimeout(6300);
-			await expect(toast).toBeVisible();
-			await memory.locator("h1").click();
-		} else {
-			await toast.hover();
-			await page.waitForTimeout(6300);
-			await expect(toast).toBeVisible();
-			await page.mouse.move(0, 0);
-		}
-		await expect(toast).toHaveCount(0, { timeout: 10_000 });
 	});
 });

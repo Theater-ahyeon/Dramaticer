@@ -1,14 +1,14 @@
 import { type Locator, type Page, expect, test } from "@playwright/test";
-import { createImportedStory, login } from "./helpers";
+import { NEXT_TESTIDS } from "../src/lib/testids";
+import { createImportedStory, login, pathNodeCount } from "./helpers";
 
-// 可访问性验收（ui-lite/06）：只用键盘走完主流程，每一步焦点都看得见；
-// 系统要求减少动效时，页面上没有在跑的动画。
-
-const committed = (page: Page) =>
-	page.locator(".notes .fno").filter({ hasText: /^第 \d+ 楼$/ });
+// 新壳的可访问性契约：键盘可达 / 焦点可见，减少动效时没有在跑的动画。
+// 旧 v4 的 `article.page .st p` 就地编辑、`.pal` 命令面板与 `nav` 里的「记忆」链接
+// 在新壳里不存在（`packages/web/src` 命中数为 0），对应表面换成了工作台记忆签的
+// 台账面板 `ledgerRowPrefix` 与 `paletteDialog`。
 
 /** 一直按 Tab，直到目标拿到焦点；顺便确认焦点有可见的标记（描边或光圈）。 */
-async function tabTo(page: Page, target: Locator, max = 150): Promise<void> {
+async function tabTo(page: Page, target: Locator, max = 200): Promise<void> {
 	for (let i = 0; i < max; i++) {
 		await page.keyboard.press("Tab");
 		const focused = await target
@@ -28,18 +28,6 @@ async function tabTo(page: Page, target: Locator, max = 150): Promise<void> {
 	throw new Error(`按了 ${max} 次 Tab 也没走到目标`);
 }
 
-async function storyWithFloor(
-	page: Page,
-): Promise<{ id: string; title: string }> {
-	const title = `键盘 ${Date.now()}`;
-	const id = await createImportedStory(page, title);
-	await page.goto(`/stories/${id}/play`);
-	// 导卡后第 1 楼是开场白。
-	await page.getByRole("button", { name: /^继续生成/ }).click();
-	await expect(committed(page)).toHaveCount(2, { timeout: 60_000 });
-	return { id, title };
-}
-
 test.describe("可访问性", () => {
 	test.beforeEach(async ({ page }) => {
 		await login(page);
@@ -50,59 +38,88 @@ test.describe("可访问性", () => {
 	}, info) => {
 		test.skip(info.project.name !== "desktop", "键盘流程只在桌面上验");
 		test.setTimeout(180_000);
-		const { id } = await storyWithFloor(page);
+		const id = await createImportedStory(page, `键盘 ${Date.now()}`);
 
-		// 书架：这个故事可能在「继续上次」，也可能在书架网格里（别的用例并行建的故事会更新），
-		// 按链接地址找它，回车进入。封面上的链接不进 Tab 顺序，排除掉。
+		// 书架：Tab 到故事的「继续」按钮并回车。完整 61 spec 组合里书架上已累积
+		// 一百多张故事卡（约 900 个可聚焦元素），所以 Tab 上限按整页规模给。
 		await page.goto("/");
 		await tabTo(
 			page,
-			page
-				.locator(`a[href="/stories/${id}/play"]:not([tabindex="-1"])`)
-				.first(),
+			page.getByTestId(`${NEXT_TESTIDS.shelfStoryOpenPrefix}${id}`),
+			1600,
 		);
 		await page.keyboard.press("Enter");
 		await expect(page).toHaveURL(new RegExp(`/stories/${id}/play`));
+		await expect(page.getByTestId(NEXT_TESTIDS.playView)).toBeVisible();
 
-		// 故事：推进一步。
-		await tabTo(page, page.getByRole("button", { name: /^继续生成/ }));
+		// 故事：键盘推进一轮（继续生成 ▾ → 单段）。
+		const before = await pathNodeCount(page, id);
+		await tabTo(page, page.getByTestId(NEXT_TESTIDS.composerContinueBtn));
 		await page.keyboard.press("Enter");
-		await expect(committed(page)).toHaveCount(3, { timeout: 60_000 });
+		const single = page.getByRole("button", { name: "单段", exact: true });
+		await expect(single).toBeVisible();
+		await tabTo(page, single);
+		await page.keyboard.press("Enter");
+		await expect
+			.poll(() => pathNodeCount(page, id), { timeout: 60_000 })
+			.toBeGreaterThan(before);
+		await expect(page.getByTestId(NEXT_TESTIDS.composerStopBtn)).toHaveCount(
+			0,
+			{
+				timeout: 60_000,
+			},
+		);
 
-		// 重写：选一个原因。
-		await tabTo(page, page.getByRole("button", { name: "重写", exact: true }));
+		// 重写：键盘展开原因菜单并选「太短」。
+		await tabTo(page, page.getByTestId(NEXT_TESTIDS.floorRerollBtn));
 		await page.keyboard.press("Enter");
-		await expect(page.locator(".why")).toBeVisible();
+		const option = page.getByTestId(
+			`${NEXT_TESTIDS.floorRerollOptionPrefix}too-short`,
+		);
+		await expect(option).toBeVisible();
 		const regenerated = page.waitForResponse(
 			(response) =>
 				response.request().method() === "POST" &&
 				response.url().endsWith("/regenerate"),
 		);
-		await tabTo(page, page.locator(".why .chip", { hasText: "太短" }));
+		await tabTo(page, option);
 		await page.keyboard.press("Enter");
 		expect((await regenerated).ok()).toBe(true);
 
-		// 记忆页：从导航进去，就地改一句并用回车提交。
-		await tabTo(page, page.getByRole("link", { name: /记忆/ }).first());
+		// 记忆：键盘打开工作台「记忆」签，在台账里就地改一句并回车保存。
+		await tabTo(page, page.getByTestId(NEXT_TESTIDS.workbenchToggleBtn));
 		await page.keyboard.press("Enter");
-		await expect(page.locator('[data-view="memory"]')).toBeVisible();
-		const line = page.locator("article.page .st p").first();
-		await expect(line).toBeVisible();
-		await tabTo(page, line);
+		const memoryTab = page.getByTestId(
+			`${NEXT_TESTIDS.workbenchTabPrefix}memory`,
+		);
+		await expect(memoryTab).toBeVisible();
+		await tabTo(page, memoryTab);
 		await page.keyboard.press("Enter");
-		await expect(line).toHaveAttribute("contenteditable", "true");
-		await page.keyboard.press("Control+A");
-		await page.keyboard.type("林雪守在门厅");
-		await page.keyboard.press("Enter");
-		await expect(line).toHaveText("林雪守在门厅");
 		await expect(
-			page
-				.locator("article.page .st")
-				.filter({ hasText: "林雪守在门厅" })
-				.locator(".pill", {
-					hasText: "你改的",
-				}),
+			page.getByTestId(`${NEXT_TESTIDS.workbenchPanelPrefix}memory`),
 		).toBeVisible();
+		await expect(page.getByTestId(NEXT_TESTIDS.ledgerPanel)).toBeVisible();
+
+		const editButton = page
+			.locator(
+				`[data-testid^="${NEXT_TESTIDS.ledgerRowPrefix}"] button[data-testid^="${NEXT_TESTIDS.ledgerEditBtnPrefix}"]`,
+			)
+			.first();
+		await expect(editButton).toBeVisible();
+		await tabTo(page, editButton);
+		await page.keyboard.press("Enter");
+		const input = page
+			.locator(`input[data-testid^="${NEXT_TESTIDS.ledgerEditInputPrefix}"]`)
+			.first();
+		await expect(input).toBeVisible();
+		await input.fill("戒备");
+		await page.keyboard.press("Enter");
+		await expect(
+			page.locator(`[data-testid^="${NEXT_TESTIDS.ledgerRowPrefix}"]`).first(),
+		).toContainText("戒备");
+		await expect(
+			page.locator(`[data-testid^="${NEXT_TESTIDS.ledgerRowPrefix}"]`).first(),
+		).toContainText("已锁定");
 	});
 
 	test("减少动效时没有在跑的动画", async ({ page }) => {
@@ -110,6 +127,7 @@ test.describe("可访问性", () => {
 		await page.emulateMedia({ reducedMotion: "reduce" });
 		const id = await createImportedStory(page, `动效 ${Date.now()}`);
 		await page.goto(`/stories/${id}/play`);
+		const before = await pathNodeCount(page, id);
 
 		const running = () =>
 			page.evaluate(
@@ -124,17 +142,29 @@ test.describe("可访问性", () => {
 			);
 
 		// 正在写的时候：光标、呼吸灯、按钮都不动。
-		await page.getByRole("button", { name: /^继续生成/ }).click();
-		await expect(page.getByRole("button", { name: "停下" })).toBeVisible();
+		await page.getByTestId(NEXT_TESTIDS.composerContinueBtn).click();
+		await page.getByRole("button", { name: "单段", exact: true }).click();
+		await expect(page.getByTestId(NEXT_TESTIDS.composerStopBtn)).toBeVisible();
 		expect(await running()).toBe(0);
-		await expect(committed(page)).toHaveCount(2, { timeout: 60_000 });
+		await expect
+			.poll(() => pathNodeCount(page, id), { timeout: 60_000 })
+			.toBeGreaterThan(before);
+		await expect(page.getByTestId(NEXT_TESTIDS.composerStopBtn)).toHaveCount(
+			0,
+			{
+				timeout: 60_000,
+			},
+		);
 
-		// 换页与打开命令面板也一样。
-		await page.getByRole("link", { name: /记忆/ }).first().click();
-		await expect(page.locator('[data-view="memory"]')).toBeVisible();
+		// 换页到工作台记忆签、打开命令面板也一样。
+		await page.getByTestId(NEXT_TESTIDS.workbenchToggleBtn).click();
+		await page.getByTestId(`${NEXT_TESTIDS.workbenchTabPrefix}memory`).click();
+		await expect(
+			page.getByTestId(`${NEXT_TESTIDS.workbenchPanelPrefix}memory`),
+		).toBeVisible();
 		expect(await running()).toBe(0);
 		await page.keyboard.press("Control+k");
-		await expect(page.locator(".pal")).toBeVisible();
+		await expect(page.getByTestId(NEXT_TESTIDS.paletteDialog)).toBeVisible();
 		expect(await running()).toBe(0);
 	});
 });

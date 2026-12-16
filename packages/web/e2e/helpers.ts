@@ -39,6 +39,38 @@ const CARD = {
 	},
 };
 
+/**
+ * 登录页拿不到「访问密码」输入框时收集可判定现场：URL、`/api/auth/methods`
+ * 的状态码与响应体、页面可见文本前 200 字。诊断自身有 5 秒上限，不覆盖原错误。
+ */
+async function describeLoginFormFailure(page: Page): Promise<string> {
+	const url = page.url();
+	let methods = "未取到";
+	try {
+		const res = await page.request.get("/api/auth/methods", {
+			timeout: 5_000,
+		});
+		methods = `${res.status()} ${(await res.text()).slice(0, 200)}`;
+	} catch (error) {
+		methods = `失败：${error instanceof Error ? error.message : String(error)}`;
+	}
+	let bodyText = "未取到";
+	try {
+		const visible = page.evaluate(() =>
+			(document.body?.innerText ?? "").trim().slice(0, 200),
+		);
+		bodyText = await Promise.race([
+			visible,
+			new Promise<string>((resolve) => {
+				setTimeout(() => resolve("读取超时"), 5_000);
+			}),
+		]);
+	} catch (error) {
+		bodyText = `失败：${error instanceof Error ? error.message : String(error)}`;
+	}
+	return `login 无法定位「访问密码」：url=${url}；/api/auth/methods=${methods}；页面文本=${JSON.stringify(bodyText)}`;
+}
+
 export async function login(
 	page: Page,
 	password: string = PASSWORD,
@@ -50,7 +82,13 @@ export async function login(
 		return;
 	}
 	await page.goto("/login");
-	await page.getByLabel("访问密码").fill(password);
+	try {
+		await page.getByLabel("访问密码").fill(password);
+	} catch (error) {
+		const detail = await describeLoginFormFailure(page);
+		const message = error instanceof Error ? error.message : String(error);
+		throw new Error(`${message}\n${detail}`, { cause: error });
+	}
 	await page.getByRole("button", { name: "登录" }).click();
 	await page.waitForURL("**/");
 }

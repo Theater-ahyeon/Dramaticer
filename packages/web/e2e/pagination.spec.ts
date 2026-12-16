@@ -26,18 +26,22 @@ test("故事页向上加载更早楼层，最早楼层可以看到", async ({ pa
 	await expect(page.getByText("楼层-1-user")).toHaveCount(0);
 
 	// 一直往上翻到头：每次分页结束后按钮要么恢复可点，要么随 hasMore=false 整块消失。
+	// 状态必须在页内一次读取：`count()` 与 `isEnabled()` 之间按钮可能正好卸载，而
+	// `locator.isEnabled()` 会等元素出现（自动等待），把「已消失」变成永久挂起。
 	for (let round = 0; round < 10; round += 1) {
 		if ((await older.count()) === 0) break;
 		await older.click();
 		await expect
 			.poll(
-				async () => {
-					if ((await older.count()) === 0) return "done";
-					return (await older.isEnabled()) ? "done" : "loading";
-				},
+				() =>
+					page.evaluate((testId) => {
+						const el = document.querySelector(`[data-testid="${testId}"]`);
+						if (el === null) return "gone";
+						return (el as HTMLButtonElement).disabled ? "loading" : "ready";
+					}, NEXT_TESTIDS.floorWindowLoadOlderBtn),
 				{ timeout: 20_000, intervals: [100, 200, 300] },
 			)
-			.toBe("done");
+			.not.toBe("loading");
 	}
 
 	// 最终状态：按钮消失、最早一楼在页面上。

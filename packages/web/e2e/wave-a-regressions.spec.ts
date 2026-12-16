@@ -182,15 +182,19 @@ test.describe("Wave A3 回归验证", () => {
 		);
 		await expect(olderBtn).toBeVisible();
 		// 每点一次等这一页落地：按钮要么恢复可点，要么随 hasMore=false 整块消失。
+		// 状态必须在页内一次读取：`count()` 与 `isEnabled()` 之间按钮可能正好卸载，而
+		// `locator.isEnabled()` 会等元素出现（自动等待），把「已消失」变成永久挂起。
 		for (let round = 0; round < 10; round += 1) {
 			if ((await olderBtn.count()) === 0) break;
 			await olderBtn.click();
 			await expect
 				.poll(
-					async () => {
-						if ((await olderBtn.count()) === 0) return "gone";
-						return (await olderBtn.isEnabled()) ? "ready" : "loading";
-					},
+					() =>
+						page.evaluate((testId) => {
+							const el = document.querySelector(`[data-testid="${testId}"]`);
+							if (el === null) return "gone";
+							return (el as HTMLButtonElement).disabled ? "loading" : "ready";
+						}, NEXT_TESTIDS.floorWindowLoadOlderBtn),
 					{ timeout: 20_000, intervals: [100, 200, 300] },
 				)
 				.not.toBe("loading");

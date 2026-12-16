@@ -780,6 +780,21 @@ html.kbd-open .next-nav {
 	animation: next-breathe 1.6s var(--ease) infinite;
 }
 
+@media (prefers-reduced-motion: reduce) {
+	.next-shell *,
+	.next-shell *::before,
+	.next-shell *::after {
+		animation-duration: 0.01ms !important;
+		animation-iteration-count: 1 !important;
+		transition-duration: 0.01ms !important;
+		scroll-behavior: auto !important;
+	}
+
+	.next-breathing-dot {
+		animation: none;
+	}
+}
+
 @keyframes next-breathe {
 	0%,
 	100% {

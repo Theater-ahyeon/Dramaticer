@@ -126,6 +126,30 @@ async function waitForImageQueued(
 	return latest as ImageView;
 }
 
+/**
+ * 等一条插图记录进入终态 done/failed。重绘与删除都要求记录不是 running，
+ * 但 pending 同样「不是 running」；只等「离开 running」会在记录刚登记时返回，
+ * 紧接着的写请求撞上 scheduler 推进的 running 而 409。终态才是可写的前提。
+ */
+async function waitForImageTerminal(
+	page: Page,
+	nodeId: string,
+	imageId: string,
+): Promise<ImageView> {
+	let settled: ImageView | null = null;
+	await expect
+		.poll(
+			async () => {
+				const images = await imagesOf(page, nodeId);
+				settled = images.find((item) => item.id === imageId) ?? null;
+				return settled?.status;
+			},
+			{ timeout: 90_000 },
+		)
+		.toMatch(/^(done|failed)$/);
+	return settled as ImageView;
+}
+
 async function latestAssistant(page: Page, storyId: string): Promise<string> {
 	const pathResponse = await page.request.get(`/api/stories/${storyId}/path`);
 	const path = (await pathResponse.json()) as {
@@ -172,9 +196,9 @@ test.describe("楼层插图", () => {
 		});
 		expect(created.status()).toBe(201);
 		// 手动画插图只登记请求本身，段落位置由画面整理任务写入（organizer 里断言）。
-		// e2e 假服务的 ComfyUI 生图链路只推进到 running 不落 done（见报告「未验证段」），
-		// 这里断言登记与状态推进，不等待出图完成。
-		const first = await waitForImageQueued(page, nodeId);
+		// 后面的重绘要求记录不处于 running，必须等它走完 pending→running 到终态。
+		const createdView = (await created.json()) as ImageView;
+		const first = await waitForImageTerminal(page, nodeId, createdView.id);
 		expect(first.insertAfterParagraph).toBeNull();
 		expect(first.workflowId).toBe(workflowA);
 
@@ -188,20 +212,8 @@ test.describe("楼层插图", () => {
 			const record = (await created2.json()) as ImageView;
 			// 重绘与删除都要求记录不在 running，但「不是 running」并不等于「可以用」：
 			// 记录刚登记时是 `pending`，调度器随后把它推进到 `running`，两者都不满足
-			// 重绘的前置条件。这里必须等到终态 `done`/`failed`，否则轮询会在 `pending`
-			// 上立刻返回，紧接着的重绘撞上刚被推进的 `running` 而拿到 409。
-			await expect
-				.poll(
-					async () => {
-						const list = await imagesOf(page, nodeId);
-						return list.find((item) => item.id === record.id)?.status;
-					},
-					{ timeout: 90_000 },
-				)
-				.toMatch(/^(done|failed)$/);
-			const settled = await imagesOf(page, nodeId);
-			return (settled.find((item) => item.id === record.id) ??
-				record) as ImageView;
+			// 重绘的前置条件。这里必须等到终态 `done`/`failed`。
+			return waitForImageTerminal(page, nodeId, record.id);
 		};
 
 		const reseeded = await page.request.post(`/api/images/${first.id}/redraw`, {
@@ -239,22 +251,15 @@ test.describe("楼层插图", () => {
 		// 切模板只改 workflow；提示词由出图任务异步写入，这里不断言它的取值。
 		expect(switchedView.id).toBe(third.id);
 
-		// 删除只对非 running 的记录成立，而调度器会立刻把新记录推进到 running，
-		// 所以轮询到它离开 running 再删。
+		// 删除只对非 running 的记录成立，而 scheduler 会把新登记记录从 pending 推进到
+		// running：`pending` 同样满足「不是 running」，所以这里必须等终态 done/failed，
+		// 否则轮询会在 pending 返回、紧跟着的删除撞上 running 而拿到 409。
 		const disposable = await page.request.post(`/api/nodes/${nodeId}/images`, {
 			data: { scene: "门厅的灯", shot: "wide" },
 		});
 		expect(disposable.status()).toBe(201);
 		const disposableView = (await disposable.json()) as ImageView;
-		await expect
-			.poll(
-				async () => {
-					const list = await imagesOf(page, nodeId);
-					return list.find((item) => item.id === disposableView.id)?.status;
-				},
-				{ timeout: 90_000 },
-			)
-			.not.toBe("running");
+		await waitForImageTerminal(page, nodeId, disposableView.id);
 		const deleted = await page.request.delete(
 			`/api/images/${disposableView.id}`,
 		);
