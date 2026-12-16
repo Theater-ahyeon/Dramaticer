@@ -219,7 +219,17 @@ export function StorySandboxProvider({
 	);
 }
 
-export function StorySandboxHost({ storyId }: { readonly storyId: string }) {
+export interface StorySandboxHostProps {
+	readonly storyId: string;
+	readonly onSendMessage?: (text: string) => void;
+	readonly onFillInput?: (text: string) => void;
+}
+
+export function StorySandboxHost({
+	storyId,
+	onSendMessage,
+	onFillInput,
+}: StorySandboxHostProps) {
 	const {
 		storyId: activeStoryId,
 		openMode,
@@ -792,6 +802,8 @@ export function StorySandboxHost({ storyId }: { readonly storyId: string }) {
 								detail: { storyId, kind: cap, text },
 							}),
 						);
+						if (cap === "fillInput") onFillInput?.(text);
+						else onSendMessage?.(text);
 						return null;
 					}
 					case "openImage": {
@@ -891,7 +903,9 @@ export function StorySandboxHost({ storyId }: { readonly storyId: string }) {
 		bootstrap,
 		eventBus,
 		flushPendingStorage,
+		onFillInput,
 		onFloorMutated,
+		onSendMessage,
 		pushDiagnostic,
 		setChatSlots,
 		setFloatingWidgets,

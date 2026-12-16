@@ -109,6 +109,8 @@ export const NextHeavyCardSlot = memo(function NextHeavyCardSlot({
 	totalFloors = 0,
 	hasFirstFloorFrame = false,
 	onClose,
+	onSendMessage,
+	onFillInput,
 }: {
 	readonly storyId: string;
 	readonly title?: string;
@@ -119,6 +121,8 @@ export const NextHeavyCardSlot = memo(function NextHeavyCardSlot({
 	readonly totalFloors?: number;
 	readonly hasFirstFloorFrame?: boolean;
 	readonly onClose: () => void;
+	readonly onSendMessage?: (text: string) => void;
+	readonly onFillInput?: (text: string) => void;
 }) {
 	const sandboxHost = useStorySandboxHost();
 	const prevOpenPropRef = useRef(open);
@@ -152,7 +156,12 @@ export const NextHeavyCardSlot = memo(function NextHeavyCardSlot({
 
 	return (
 		<Suspense fallback={null}>
-			<LazyStorySandboxHost storyId={storyId} />
+			<LazyStorySandboxHost
+				key={storyId}
+				storyId={storyId}
+				onSendMessage={onSendMessage}
+				onFillInput={onFillInput}
+			/>
 			<LazyCardBootLauncher
 				storyId={storyId}
 				active={active}

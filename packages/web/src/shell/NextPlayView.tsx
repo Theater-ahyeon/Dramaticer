@@ -543,7 +543,6 @@ export function NextPlayView({
 						onQuickRepliesMutated={cockpit.bumpQuickRepliesVersion}
 					/>
 				</Suspense>
-
 				<NextHeavyCardSlot
 					storyId={storyId}
 					title={session.title}
@@ -556,8 +555,9 @@ export function NextPlayView({
 						nodes[0] && floorRendersById.get(nodes[0].id)?.html,
 					)}
 					onClose={() => cockpit.setHeavyCardOpen(false)}
+					onSendMessage={handleDirectPushDirection}
+					onFillInput={composerStore.setText}
 				/>
-
 				<NextPlayModals
 					storyId={storyId}
 					active={active}

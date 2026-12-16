@@ -40,7 +40,7 @@ export interface WorldsmithSessionState {
 	readonly clearError: () => void;
 	readonly clearSaveError: () => void;
 	readonly createSession: () => Promise<void>;
-	readonly saveDraft: () => Promise<void>;
+	readonly saveDraft: () => Promise<boolean>;
 	readonly send: () => Promise<void>;
 	readonly cancel: () => Promise<void>;
 	readonly exportPack: () => Promise<void>;
@@ -175,14 +175,16 @@ export function useWorldsmithSession(
 		}
 	}, [navigate, applyLoadedSession, refreshList]);
 
-	const saveDraft = useCallback(async () => {
-		if (session === null) return;
+	const saveDraft = useCallback(async (): Promise<boolean> => {
+		if (session === null) return false;
 		setBusy(true);
 		setSaveError(null);
 		try {
 			await persistDraftIfDirty();
+			return true;
 		} catch (err) {
 			setSaveError(errorText(err));
+			return false;
 		} finally {
 			setBusy(false);
 		}
