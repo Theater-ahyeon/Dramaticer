@@ -76,7 +76,11 @@ function providers(store: StoryStore) {
 interface Fixture {
 	readonly store: StoryStore;
 	readonly rootId: string;
-	readonly profiles: { readonly A: string; readonly N: string; readonly L: string };
+	readonly profiles: {
+		readonly A: string;
+		readonly N: string;
+		readonly L: string;
+	};
 }
 
 function seedFixture(): Fixture {
@@ -265,9 +269,7 @@ describe("群聊知情读取 knowledge 台账（K2 回归）", () => {
 			knowledgeNode.id,
 			"陆客",
 		);
-		const knownL = viewL.selected?.known.find(
-			(fact) => fact.id === SECRET_ID,
-		);
+		const knownL = viewL.selected?.known.find((fact) => fact.id === SECRET_ID);
 		expect(knownL).toBeDefined();
 		expect(knownL?.learnedNodeId).toBe(knowledgeNode.id);
 		expect(knownL?.learnedNodeId).not.toBeNull();
@@ -284,10 +286,15 @@ describe("群聊知情读取 knowledge 台账（K2 回归）", () => {
 		expect(secretAfter?.knowers).toEqual(
 			expect.arrayContaining(["阿澈", "陆客"]),
 		);
-		expect(secretAfter?.mistakenBeliefs["陆客"]).toBeUndefined();
-		expect(secretAfter?.mistakenBeliefs["阿宁"]).toBe(MISTAKEN_N);
+		expect(secretAfter?.mistakenBeliefs.陆客).toBeUndefined();
+		expect(secretAfter?.mistakenBeliefs.阿宁).toBe(MISTAKEN_N);
 
-		const viewN = readKnowledgeView(fixture.store, "s1", knowledgeNode.id, "阿宁");
+		const viewN = readKnowledgeView(
+			fixture.store,
+			"s1",
+			knowledgeNode.id,
+			"阿宁",
+		);
 		expect(
 			viewN.selected?.known.some((fact) => fact.id === SECRET_ID) ?? false,
 		).toBe(false);
@@ -306,7 +313,9 @@ describe("群聊知情读取 knowledge 台账（K2 回归）", () => {
 		expect(textL).toContain(SECRET_TEXT);
 		expect(textL).not.toContain(MISTAKEN_L);
 		expect(
-			ctxL.hotSuffix.some((message) => String(message.content).includes(MISTAKEN_L)),
+			ctxL.hotSuffix.some((message) =>
+				String(message.content).includes(MISTAKEN_L),
+			),
 		).toBe(false);
 
 		const ctxN = buildGroupChatSpeakerContext(
@@ -341,7 +350,7 @@ describe("群聊知情读取 knowledge 台账（K2 回归）", () => {
 		);
 		expect(secretAlt?.knowers).not.toContain("陆客");
 		expect(secretAlt?.knowers).toContain("阿澈");
-		expect(secretAlt?.mistakenBeliefs["陆客"]).toBe(MISTAKEN_L);
+		expect(secretAlt?.mistakenBeliefs.陆客).toBe(MISTAKEN_L);
 		const viewAlt = readKnowledgeView(
 			fixture.store,
 			"s1",
@@ -378,7 +387,8 @@ describe("群聊知情读取 knowledge 台账（K2 回归）", () => {
 		);
 		expect(knownBack?.learnedNodeId).toBe(knowledgeNode.id);
 		expect(
-			viewBack.selected?.mistaken.some((fact) => fact.id === SECRET_ID) ?? false,
+			viewBack.selected?.mistaken.some((fact) => fact.id === SECRET_ID) ??
+				false,
 		).toBe(false);
 		const ctxBack = buildGroupChatSpeakerContext(
 			fixture.store,
@@ -437,11 +447,7 @@ describe("群聊知情读取 knowledge 台账（K2 回归）", () => {
 		expect(afterPlayer?.locked).toBe(true);
 		expect(
 			contextText(
-				buildGroupChatSpeakerContext(
-					fixture.store,
-					"s1",
-					fixture.profiles.L,
-				),
+				buildGroupChatSpeakerContext(fixture.store, "s1", fixture.profiles.L),
 			),
 		).not.toContain(SECRET_TEXT);
 
