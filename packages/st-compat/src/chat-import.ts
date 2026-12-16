@@ -146,64 +146,48 @@ export async function importChatToStore(
 			const createdAt = createdAtFromSendDate(message.sendDate);
 			const mainNodeId = messageNodeId(idPrefix, message);
 			const currentSwipe = currentSwipeIndex(message);
-
-			nodes.appendNode({
-				id: mainNodeId,
-				storyId,
-				parentId,
-				role,
-				raw: message.text,
-				createdAt,
-			});
-			if (oocMeta !== null) {
-				nodes.saveNodeMetadata({
-					nodeId: mainNodeId,
-					storyId,
-					turnKind: oocMeta.turnKind,
-					...(oocMeta.oocDirective === null
-						? {}
-						: { oocDirective: oocMeta.oocDirective }),
-					...(createdAt === undefined ? {} : { createdAt }),
-				});
-			}
-			nodeCount += 1;
-
 			const diffs: NewStateDiff[] = [];
-			const mainVariables = readSnapshot(
-				message.variables,
-				`第 ${message.index} 条消息`,
-			);
-			diffs.push(
-				...toStateDiffs(
-					diffSnapshots(currentVariables, mainVariables),
-					storyId,
-					mainNodeId,
-					source,
-				),
-			);
+			let mainVariables: JsonObject | null = null;
 
-			for (let index = 0; index < message.swipes.length; index += 1) {
-				if (index === currentSwipe) continue;
-				const swipe = message.swipes[index];
-				const siblingId = swipeNodeId(idPrefix, message.index, index);
+			// 故事包换库会重新分配节点 ID，但保留兄弟的插入次序。
+			// 按候选顺序落楼，选中的正文可能已被编辑，仍以 mes 为准。
+			const count = Math.max(1, message.swipes.length);
+			for (let index = 0; index < count; index += 1) {
+				const selected = index === currentSwipe;
+				const candidate = selected ? message : message.swipes[index];
+				const nodeId = swipeNodeId(idPrefix, message.index, index);
 				nodes.appendNode({
-					id: siblingId,
+					id: nodeId,
 					storyId,
 					parentId,
 					role,
-					raw: swipe.text,
+					raw: candidate.text,
 					createdAt,
 				});
+				if (selected && oocMeta !== null) {
+					nodes.saveNodeMetadata({
+						nodeId,
+						storyId,
+						turnKind: oocMeta.turnKind,
+						...(oocMeta.oocDirective === null
+							? {}
+							: { oocDirective: oocMeta.oocDirective }),
+						...(createdAt === undefined ? {} : { createdAt }),
+					});
+				}
 				nodeCount += 1;
-				const swipeVariables = readSnapshot(
-					swipe.variables,
-					`第 ${message.index} 条消息的第 ${index} 个 swipe`,
+				const variables = readSnapshot(
+					candidate.variables,
+					selected
+						? `第 ${message.index} 条消息`
+						: `第 ${message.index} 条消息的第 ${index} 个 swipe`,
 				);
+				if (selected) mainVariables = variables;
 				diffs.push(
 					...toStateDiffs(
-						diffSnapshots(currentVariables, swipeVariables),
+						diffSnapshots(currentVariables, variables),
 						storyId,
-						siblingId,
+						nodeId,
 						source,
 					),
 				);
@@ -220,7 +204,7 @@ export async function importChatToStore(
 		if (!story || !header) {
 			throw new Error("聊天记录为空：缺少头部");
 		}
-		// 其他 swipe 是后追加的兄弟节点，head 要回到主路径末端。
+		// 最后写入的候选未必被选中，head 要回到主路径末端。
 		const lastMainNodeId = mainPathNodeIds[mainPathNodeIds.length - 1];
 		if (lastMainNodeId !== undefined) {
 			nodes.setHead(story.id, lastMainNodeId);
