@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { api } from "../api";
 import { useToast } from "../lib/toast";
+import { chatImportSummary, withImportNotices } from "./chat-import-summary";
 
 export interface AndroidShareBridge {
 	consumePendingImport?: () => string | null | undefined;
@@ -86,7 +87,7 @@ export async function processAndroidSharedImport(
 		return {
 			storyId: res.story.id,
 			title: res.story.title,
-			message: `已导入对话记录「${res.story.title}」`,
+			message: chatImportSummary(res),
 		};
 	}
 	const isGzip = lower.endsWith(".tar.gz") || lower.endsWith(".tgz");
@@ -102,7 +103,10 @@ export async function processAndroidSharedImport(
 		const ids = res.imported?.storyIds ?? [];
 		return {
 			storyId: ids[0] ?? null,
-			message: `已导入备份归档（${ids.length} 个故事）`,
+			message: withImportNotices(
+				`已导入备份归档（${ids.length} 个故事）`,
+				res.manifest.warnings,
+			),
 		};
 	}
 	throw new Error(`暂不支持的分享文件格式：${fileName || mime || "未知"}`);

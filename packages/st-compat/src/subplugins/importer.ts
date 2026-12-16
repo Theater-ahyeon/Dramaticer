@@ -59,7 +59,7 @@ import { importChatToStore } from "../chat-import.js";
 import {
 	type StChatDocument,
 	type StChatEntry,
-	parseChatDocument,
+	parseChatForImport,
 	serializeChatJsonl,
 } from "../chat-jsonl.js";
 import { applyCardRegexesToCharacterPrompt } from "../chat/card-prompt.js";
@@ -725,7 +725,7 @@ export function createStPresetContentCodec(): PresetContentCodec<StoryStore> {
 export function createStChatContentCodec(): ChatContentCodec<StoryStore> {
 	return {
 		async parseChat(content: string): Promise<ParsedChatHandle> {
-			const doc = await parseChatDocument([content]);
+			const doc = await parseChatForImport(content);
 			const handle: ParsedChatHandle = {
 				characterName: doc.header.characterName,
 			};
