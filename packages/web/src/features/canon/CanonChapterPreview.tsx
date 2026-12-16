@@ -6,6 +6,7 @@ import type {
 } from "@dramaticer/protocol";
 import { useMemo, useState } from "react";
 import { api } from "../../api";
+import { NEXT_TESTIDS } from "../../lib/testids";
 import { useToast } from "../../lib/toast";
 import {
 	buildChapterCutInOpeningText,
@@ -121,7 +122,7 @@ export function CanonChapterPreview({
 	};
 
 	return (
-		<div className="next-stack" data-testid="canon-chapter-preview">
+		<div className="next-stack" data-testid={NEXT_TESTIDS.canonChapterPreview}>
 			<div className="next-row">
 				<label className="next-row">
 					<span className="next-muted">起始段落</span>
@@ -132,7 +133,7 @@ export function CanonChapterPreview({
 						className="next-input"
 						style={{ width: "80px" }}
 						value={safeStart}
-						data-testid="canon-para-start-input"
+						data-testid={NEXT_TESTIDS.canonParaStartInput}
 						onChange={(e) => {
 							const v = Math.max(
 								1,
@@ -152,7 +153,7 @@ export function CanonChapterPreview({
 						className="next-input"
 						style={{ width: "80px" }}
 						value={safeEnd}
-						data-testid="canon-para-end-input"
+						data-testid={NEXT_TESTIDS.canonParaEndInput}
 						onChange={(e) =>
 							setParaEnd(
 								Math.max(
@@ -189,7 +190,7 @@ export function CanonChapterPreview({
 					style={{ flex: "1 1 180px" }}
 					placeholder={`故事书名（默认：${book.title} · ${chapter.title}）`}
 					value={storyTitle}
-					data-testid="canon-start-title-input"
+					data-testid={NEXT_TESTIDS.canonStartTitleInput}
 					onChange={(e) => setStoryTitle(e.target.value)}
 				/>
 				<select
@@ -197,7 +198,7 @@ export function CanonChapterPreview({
 					className="next-select"
 					style={{ width: "auto" }}
 					value={identityKind}
-					data-testid="canon-start-identity-select"
+					data-testid={NEXT_TESTIDS.canonStartIdentitySelect}
 					onChange={(e) =>
 						setIdentityKind(e.target.value as "custom" | "canon")
 					}
@@ -211,14 +212,14 @@ export function CanonChapterPreview({
 					style={{ width: "120px" }}
 					placeholder="角色名"
 					value={playerName}
-					data-testid="canon-start-player-input"
+					data-testid={NEXT_TESTIDS.canonStartPlayerInput}
 					onChange={(e) => setPlayerName(e.target.value)}
 				/>
 				<button
 					type="button"
 					className="next-btn next-btn-primary"
 					disabled={starting}
-					data-testid="canon-start-from-chapter-btn"
+					data-testid={NEXT_TESTIDS.canonStartFromChapterBtn}
 					onClick={() => void handleStartFromChapter()}
 				>
 					{starting ? "正在切入…" : "从此处切入开始故事"}

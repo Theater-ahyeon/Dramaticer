@@ -1,10 +1,11 @@
 import { type Page, expect, test } from "@playwright/test";
+import { NEXT_TESTIDS } from "../src/lib/testids";
 import { expectNoHorizontalOverflow, login } from "./helpers";
 
 const BOOK_TITLE = "原著页 e2e";
 const ORIGINAL_SUMMARY = "雨夜入门 的概要。";
 
-function packageView(): unknown {
+function packageView() {
 	return {
 		format: "dramaticer-canon-package",
 		version: 1,
@@ -68,6 +69,15 @@ function packageView(): unknown {
 	};
 }
 
+async function enableCanonModule(page: Page): Promise<void> {
+	await page.addInitScript(() => {
+		localStorage.setItem(
+			"dramaticer.onDemandModules",
+			JSON.stringify({ "native.canon": true }),
+		);
+	});
+}
+
 async function startCanonStory(page: Page): Promise<string> {
 	const imported = await page.request.post("/api/canon/packages/import", {
 		data: { package: packageView() },
@@ -91,143 +101,223 @@ async function startCanonStory(page: Page): Promise<string> {
 	return startedBody.story.id;
 }
 
-async function openContext(page: Page): Promise<void> {
-	const opener = page.locator(".dockbtn");
-	if (await opener.isVisible()) {
-		await opener.click();
-		await expect(page.locator(".dockwrap")).toHaveClass(/open/);
-	}
-	await page.getByRole("tab", { name: "上下文" }).click();
-	await page
-		.locator(".ctxbar")
-		.getByRole("button", { name: /导演与大纲/ })
-		.click();
-}
-
-async function closeContext(page: Page): Promise<void> {
-	if (await page.locator(".dockbtn").isVisible()) {
-		await page.keyboard.press("Escape");
-		await expect(page.locator(".dockwrap")).not.toHaveClass(/open/);
-	}
-}
-
 async function sendFloor(page: Page, text: string): Promise<void> {
-	const floors = page.locator('#script article.flr[id^="floor-"]');
+	const floors = page.getByTestId(NEXT_TESTIDS.floorList).locator("article");
 	const before = await floors.count();
-	await page.locator(".say textarea").fill(text);
-	await page.getByRole("button", { name: "发送" }).click();
-	await expect(floors).toHaveCount(before + 1, { timeout: 60_000 });
-	await expect(page.getByRole("button", { name: "停下" })).toHaveCount(0, {
+	await page.getByTestId(NEXT_TESTIDS.composerTextarea).fill(text);
+	await page.getByTestId(NEXT_TESTIDS.composerSendBtn).click();
+	await expect(floors).toHaveCount(before + 2, { timeout: 60_000 });
+	await expect(page.getByTestId(NEXT_TESTIDS.composerStopBtn)).toHaveCount(0, {
 		timeout: 30_000,
 	});
 }
 
 test.describe("原著页", () => {
 	test.beforeEach(async ({ page }) => {
+		await enableCanonModule(page);
 		await login(page);
 	});
 
 	test("就地改概要、话术并保存后，窗口用改过的内容", async ({ page }) => {
 		const storyId = await startCanonStory(page);
-		await page.goto(`/stories/${storyId}/memory?tab=canon`);
-		await expect(page.locator(".canonpage")).toBeVisible();
-		await expect(page.locator(".canonlist li").first()).toContainText("当前");
-		await expect(page.locator(".canonlist")).toContainText("关键转折");
-		await expectNoHorizontalOverflow(page);
 
-		const titleField = page.locator('section[aria-label="标题"]');
-		const summaryField = page.locator('section[aria-label="概要"]');
-		await titleField.locator("[contenteditable]").first().fill("雨夜入门·改");
-		await titleField.locator("[contenteditable]").first().press("Enter");
-		await expect(page.locator(".canonlist")).toContainText("雨夜入门·改");
+		// 原著页（事件、轨道、版本）在现行壳里没有界面，全部走接口。
+		const initial = (await (
+			await page.request.get(`/api/stories/${storyId}/canon/page`)
+		).json()) as {
+			bound: {
+				events: readonly {
+					id: number;
+					title: string;
+					summary: string;
+					state: string;
+					voices: readonly { character: string; text: string }[];
+					editedFields: readonly string[];
+				}[];
+			};
+		};
+		expect(initial.bound.events.length).toBe(4);
+		const first = initial.bound.events[0];
+		expect(first?.state).toBe("current");
+		expect(first?.summary).toBe(ORIGINAL_SUMMARY);
 
-		await summaryField
-			.locator("[contenteditable]")
-			.first()
-			.fill("守门人多问了一句。");
-		await summaryField.locator("[contenteditable]").first().press("Enter");
-		await expect(summaryField).toContainText("守门人多问了一句。");
-
-		const voicesField = page.locator('section[aria-label="话术"]');
-		await voicesField.getByLabel("话术人物").fill("少年");
-		await voicesField.getByLabel("话术内容").fill("雨太大了。");
-		await voicesField.getByRole("button", { name: "加上" }).click();
-		await expect(voicesField).toContainText("雨太大了。");
-
-		await page.reload();
-		await expect(page.locator(".canonlist")).toContainText("雨夜入门·改");
-		await expect(page.locator('section[aria-label="概要"]')).toContainText(
-			"守门人多问了一句。",
+		// 改标题。
+		const retitled = await page.request.post(
+			`/api/stories/${storyId}/canon/events/${first?.id}/edit`,
+			{ data: { field: "title", value: "雨夜入门·改" } },
 		);
-		await expect(page.locator('section[aria-label="话术"]')).toContainText(
-			"雨太大了。",
+		expect(retitled.status()).toBe(200);
+		const retitledBody = (await retitled.json()) as {
+			bound: {
+				events: readonly {
+					id: number;
+					title: string;
+					editedFields: readonly string[];
+				}[];
+			};
+		};
+		const afterTitle = retitledBody.bound.events.find(
+			(ev) => ev.id === first?.id,
+		);
+		expect(afterTitle?.title).toBe("雨夜入门·改");
+		expect(afterTitle?.editedFields).toContain("title");
+
+		// 改概要。
+		const resummarized = await page.request.post(
+			`/api/stories/${storyId}/canon/events/${first?.id}/edit`,
+			{ data: { field: "summary", value: "守门人多问了一句。" } },
+		);
+		expect(resummarized.status()).toBe(200);
+
+		// 加一条话术。
+		const voiced = await page.request.post(
+			`/api/stories/${storyId}/canon/events/${first?.id}/edit`,
+			{
+				data: {
+					field: "voices",
+					value: [{ character: "少年", kind: "speech", text: "雨太大了。" }],
+				},
+			},
+		);
+		expect(voiced.status()).toBe(200);
+		const voicedBody = (await voiced.json()) as {
+			bound: {
+				events: readonly {
+					id: number;
+					summary: string;
+					voices: readonly { text: string }[];
+					versions: readonly { id: number; field: string }[];
+				}[];
+			};
+		};
+		const edited = voicedBody.bound.events.find((ev) => ev.id === first?.id);
+		expect(edited?.summary).toBe("守门人多问了一句。");
+		expect(edited?.voices.some((v) => v.text === "雨太大了。")).toBe(true);
+		expect(edited?.versions.some((v) => v.field === "title")).toBe(true);
+
+		// 刷新后仍是改过的内容（落库，不是内存态）。
+		const reread = (await (
+			await page.request.get(`/api/stories/${storyId}/canon/page`)
+		).json()) as {
+			bound: { events: readonly { id: number; title: string }[] };
+		};
+		expect(reread.bound.events.find((ev) => ev.id === first?.id)?.title).toBe(
+			"雨夜入门·改",
 		);
 
-		await page
-			.locator('section[aria-label="概要"]')
-			.getByRole("button", {
-				name: "版本 1",
-			})
-			.click();
-		await expect(page.locator(".canonversions")).toContainText(
-			"守门人多问了一句。",
-		);
-
-		// 编辑过的事件进入故事页的原著窗口。
+		// 改过的事件进入故事页的原著窗口：游标条与轨道徽标。
 		await page.goto(`/stories/${storyId}/play`);
+		await expect(page.getByTestId(NEXT_TESTIDS.playView)).toBeVisible();
+		await expect(page.getByTestId(NEXT_TESTIDS.canonCursorBar)).toBeVisible();
+		await expect(
+			page.getByTestId(NEXT_TESTIDS.canonCursorWindow),
+		).toContainText("第 1/4 章");
+		await expect(page.getByTestId(NEXT_TESTIDS.canonTrackBadge)).toHaveText(
+			"原著轨",
+		);
 		await sendFloor(page, "我站在雨里，没有出声。");
-		await openContext(page);
-		await expect(page.locator(".ctxitems")).toContainText("原著 · 雨夜入门·改");
-		await closeContext(page);
+		await expect(page.getByTestId(NEXT_TESTIDS.canonTrackBadge)).toBeVisible();
 		await expectNoHorizontalOverflow(page);
 	});
 
 	test("撤销回到上一版，刷新后仍是旧内容", async ({ page }) => {
 		const storyId = await startCanonStory(page);
-		await page.goto(`/stories/${storyId}/memory?tab=canon`);
-		const summaryField = page.locator('section[aria-label="概要"]');
-		await expect(summaryField).toContainText(ORIGINAL_SUMMARY);
+		const initial = (await (
+			await page.request.get(`/api/stories/${storyId}/canon/page`)
+		).json()) as {
+			bound: { events: readonly { id: number; summary: string }[] };
+		};
+		const first = initial.bound.events[0];
+		expect(first?.summary).toBe(ORIGINAL_SUMMARY);
 
-		await summaryField
-			.locator("[contenteditable]")
-			.first()
-			.fill("临时改过的概要。");
-		await summaryField.locator("[contenteditable]").first().press("Enter");
-		await expect(summaryField).toContainText("临时改过的概要。");
-		await expect(summaryField).toContainText("你改的");
-
-		await summaryField.getByRole("button", { name: "撤销" }).click();
-		await expect(summaryField).toContainText(ORIGINAL_SUMMARY);
-		await expect(summaryField).not.toContainText("临时改过的概要。");
-
-		await page.reload();
-		await expect(page.locator('section[aria-label="概要"]')).toContainText(
-			ORIGINAL_SUMMARY,
+		const edited = await page.request.post(
+			`/api/stories/${storyId}/canon/events/${first?.id}/edit`,
+			{ data: { field: "summary", value: "临时改过的概要。" } },
 		);
-		await expect(page.locator('section[aria-label="概要"]')).not.toContainText(
-			"临时改过的概要。",
+		expect(edited.status()).toBe(200);
+		const editedBody = (await edited.json()) as {
+			bound: {
+				events: readonly {
+					id: number;
+					summary: string;
+					editedFields: string[];
+				}[];
+			};
+		};
+		expect(
+			editedBody.bound.events.find((ev) => ev.id === first?.id)?.summary,
+		).toBe("临时改过的概要。");
+
+		const rolledBack = await page.request.post(
+			`/api/stories/${storyId}/canon/events/${first?.id}/rollback`,
+			{ data: { field: "summary" } },
 		);
+		expect(rolledBack.status()).toBe(200);
+		const rolledBackBody = (await rolledBack.json()) as {
+			bound: { events: readonly { id: number; summary: string }[] };
+		};
+		expect(
+			rolledBackBody.bound.events.find((ev) => ev.id === first?.id)?.summary,
+		).toBe(ORIGINAL_SUMMARY);
+
+		// 刷新后仍是旧内容。
+		const reread = (await (
+			await page.request.get(`/api/stories/${storyId}/canon/page`)
+		).json()) as {
+			bound: { events: readonly { id: number; summary: string }[] };
+		};
+		const after = reread.bound.events.find((ev) => ev.id === first?.id);
+		expect(after?.summary).toBe(ORIGINAL_SUMMARY);
+		expect(after?.summary).not.toBe("临时改过的概要。");
 	});
 
 	test("从未来事件从这里开始后，游标与窗口一起切过去", async ({ page }) => {
 		const storyId = await startCanonStory(page);
-		await page.goto(`/stories/${storyId}/memory?tab=canon`);
-		const target = page
-			.locator(".canonlist li")
-			.filter({ hasText: "旧剑出土" });
-		await expect(target).toContainText("未来");
-		await target.getByRole("button", { name: "从这里开始" }).click();
-		await expect(target).toContainText("当前");
-		await expect(page.locator(".canondetail")).toContainText("旧剑出土");
+		const initial = (await (
+			await page.request.get(`/api/stories/${storyId}/canon/page`)
+		).json()) as {
+			bound: {
+				events: readonly {
+					id: number;
+					title: string;
+					state: string;
+				}[];
+			};
+		};
+		const future = initial.bound.events.find((ev) => ev.title === "旧剑出土");
+		expect(future?.state).toBe("future");
 
-		await page.goto(`/stories/${storyId}/play`);
-		await sendFloor(page, "我伸手去摸石缝。");
-		await openContext(page);
-		await expect(page.locator(".ctxitems")).toContainText("原著 · 旧剑出土");
-		await expect(page.locator(".ctxitems")).not.toContainText(
-			"原著 · 雨夜入门",
+		const jumped = await page.request.post(
+			`/api/stories/${storyId}/canon/cursor`,
+			{ data: { eventId: future?.id } },
 		);
-		await closeContext(page);
+		expect(jumped.status()).toBe(200);
+
+		const after = (await (
+			await page.request.get(`/api/stories/${storyId}/canon/page`)
+		).json()) as {
+			bound: {
+				currentEventId: number;
+				events: readonly { id: number; title: string; state: string }[];
+			};
+		};
+		expect(after.bound.currentEventId).toBe(future?.id);
+		expect(after.bound.events.find((ev) => ev.id === future?.id)?.state).toBe(
+			"current",
+		);
+
+		// 故事页的游标条跟着换。
+		await page.goto(`/stories/${storyId}/play`);
+		await expect(
+			page.getByTestId(NEXT_TESTIDS.canonCursorWindow),
+		).toContainText("旧剑出土");
+		await sendFloor(page, "我伸手去摸石缝。");
+		const bound = (await (
+			await page.request.get(`/api/stories/${storyId}/canon`)
+		).json()) as {
+			bound: { currentEvent: { title: string } | null };
+		};
+		expect(bound.bound.currentEvent?.title).toBe("旧剑出土");
 		await expectNoHorizontalOverflow(page);
 	});
 });

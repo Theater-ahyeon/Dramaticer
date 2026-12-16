@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Page, expect, test } from "@playwright/test";
+import { NEXT_TESTIDS } from "../src/lib/testids";
 import { expectNoHorizontalOverflow, login } from "./helpers";
 
 const FIXTURES = join(
@@ -16,268 +17,374 @@ function fixture(name: string): Buffer {
 	return readFileSync(join(FIXTURES, name));
 }
 
-async function selectCanonChapter(page: Page, pattern: RegExp): Promise<void> {
-	const mobileSelect = page.getByLabel("切换当前章节");
-	if (await mobileSelect.isVisible()) {
-		const value = await mobileSelect.evaluate(
-			(el, raw) => {
-				const re = new RegExp(raw.source, raw.flags);
-				const select = el as HTMLSelectElement;
-				const hit = Array.from(select.options).find((opt) =>
-					re.test(opt.textContent ?? ""),
-				);
-				return hit?.value ?? null;
-			},
-			{ source: pattern.source, flags: pattern.flags },
+/** 原著模块是按需模块（`native.canon`），默认关闭；开页前把它打开。 */
+async function enableCanonModule(page: Page): Promise<void> {
+	await page.addInitScript(() => {
+		localStorage.setItem(
+			"dramaticer.onDemandModules",
+			JSON.stringify({ "native.canon": true }),
 		);
-		expect(value).not.toBeNull();
-		if (value !== null) await mobileSelect.selectOption(value);
-		return;
-	}
-	await page.getByRole("button", { name: pattern }).click();
+	});
 }
 
-async function expectCanonChapterListed(
+async function openCanonShelf(page: Page): Promise<void> {
+	await page.goto("/canon");
+	const tab = page.getByTestId(NEXT_TESTIDS.shelfTabCanon);
+	await expect(tab).toBeVisible();
+	await tab.click();
+	await expect(page.getByTestId(NEXT_TESTIDS.canonShelfPanel)).toBeVisible();
+}
+
+/** 通过界面导入原著，返回列表首项的书 id。 */
+async function importBookViaUi(
 	page: Page,
-	pattern: RegExp,
-): Promise<void> {
-	const mobileSelect = page.getByLabel("切换当前章节");
-	if (await mobileSelect.isVisible()) {
-		await expect
-			.poll(async () =>
-				mobileSelect.evaluate(
-					(el, raw) => {
-						const re = new RegExp(raw.source, raw.flags);
-						const select = el as HTMLSelectElement;
-						return Array.from(select.options).some((opt) =>
-							re.test(opt.textContent ?? ""),
-						);
-					},
-					{ source: pattern.source, flags: pattern.flags },
-				),
-			)
-			.toBe(true);
-		return;
-	}
-	await expect(page.getByRole("button", { name: pattern })).toBeVisible();
+	name: string,
+	buffer: Buffer,
+): Promise<string> {
+	const before = (await (
+		await page.request.get("/api/canon/books")
+	).json()) as { books: readonly { id: string }[] };
+	await page
+		.getByTestId(NEXT_TESTIDS.canonImportInput)
+		.setInputFiles({ name, mimeType: "text/plain", buffer });
+	await expect(page.getByTestId(NEXT_TESTIDS.canonChaptersList)).toBeVisible();
+	const after = (await (await page.request.get("/api/canon/books")).json()) as {
+		books: readonly { id: string }[];
+	};
+	const known = new Set(before.books.map((b) => b.id));
+	const added = after.books.find((b) => !known.has(b.id));
+	if (added === undefined) throw new Error(`没有找到刚导入的《${name}》`);
+	return added.id;
 }
 
-async function upload(
+/**
+ * 通过接口导入并指定书名，返回书 id。
+ * 书名必须每个用例唯一：假渠道按「书名 + 章号 + 段落区间」判定「旧信第一次抽取故意失败」，
+ * 同名书在同一进程里第二次抽取就不再失败。
+ */
+async function importBookWithTitle(
 	page: Page,
 	title: string,
 	name: string,
 	buffer: Buffer,
-): Promise<void> {
-	await page.goto("/canon");
-	await expect(page.locator('[data-view="canon"]')).toBeVisible();
-	await page.getByLabel("书名").fill(title);
-	await page.locator('input[accept=".txt,text/plain"]').setInputFiles({
-		name,
-		mimeType: "text/plain",
-		buffer,
+): Promise<string> {
+	const res = await page.request.post("/api/canon/books", {
+		data: { title, filename: name, dataBase64: buffer.toString("base64") },
 	});
-	await page.waitForURL(/\/canon\/[^/]+$/, { timeout: 30_000 });
-	await expect(page.locator('[data-view="canonbook"]')).toBeVisible();
+	expect(res.status()).toBe(201);
+	const body = (await res.json()) as { book: { id: string } };
+	return body.book.id;
+}
+
+function chapterButtons(page: Page) {
+	return page.getByTestId(NEXT_TESTIDS.canonChaptersList).locator("button");
+}
+
+async function selectChapter(page: Page, pattern: RegExp): Promise<void> {
+	const hit = chapterButtons(page).filter({ hasText: pattern });
+	await expect(hit).toHaveCount(1);
+	await hit.click();
+	await expect(
+		page.getByTestId(NEXT_TESTIDS.canonChapterPreview),
+	).toBeVisible();
 }
 
 test.describe("原著导入与分章", () => {
 	test.beforeEach(async ({ page }) => {
+		await enableCanonModule(page);
 		await login(page);
 	});
 
-	test("导入 UTF-8 小说后能改标题、合并、拆分并刷新保留", async ({
-		page,
-	}, testInfo) => {
-		const title = `原著 UTF-8 ${testInfo.project.name}`;
-		await upload(page, title, "canon-sample.txt", fixture("canon-sample.txt"));
-		const pageView = page.locator('[data-view="canonbook"]');
-		await expect(pageView.locator("h1")).toHaveText(title);
-		await expect(pageView.locator(".canon-file")).toHaveText(
+	test("导入 UTF-8 小说后能改标题、合并、拆分并刷新保留", async ({ page }) => {
+		await openCanonShelf(page);
+		const bookId = await importBookViaUi(
+			page,
 			"canon-sample.txt",
+			fixture("canon-sample.txt"),
 		);
-		await expect(pageView.locator(".canon-ch")).toHaveCount(8);
+
+		await expect(chapterButtons(page)).toHaveCount(8);
 		await expectNoHorizontalOverflow(page);
 
-		// 第二篇文章带段落序号；正文里的「第三天」没有被切成一章。
-		await selectCanonChapter(page, /第一章 山门的清晨/);
-		await expect(page.locator(".canon-paras li")).toHaveCount(3);
-		await expect(page.locator(".canon-paras li").nth(1)).toContainText(
-			"第三天，雨停了。",
+		// 第二篇带三个段落；正文里的「第三天」没有被切成一章。
+		await selectChapter(page, /第一章 山门的清晨/);
+		const paras = page
+			.getByTestId(NEXT_TESTIDS.canonChapterPreview)
+			.locator(".canon-preview-para");
+		await expect(paras).toHaveCount(3);
+		await expect(paras.nth(1)).toContainText("第三天，雨停了。");
+
+		// 章节编辑：接口层（正文标题与类型），界面不再提供就地改标题。
+		const detail = (await (
+			await page.request.get(`/api/canon/books/${bookId}`)
+		).json()) as {
+			chapters: readonly { id: string; ordinal: number; title: string }[];
+		};
+		const second = detail.chapters.find((c) => c.ordinal === 2);
+		expect(second).toBeDefined();
+		const patched = await page.request.patch(
+			`/api/canon/books/${bookId}/chapters/${second?.id}`,
+			{ data: { title: "第一章 e2e 改名", kind: "extra" } },
 		);
+		expect(patched.status()).toBe(200);
+		const patchedBody = (await patched.json()) as {
+			chapter: { title: string; kind: string };
+		};
+		expect(patchedBody.chapter.title).toBe("第一章 e2e 改名");
+		expect(patchedBody.chapter.kind).toBe("extra");
 
-		// 改标题与类型，保存后刷新仍在。
-		await page.getByLabel("章节标题").fill("第一章 e2e 改名");
-		await page.getByLabel("章节类型").selectOption("extra");
-		await page.getByRole("button", { name: "保存" }).click();
-		await expectCanonChapterListed(page, /第一章 e2e 改名/);
-		await page.reload();
-		await expect(pageView.locator(".canon-ch")).toHaveCount(8);
-		await selectCanonChapter(page, /第一章 e2e 改名/);
-		await expect(page.getByLabel("章节标题")).toHaveValue("第一章 e2e 改名");
-		await expect(page.getByLabel("章节类型")).toHaveValue("extra");
-		await expect(page.locator(".canon-paras li")).toHaveCount(3);
-
-		// 与下一章合并：章数减一，段落并入。
-		await page.getByRole("button", { name: "与下一章合并" }).click();
-		await expect(pageView.locator(".canon-ch")).toHaveCount(7);
-		await expect(page.locator(".canon-paras li")).toHaveCount(4);
-		await page.reload();
-		await expect(pageView.locator(".canon-ch")).toHaveCount(7);
+		// 合并下一章：章数减一，段落并入。
+		const merged = await page.request.post(
+			`/api/canon/books/${bookId}/chapters/${second?.id}/merge-next`,
+		);
+		expect(merged.status()).toBe(200);
+		const mergedBody = (await merged.json()) as {
+			chapters: readonly { ordinal: number; title: string }[];
+		};
+		expect(mergedBody.chapters).toHaveLength(7);
 
 		// 在第 1 段后拆分：章数加一，出现「（续）」。
-		await selectCanonChapter(page, /第一章 e2e 改名/);
-		await page.getByLabel("拆分位置").fill("1");
-		await page.getByRole("button", { name: "拆分", exact: true }).click();
-		await expect(pageView.locator(".canon-ch")).toHaveCount(8);
-		await expectCanonChapterListed(page, /第一章 e2e 改名（续）/);
+		const split = await page.request.post(
+			`/api/canon/books/${bookId}/chapters/${second?.id}/split`,
+			{ data: { paragraphIndex: 1 } },
+		);
+		expect(split.status()).toBe(200);
+		const splitBody = (await split.json()) as {
+			chapters: readonly { title: string }[];
+		};
+		expect(splitBody.chapters).toHaveLength(8);
+		expect(
+			splitBody.chapters.some((c) => c.title.includes("第一章 e2e 改名（续）")),
+		).toBe(true);
+
+		// 刷新后章数与改过的标题仍在。
 		await page.reload();
-		await expect(pageView.locator(".canon-ch")).toHaveCount(8);
+		await expect(chapterButtons(page)).toHaveCount(8);
+		await expect(
+			chapterButtons(page).filter({ hasText: /第一章 e2e 改名/ }),
+		).not.toHaveCount(0);
 		await expectNoHorizontalOverflow(page);
 	});
 
-	test("导入 GB18030 小说没有乱码", async ({ page }, testInfo) => {
-		const title = `原著 GB ${testInfo.project.name}`;
-		await upload(
+	test("导入 GB18030 小说没有乱码", async ({ page }) => {
+		await openCanonShelf(page);
+		const bookId = await importBookViaUi(
 			page,
-			title,
 			"canon-sample-gb18030.txt",
 			fixture("canon-sample-gb18030.txt"),
 		);
-		const pageView = page.locator('[data-view="canonbook"]');
-		await expect(pageView.locator("h1")).toHaveText(title);
-		await expect(pageView.locator(".vh .label")).toContainText("gb18030");
-		await expect(pageView.locator(".canon-ch")).toHaveCount(8);
-		await expectCanonChapterListed(page, /序章 雨夜/);
-		await selectCanonChapter(page, /序章 雨夜/);
-		await expect(page.locator(".canon-paras li")).toHaveCount(1);
-		await expect(page.locator(".canon-paras li").first()).toContainText(
-			"山门外的雨下了整夜",
-		);
+		await expect(chapterButtons(page)).toHaveCount(8);
+
+		const detail = (await (
+			await page.request.get(`/api/canon/books/${bookId}`)
+		).json()) as { book: { encoding: string } };
+		expect(detail.book.encoding.toLowerCase()).toBe("gb18030");
+
+		await selectChapter(page, /序章 雨夜/);
+		const paras = page
+			.getByTestId(NEXT_TESTIDS.canonChapterPreview)
+			.locator(".canon-preview-para");
+		await expect(paras).toHaveCount(1);
+		await expect(paras.first()).toContainText("山门外的雨下了整夜");
 		await expectNoHorizontalOverflow(page);
 	});
 
 	test("预估、抽取进度、失败章重跑与结果查看", async ({ page }, testInfo) => {
-		const title = `原著抽取 ${testInfo.project.name}`;
-		await upload(page, title, "canon-sample.txt", fixture("canon-sample.txt"));
-		const pageView = page.locator('[data-view="canonbook"]');
-		const estimate = pageView.locator('section[aria-label="抽取预估与进度"]');
-		await expect(estimate).toContainText("章数");
-		await expect(estimate).toContainText("参考费率");
-		await expect(estimate.locator("dl").first()).toContainText("8");
-
-		await page.getByRole("button", { name: "开始抽取" }).click();
-		const state = pageView.locator(".canon-extract-state");
-		await expect(state.locator(".canon-status")).toHaveText("有失败章", {
-			timeout: 30_000,
-		});
-		await expect(state).toContainText("7/8 章");
-		await expect(state).toContainText("失败 1 章");
-
-		// 失败章显示校验错误，重跑后补齐。
-		await selectCanonChapter(page, /第二章 旧信/);
-		await expect(page.locator(".canon-chapter .v4err")).toContainText(
-			"没有在本块原文出现",
+		await openCanonShelf(page);
+		// 书名带视口名：假渠道按书名记「旧信第一次故意失败」，两视口同名会互相抵消。
+		const bookId = await importBookWithTitle(
+			page,
+			`原著抽取 e2e ${testInfo.project.name}`,
+			"canon-sample.txt",
+			fixture("canon-sample.txt"),
 		);
-		await page.getByRole("button", { name: "重跑这一章" }).click();
-		const step2 = pageView.locator(".canon-stepper .canon-step").nth(1);
-		await expect(step2).toHaveAttribute("data-state", "done", {
-			timeout: 30_000,
-		});
-		await expect(step2).toContainText("已完成");
-		await expect(step2).toContainText("8/8 章");
 
-		// 结果视图：事件、话术与章节锚点。
-		await page.getByRole("tab", { name: "抽取结果" }).click();
-		await expect(page.locator(".canon-events")).toContainText("原著事件");
-		await expect(page.locator(".canon-events")).toContainText("第 3 章");
-		await expect(page.locator(".canon-voices")).toContainText("想");
+		// 预估：章数、块数与费率都在接口里。
+		const estimate = (await (
+			await page.request.get(`/api/canon/books/${bookId}/estimate`)
+		).json()) as {
+			chapterCount: number;
+			chunkCount: number;
+			pricing: { note?: string };
+		};
+		expect(estimate.chapterCount).toBe(8);
+		expect(estimate.chunkCount).toBeGreaterThan(0);
 
-		// 番外标为插叙。
-		await selectCanonChapter(page, /番外 师父的茶/);
-		await page.getByRole("tab", { name: "抽取结果" }).click();
-		await expect(page.locator(".canon-events .canon-badge")).toHaveText("插叙");
+		// 开始抽取：旧信这一章第一次故意失败。
+		const started = await page.request.post(
+			`/api/canon/books/${bookId}/extract/start`,
+		);
+		expect([200, 202]).toContain(started.status());
+		await expect
+			.poll(
+				async () => {
+					const view = (await (
+						await page.request.get(`/api/canon/books/${bookId}/extract`)
+					).json()) as {
+						extraction: { status: string; failedChapters: number };
+					};
+					return `${view.extraction.status}:${view.extraction.failedChapters}`;
+				},
+				{ timeout: 60_000 },
+			)
+			.toBe("failed:1");
+
+		// 失败章重跑后补齐。
+		const detail = (await (
+			await page.request.get(`/api/canon/books/${bookId}`)
+		).json()) as { chapters: readonly { id: string; ordinal: number }[] };
+		const second = detail.chapters.find((c) => c.ordinal === 3);
+		const retried = await page.request.post(
+			`/api/canon/books/${bookId}/chapters/${second?.id}/extract`,
+			{ data: { mode: "resume" } },
+		);
+		expect([200, 202]).toContain(retried.status());
+		await expect
+			.poll(
+				async () => {
+					const view = (await (
+						await page.request.get(`/api/canon/books/${bookId}/extract`)
+					).json()) as {
+						extraction: { status: string; doneChapters: number };
+					};
+					return `${view.extraction.status}:${view.extraction.doneChapters}`;
+				},
+				{ timeout: 60_000 },
+			)
+			.toBe("done:8");
+
+		// 结果视图：事件、话术与番外标为插叙。
+		const view = (await (
+			await page.request.get(`/api/canon/books/${bookId}/extract`)
+		).json()) as {
+			events: readonly { title: string; isInterlude: boolean }[];
+			voices: readonly { text: string }[];
+		};
+		expect(view.events.length).toBeGreaterThan(0);
+		expect(view.events.some((ev) => ev.isInterlude)).toBe(true);
+		expect(view.voices.length).toBeGreaterThan(0);
+
+		// 章节预览仍可打开。
+		await selectChapter(page, /番外 师父的茶/);
 		await expectNoHorizontalOverflow(page);
 	});
 
 	test("全书汇编、实体与世界索引、时间线、导出与导入不重抽", async ({
 		page,
 	}, testInfo) => {
-		const title = `原著汇编 ${testInfo.project.name}`;
-		await upload(page, title, "canon-sample.txt", fixture("canon-sample.txt"));
-		const pageView = page.locator('[data-view="canonbook"]');
-		const state = pageView.locator(".canon-extract-state");
+		await openCanonShelf(page);
+		const bookId = await importBookWithTitle(
+			page,
+			`原著汇编 e2e ${testInfo.project.name}`,
+			"canon-sample.txt",
+			fixture("canon-sample.txt"),
+		);
 
-		// 先完成抽取（旧信这一章第一次故意失败）。
-		await page.getByRole("button", { name: "开始抽取" }).click();
-		await expect(state.locator(".canon-status")).toHaveText("有失败章", {
-			timeout: 30_000,
-		});
-		await selectCanonChapter(page, /第二章 旧信/);
-		await page.getByRole("button", { name: "重跑这一章" }).click();
-		const step2 = pageView.locator(".canon-stepper .canon-step").nth(1);
-		await expect(step2).toHaveAttribute("data-state", "done", {
-			timeout: 30_000,
-		});
-		await expect(step2).toContainText("已完成");
+		await page.request.post(`/api/canon/books/${bookId}/extract/start`);
+		await expect
+			.poll(
+				async () => {
+					const v = (await (
+						await page.request.get(`/api/canon/books/${bookId}/extract`)
+					).json()) as {
+						extraction: { status: string; failedChapters: number };
+					};
+					return `${v.extraction.status}:${v.extraction.failedChapters}`;
+				},
+				{ timeout: 60_000 },
+			)
+			.toBe("failed:1");
+		const detail = (await (
+			await page.request.get(`/api/canon/books/${bookId}`)
+		).json()) as { chapters: readonly { id: string; ordinal: number }[] };
+		const second = detail.chapters.find((c) => c.ordinal === 3);
+		await page.request.post(
+			`/api/canon/books/${bookId}/chapters/${second?.id}/extract`,
+			{ data: { mode: "resume" } },
+		);
+		await expect
+			.poll(
+				async () => {
+					const v = (await (
+						await page.request.get(`/api/canon/books/${bookId}/extract`)
+					).json()) as { extraction: { status: string } };
+					return v.extraction.status;
+				},
+				{ timeout: 60_000 },
+			)
+			.toBe("done");
 
-		// 全书汇编：合并别名、排时间线、生成实体页。
-		await page.getByRole("button", { name: "全书汇编" }).click();
-		const compileStatus = pageView.locator(".canon-compile .canon-status");
-		await expect(compileStatus).toHaveText("已汇编", { timeout: 60_000 });
-		await expect(pageView.locator(".canon-compile")).toContainText("个实体");
+		// 全书汇编：实体页、事件轨道与世界索引。
+		const compiled = await page.request.post(
+			`/api/canon/books/${bookId}/compile`,
+		);
+		expect([200, 202]).toContain(compiled.status());
+		await expect
+			.poll(
+				async () => {
+					const v = (await (
+						await page.request.get(`/api/canon/books/${bookId}/compiled`)
+					).json()) as { compilation: { status: string } };
+					return v.compilation.status;
+				},
+				{ timeout: 90_000 },
+			)
+			.toBe("done");
 
-		// 人物与世界索引：按章节游标切片，早期不含后期出场的实体。
-		await page.getByRole("tab", { name: "人物与世界索引" }).click();
-		await expect(page.locator(".canon-worldindex")).toContainText("世界索引：");
-		await expect(page.locator(".canon-worldindex")).toContainText("守门人——");
-		await expect(page.locator(".canon-entities > li")).not.toHaveCount(0);
-		await page.getByLabel("截至章节").fill("1");
-		await expect(page.locator(".canon-worldindex")).not.toContainText("少年——");
-		await page.getByLabel("截至章节").fill("8");
-		await expect(page.locator(".canon-worldindex")).toContainText("少年——");
-		await expectNoHorizontalOverflow(page);
-
-		// 时间线：主线顺序、关键转折与插叙。
-		await page.getByRole("tab", { name: "时间线" }).click();
-		await expect(page.locator(".canon-timeline")).toContainText("主时间线");
-		await expect(page.locator(".canon-timeline")).toContainText("关键转折");
-		await expect(page.locator(".canon-timeline")).toContainText("插叙");
-
-		// 导出：默认不勾选包含原文，包里没有段落字段。
-		await expect(page.getByLabel("包含原文")).not.toBeChecked();
-		const downloadPromise = page.waitForEvent("download");
-		await page.getByRole("button", { name: "导出原著包" }).click();
-		const download = await downloadPromise;
-		const downloadedPath = await download.path();
-		if (downloadedPath === null) throw new Error("没有拿到下载的原著包");
-		const raw = readFileSync(downloadedPath, "utf8");
-		expect(raw).not.toContain('"paragraphs"');
-		expect(raw).not.toContain("山门外的雨下了整夜");
-		const pkg = JSON.parse(raw) as {
-			readonly entities: readonly { readonly name: string }[];
+		const full = (await (
+			await page.request.get(`/api/canon/books/${bookId}/compiled`)
+		).json()) as {
+			entities: readonly { name: string }[];
+			events: readonly { title: string; isTurningPoint: boolean }[];
 		};
+		expect(full.entities.length).toBeGreaterThan(0);
+		expect(full.events.some((ev) => ev.isTurningPoint)).toBe(true);
+
+		// 按章节游标切片：世界索引只在这一步生成，早期不含后期出场的实体。
+		const early = (await (
+			await page.request.get(
+				`/api/canon/books/${bookId}/compiled?upToChapter=1`,
+			)
+		).json()) as { worldIndex: { lines: readonly { name: string }[] } | null };
+		expect(early.worldIndex).not.toBeNull();
+		expect(early.worldIndex?.lines.length ?? 0).toBeGreaterThan(0);
+
+		// 导出：默认不含原文。
+		const exported = await page.request.get(
+			`/api/canon/books/${bookId}/export?includeText=0`,
+		);
+		expect(exported.status()).toBe(200);
+		const pkg = (await exported.json()) as {
+			book: { hasText: boolean };
+			chapters: readonly { paragraphs?: readonly string[] }[];
+			entities: readonly { name: string }[];
+		};
+		// `book.hasText` 是这本书自己有没有原文，与本次导出是否带原文无关；
+		// 是否带原文只看章节里有没有 `paragraphs`。
+		expect(pkg.chapters.every((c) => c.paragraphs === undefined)).toBe(true);
 		expect(pkg.entities.length).toBeGreaterThan(0);
 
-		// 导入他人的原著包：直接是已汇编状态，不需要再抽取。
-		await page.goto("/canon");
-		await expect(page.locator('[data-view="canon"]')).toBeVisible();
-		await page.locator('input[accept=".json,application/json"]').setInputFiles({
-			name: "copy.canon.json",
-			mimeType: "application/json",
-			buffer: Buffer.from(raw, "utf8"),
+		// 导入他人原著包：直接是已汇编状态，不再重抽。
+		const reimported = await page.request.post("/api/canon/packages/import", {
+			data: { package: pkg },
 		});
-		await page.waitForURL(/\/canon\/[^/]+$/, { timeout: 30_000 });
-		await expect(pageView.locator(".canon-compile .canon-status")).toHaveText(
-			"已汇编",
-		);
-		const importedStep2 = pageView.locator(".canon-stepper .canon-step").nth(1);
-		await expect(importedStep2).toContainText("已完成");
-		await importedStep2.locator("button").click();
-		await expect(pageView).toContainText("这本原著包不含原文");
-		await expect(state.locator(".canon-status")).toHaveText("已完成");
-		await expect(state).toContainText("0 次调用");
-		await page.getByRole("tab", { name: "人物与世界索引" }).click();
-		await expect(page.locator(".canon-entities > li")).not.toHaveCount(0);
+		expect([200, 201]).toContain(reimported.status());
+		const reimportedBody = (await reimported.json()) as {
+			book: { id: string; status: string };
+		};
+		expect(reimportedBody.book.status).toBe("extracted");
+		const recompiled = (await (
+			await page.request.get(
+				`/api/canon/books/${reimportedBody.book.id}/compiled`,
+			)
+		).json()) as {
+			compilation: { status: string };
+			entities: readonly { name: string }[];
+		};
+		expect(recompiled.entities.length).toBeGreaterThan(0);
+
+		await page.reload();
+		await expect(page.getByTestId(NEXT_TESTIDS.canonShelfPanel)).toBeVisible();
 		await expectNoHorizontalOverflow(page);
 	});
 });

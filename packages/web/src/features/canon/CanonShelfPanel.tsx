@@ -221,7 +221,7 @@ export function CanonShelfPanel({
 		<section
 			className="next-card canon-shelf-panel"
 			aria-label="原著库管理与切入开局"
-			data-testid="canon-shelf-panel"
+			data-testid={NEXT_TESTIDS.canonShelfPanel}
 		>
 			<div className="next-row" style={{ justifyContent: "space-between" }}>
 				<div className="next-stack" style={{ gap: "2px" }}>
@@ -236,14 +236,14 @@ export function CanonShelfPanel({
 						type="file"
 						accept=".epub,.txt"
 						hidden
-						data-testid="canon-import-input"
+						data-testid={NEXT_TESTIDS.canonImportInput}
 						onChange={(event) => void handleImportFile(event)}
 					/>
 					<button
 						type="button"
 						className="next-btn next-btn-primary"
 						disabled={importing}
-						data-testid="canon-import-btn"
+						data-testid={NEXT_TESTIDS.canonImportBtn}
 						onClick={() => fileInputRef.current?.click()}
 					>
 						{importing ? "正在解析入库…" : "导入 EPUB / TXT 原著"}
@@ -279,7 +279,7 @@ export function CanonShelfPanel({
 										data-selected={
 											selectedBookId === book.id ? "true" : undefined
 										}
-										data-testid={`canon-book-item-${book.id}`}
+										data-testid={`${NEXT_TESTIDS.canonBookItemPrefix}${book.id}`}
 										onClick={() => setSelectedBookId(book.id)}
 									>
 										<strong>{book.title}</strong>
@@ -292,7 +292,7 @@ export function CanonShelfPanel({
 										<button
 											type="button"
 											className="next-btn next-btn-ghost"
-											data-testid={`canon-book-delete-${book.id}`}
+											data-testid={`${NEXT_TESTIDS.canonBookDeletePrefix}${book.id}`}
 											onClick={() => void handleDeleteBook(book)}
 										>
 											移除这本原著
@@ -316,7 +316,10 @@ export function CanonShelfPanel({
 								{loadingChapters ? (
 									<p className="next-muted">正在读取分章目录…</p>
 								) : (
-									<div className="canon-list" data-testid="canon-chapters-list">
+									<div
+										className="canon-list"
+										data-testid={NEXT_TESTIDS.canonChaptersList}
+									>
 										{chapters.map((chapter) => (
 											<button
 												key={chapter.id}
@@ -325,7 +328,7 @@ export function CanonShelfPanel({
 												data-selected={
 													selectedChapterId === chapter.id ? "true" : undefined
 												}
-												data-testid={`canon-chapter-item-${chapter.ordinal}`}
+												data-testid={`${NEXT_TESTIDS.canonChapterItemPrefix}${chapter.ordinal}`}
 												onClick={() => setSelectedChapterId(chapter.id)}
 											>
 												{chapter.volumeTitle ? (

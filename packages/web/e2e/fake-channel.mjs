@@ -384,6 +384,25 @@ function eventBatch(userContent) {
 	);
 }
 
+/**
+ * 原著绑定时场记会被要求判「这一楼是否演完当前原著事件」。
+ * 假渠道按本轮楼层正文是否真的写到这件事件作答：写到才算演完。
+ * 一律返回 true 会让「从这里开始」刚钉住的事件立刻被推走。
+ * 楼层块在 system 里，不在 user 尾部，所以要读整份提示词。
+ */
+function canonCompletedFor(system, userText) {
+	const title =
+		/当前原著事件[\s\S]*?- 「([^」]+)」/.exec(`${system}\n${userText}`)?.[1] ??
+		"";
+	if (title.length === 0) return false;
+	const prose = [
+		...`${system}\n${userText}`.matchAll(/<楼层[^>]*>([\s\S]*?)<\/楼层>/g),
+	]
+		.map((m) => m[1] ?? "")
+		.join("\n");
+	return prose.includes(title);
+}
+
 /** 每楼的局面更新（场记）：按提示词或末尾「本轮要求」里要的部分作答。 */
 function sceneLog(system, userText = "") {
 	const reqMatch = /- 输出字段：([^\r\n]+)/.exec(userText);
@@ -400,6 +419,9 @@ function sceneLog(system, userText = "") {
 		states: [],
 		present: ["林雪"],
 		sceneEnds: false,
+		...(wants("canonCompleted")
+			? { canonCompleted: canonCompletedFor(system, userText) }
+			: {}),
 		...(wants("sceneCard")
 			? {
 					sceneCard: {

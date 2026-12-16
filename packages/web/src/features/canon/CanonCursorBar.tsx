@@ -1,5 +1,6 @@
 import type { CanonDirectionView } from "@dramaticer/protocol";
 import { memo, useEffect, useState } from "react";
+import { NEXT_TESTIDS } from "../../lib/testids";
 import { useCanonCursor } from "./useCanonCursor";
 import "./canon.css";
 
@@ -38,12 +39,12 @@ export const CanonCursorBar = memo(function CanonCursorBar({
 	return (
 		<div
 			className="canon-cursor-bar"
-			data-testid="canon-cursor-bar"
+			data-testid={NEXT_TESTIDS.canonCursorBar}
 			aria-label="原著游标与蝴蝶效应栏"
 		>
 			<div className="canon-cursor-group">
 				<span className="next-badge next-badge-accent">原著游标</span>
-				<span data-testid="canon-cursor-window">
+				<span data-testid={NEXT_TESTIDS.canonCursorWindow}>
 					《{cursor.bookTitle}》 第 {cursor.currentChapterOrdinal}/
 					{cursor.totalChapters} 章{cursor.paraText}
 					{cursor.subtitle ? ` · ${cursor.subtitle}` : ""}
@@ -55,7 +56,7 @@ export const CanonCursorBar = memo(function CanonCursorBar({
 					type="button"
 					className="next-btn"
 					disabled={cursor.busy || cursor.currentChapterOrdinal <= 1}
-					data-testid="canon-cursor-prev-btn"
+					data-testid={NEXT_TESTIDS.canonCursorPrevBtn}
 					onClick={() =>
 						void cursor.moveToChapter(cursor.currentChapterOrdinal - 1, false)
 					}
@@ -68,7 +69,7 @@ export const CanonCursorBar = memo(function CanonCursorBar({
 					disabled={
 						cursor.busy || cursor.currentChapterOrdinal >= cursor.totalChapters
 					}
-					data-testid="canon-cursor-next-btn"
+					data-testid={NEXT_TESTIDS.canonCursorNextBtn}
 					onClick={() =>
 						void cursor.moveToChapter(cursor.currentChapterOrdinal + 1, false)
 					}
@@ -81,7 +82,7 @@ export const CanonCursorBar = memo(function CanonCursorBar({
 					style={{ width: "auto", padding: "2px 8px" }}
 					value={jumpChapter}
 					disabled={cursor.busy}
-					data-testid="canon-cursor-jump-select"
+					data-testid={NEXT_TESTIDS.canonCursorJumpSelect}
 					onChange={(e) =>
 						setJumpChapter(Number.parseInt(e.target.value, 10) || 1)
 					}
@@ -96,7 +97,7 @@ export const CanonCursorBar = memo(function CanonCursorBar({
 					type="button"
 					className="next-btn"
 					disabled={cursor.busy}
-					data-testid="canon-cursor-jump-btn"
+					data-testid={NEXT_TESTIDS.canonCursorJumpBtn}
 					onClick={() => void cursor.moveToChapter(jumpChapter, true)}
 				>
 					跳章
@@ -108,14 +109,14 @@ export const CanonCursorBar = memo(function CanonCursorBar({
 					}
 					aria-pressed={cursor.antiSpoilerOn}
 					disabled={cursor.busy}
-					data-testid="canon-anti-spoiler-toggle"
+					data-testid={NEXT_TESTIDS.canonAntiSpoilerToggle}
 					onClick={() => void cursor.toggleAntiSpoiler()}
 				>
 					{cursor.antiSpoilerOn ? "防剧透：开启" : "防剧透：关闭"}
 				</button>
 				<span
 					className="canon-deviation-meter"
-					data-testid="canon-butterfly-deviation"
+					data-testid={NEXT_TESTIDS.canonButterflyDeviation}
 					data-deviation={cursor.deviation.percent}
 				>
 					<span className="canon-deviation-track" aria-hidden="true">
