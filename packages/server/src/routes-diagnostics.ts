@@ -39,20 +39,23 @@ import {
 import type { ApiRouteOptions } from "./routes.js";
 import { updateStoryPluginScopeWithSafeMode } from "./story-plugin-scope.js";
 
-const DEFAULT_USAGE_DAYS = 30;
-const MAX_USAGE_DAYS = 365;
+export const DEFAULT_USAGE_DAYS = 30;
+export const MAX_USAGE_DAYS = 365;
 
 function round1(value: number): number {
 	return Math.round(value * 10) / 10;
 }
 
-/** 聚合最近 `days` 天跨故事的只读用量指标（委托 core `UsageRepo` SSOT，不含任何故事标识或正文）。 */
+/** 聚合最近 `days` 天只读用量指标；传入 `storyId` 时只统计能归属到该故事的调用（归属不到的不计入）。 */
 export function computeUsageStats(
 	store: StoryStore,
 	days: number,
 	nowMs: number,
+	storyId?: string,
 ): UsageStatsView {
-	return store.queryUsageStats({ days, nowMs });
+	return store.queryUsageStats(
+		storyId === undefined ? { days, nowMs } : { days, nowMs, storyId },
+	);
 }
 
 /** 剥离任何可能残留在自由文本中的绝对路径、API 密钥样式或含参 URL，守牢 I2。 */

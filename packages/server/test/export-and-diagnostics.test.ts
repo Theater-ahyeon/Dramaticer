@@ -406,6 +406,126 @@ describe("用量统计与 I2 脱敏诊断包路由", () => {
 		expect(badDays.status).toBe(400);
 	});
 
+	it("GET /api/stories/:id/usage 只统计能归属到该故事的调用（含后台任务与归属不到样本排除）", async () => {
+		const dir = tempDir();
+		const fixedNow = Date.parse("2026-12-06T12:00:00.000Z");
+		const running = await startServer({
+			dbPath: join(dir, "story.db"),
+			webRoot: join(dir, "web"),
+			host: "127.0.0.1",
+			port: 0,
+			password: null,
+			now: () => fixedNow,
+			log: () => {},
+		});
+		onTestFinished(() => running.close());
+		const demo = running.store.createStory({
+			id: "story-demo",
+			title: "示例故事",
+		});
+		const other = running.store.createStory({
+			id: "story-other",
+			title: "其它故事",
+		});
+		running.store.recordLlmUsage({
+			createdAt: "2026-12-06T10:00:00.000Z",
+			role: "writer",
+			source: "turn",
+			model: "m-demo",
+			storyId: demo.id,
+			calls: 1,
+			promptTokens: 100,
+			completionTokens: 20,
+			totalTokens: 120,
+		});
+		const otherAssistant = running.store.appendNode({
+			storyId: other.id,
+			parentId: null,
+			role: "assistant",
+			raw: "别处开场",
+			createdAt: "2026-12-06T10:01:00.000Z",
+		});
+		running.store.appendNode({
+			storyId: other.id,
+			parentId: otherAssistant.id,
+			role: "user",
+			raw: "别处发言",
+			createdAt: "2026-12-06T10:01:30.000Z",
+		});
+		const otherJob = running.store.enqueueMissingBackgroundJobs({
+			storyId: other.id,
+			kinds: ["scene_log"],
+			createdAt: "2026-12-06T10:02:00.000Z",
+		})[0];
+		expect(otherJob).toBeDefined();
+		running.store.recordLlmUsage({
+			createdAt: "2026-12-06T10:02:01.000Z",
+			role: "planner",
+			source: "scene_log",
+			model: "m-other-bg",
+			calls: 2,
+			promptTokens: 300,
+			completionTokens: 60,
+			totalTokens: 360,
+			backgroundJobId: otherJob?.id ?? null,
+		});
+		running.store.recordLlmUsage({
+			createdAt: "2026-12-06T10:02:30.000Z",
+			role: "assistant",
+			source: "assistant",
+			model: "m-unattributed",
+			calls: 1,
+			promptTokens: 50,
+			completionTokens: 10,
+			totalTokens: 60,
+		});
+
+		const globalRes = await fetch(`${running.origin}/api/stats/usage?days=30`);
+		expect(globalRes.status).toBe(200);
+		const global = (await globalRes.json()) as UsageStatsView;
+		expect(global.totalCalls).toBe(4);
+		expect(global.totalTokens).toBe(540);
+
+		const demoRes = await fetch(
+			`${running.origin}/api/stories/story-demo/usage?days=30`,
+		);
+		expect(demoRes.status).toBe(200);
+		const demoStats = (await demoRes.json()) as UsageStatsView;
+		expect(demoStats.totalCalls).toBe(1);
+		expect(demoStats.totalTokens).toBe(120);
+		expect(demoStats.byModel.map((entry) => entry.model)).toEqual(["m-demo"]);
+
+		const otherRes = await fetch(
+			`${running.origin}/api/stories/story-other/usage?days=30`,
+		);
+		expect(otherRes.status).toBe(200);
+		const otherStats = (await otherRes.json()) as UsageStatsView;
+		expect(otherStats.totalCalls).toBe(2);
+		expect(otherStats.totalTokens).toBe(360);
+		expect(otherStats.byModel.map((entry) => entry.model)).toEqual([
+			"m-other-bg",
+		]);
+
+		const missingRes = await fetch(
+			`${running.origin}/api/stories/story-missing/usage?days=30`,
+		);
+		expect(missingRes.status).toBe(404);
+
+		const badDays = await fetch(
+			`${running.origin}/api/stories/story-demo/usage?days=0`,
+		);
+		expect(badDays.status).toBe(400);
+		const nonNumericDays = await fetch(
+			`${running.origin}/api/stories/story-demo/usage?days=abc`,
+		);
+		expect(nonNumericDays.status).toBe(400);
+		const wrongMethod = await fetch(
+			`${running.origin}/api/stories/story-demo/usage?days=30`,
+			{ method: "POST" },
+		);
+		expect(wrongMethod.status).toBe(405);
+	});
+
 	it("真实流式回合 + 后台排空 + 应用内助手执行后，GET /api/stats/usage?days=30 返回准确非零总计与角色/模型分项", async () => {
 		const dir = tempDir();
 		let writerCallCount = 0;

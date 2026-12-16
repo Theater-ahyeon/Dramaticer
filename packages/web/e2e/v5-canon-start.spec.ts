@@ -113,13 +113,17 @@ async function startCanonStory(
 
 test.describe("从原著开局", () => {
 	test.beforeEach(async ({ page }) => {
-		await page.addInitScript(() => {
-			localStorage.setItem(
-				"dramaticer.onDemandModules",
-				JSON.stringify({ "native.canon": true }),
-			);
-		});
 		await login(page);
+		const enabled = await page.request.put("/api/plugins/global", {
+			data: { switches: { "native.canon": true } },
+		});
+		expect(enabled.ok()).toBeTruthy();
+	});
+	test.afterEach(async ({ page }) => {
+		const res = await page.request.put("/api/plugins/global", {
+			data: { switches: { "native.canon": false } },
+		});
+		expect(res.ok()).toBeTruthy();
 	});
 
 	test("扮演原著人物：人物不进 NPC 名册", async ({ page }, testInfo) => {

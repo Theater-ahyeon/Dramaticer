@@ -19,6 +19,7 @@ import { api } from "../api";
 import { useModalFocusTrap } from "../lib/modal-focus-trap";
 import {
 	ON_DEMAND_MODULES,
+	isServerBackedOnDemandModule,
 	saveOnDemandModuleSwitch,
 } from "../lib/on-demand-modules";
 import { OverlayStackProvider } from "../lib/overlay-stack";
@@ -120,22 +121,31 @@ function NextShellFrame({ active = true }: { readonly active?: boolean }) {
 
 	const handleResetSafeDefaults = useCallback(async () => {
 		try {
+			const serverSwitches: Record<string, boolean> = {};
 			for (const mod of ON_DEMAND_MODULES) {
-				saveOnDemandModuleSwitch(mod.id, false);
+				if (isServerBackedOnDemandModule(mod.id)) {
+					serverSwitches[mod.id] = false;
+				}
 			}
-			await api.updateGlobalPlugins({
-				switches: {
-					"native.canon": false,
-					"native.visual-stage": false,
-					"native.living-world": false,
-				},
-			});
+			if (Object.keys(serverSwitches).length > 0) {
+				await api.updateGlobalPlugins({ switches: serverSwitches });
+				if (activeStoryId) {
+					await api.updateStoryPlugins(activeStoryId, {
+						switches: serverSwitches,
+					});
+				}
+			}
+			for (const mod of ON_DEMAND_MODULES) {
+				if (!isServerBackedOnDemandModule(mod.id)) {
+					saveOnDemandModuleSwitch(mod.id, false);
+				}
+			}
 			updateAppearance({ customCss: "" });
 			toast("已重置扩展开关并清除自定义样式");
 		} catch (err) {
 			toast(err instanceof Error ? err.message : "重置安全配置失败");
 		}
-	}, [toast, updateAppearance]);
+	}, [activeStoryId, toast, updateAppearance]);
 
 	const handleExitSafeMode = useCallback(() => {
 		setSafeBannerDismissed(true);

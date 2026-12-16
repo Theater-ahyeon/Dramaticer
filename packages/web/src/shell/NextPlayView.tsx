@@ -12,9 +12,8 @@ import { api } from "../api";
 import { ErrorNotice } from "../components/ErrorNotice";
 import { compileEntityMatcher } from "../lib/entity-matcher";
 import {
-	isStoryServerModuleEnabled,
-	resolvePlayCanonEnabled,
-	resolvePlayModuleEnabled,
+	resolvePlayModuleState,
+	resolveServerModuleState,
 } from "../lib/on-demand-modules";
 import type { WorkbenchTab } from "../lib/shell-store";
 import { useToast } from "../lib/toast";
@@ -283,18 +282,16 @@ export function NextPlayView({
 		plugins: session.plugins,
 		storyId,
 	};
-	const visualStageEnabled = resolvePlayModuleEnabled(
-		"native.visual-stage",
-		stageModInput,
-	);
-	const serverVisualStageEnabled = isStoryServerModuleEnabled(
-		"native.visual-stage",
-		{ settings: session.settings, plugins: session.plugins },
-	);
-	const canonEnabled = resolvePlayCanonEnabled({
-		...stageModInput,
-		hasServerCanonBinding: (session.direction?.canon ?? null) !== null,
-	});
+	const visualStageEnabled =
+		resolvePlayModuleState("native.visual-stage", stageModInput) === "enabled";
+	const serverVisualStageEnabled =
+		resolveServerModuleState("native.visual-stage", session.plugins) ===
+		"enabled";
+	const canonEnabled =
+		resolvePlayModuleState("native.canon", {
+			...stageModInput,
+			hasServerCanonBinding: (session.direction?.canon ?? null) !== null,
+		}) === "enabled";
 	const visibleCanonInfo = canonEnabled
 		? (session.direction?.canon ?? null)
 		: null;
@@ -533,6 +530,7 @@ export function NextPlayView({
 						isStreaming={session.isStreaming}
 						settings={session.settings}
 						direction={session.direction}
+						plugins={session.plugins}
 						serverVisualStageEnabled={serverVisualStageEnabled}
 						onClose={() => shellStore.setWorkbenchOpen(false)}
 						onSelectTab={(tab) => shellStore.setWorkbenchTab(tab, true)}

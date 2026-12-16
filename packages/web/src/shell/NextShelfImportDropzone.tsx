@@ -12,12 +12,12 @@ import {
 import { useNavigate } from "react-router-dom";
 import { ApiError, api } from "../api";
 import { ErrorNotice } from "../components/ErrorNotice";
-import { saveOnDemandModuleSwitch } from "../lib/on-demand-modules";
 import { useToast } from "../lib/toast";
 import { NEXT_TESTIDS } from "./testids";
 
 export interface NextShelfImportDropzoneProps {
 	readonly canonEnabled?: boolean;
+	readonly activeStoryId?: string | null;
 	readonly onOpenStory: (storyId: string) => void;
 	readonly onImported: () => void;
 	readonly onCanonImported: (result: ImportCanonBookResult) => void;
@@ -55,6 +55,7 @@ async function readFileBytes(file: File): Promise<Uint8Array> {
 
 export function NextShelfImportDropzone({
 	canonEnabled = true,
+	activeStoryId = null,
 	onOpenStory,
 	onImported,
 	onCanonImported,
@@ -236,13 +237,11 @@ export function NextShelfImportDropzone({
 		setError(null);
 		setBusyLabel(`正在启用原著能力并导入「${pendingCanon.fileName}」…`);
 		try {
-			saveOnDemandModuleSwitch("native.canon", true);
-			try {
-				await api.updateGlobalPlugins({ switches: { "native.canon": true } });
-			} catch (err) {
-				if (!(err instanceof ApiError && err.status === 400)) {
-					throw err;
-				}
+			await api.updateGlobalPlugins({ switches: { "native.canon": true } });
+			if (activeStoryId) {
+				await api.updateStoryPlugins(activeStoryId, {
+					switches: { "native.canon": true },
+				});
 			}
 			onCanonEnabled?.();
 			await importCanonPayload(pendingCanon.fileName, pendingCanon.dataBase64);

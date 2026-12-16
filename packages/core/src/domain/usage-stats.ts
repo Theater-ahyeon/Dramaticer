@@ -75,8 +75,8 @@ export interface LlmUsageEventRecord {
 export interface QueryUsageStatsOptions {
 	readonly days?: number;
 	readonly nowMs?: number;
+	readonly storyId?: string;
 }
-
 export interface CoreUsageStatsSummary {
 	readonly calls: number;
 	readonly promptTokens: number;

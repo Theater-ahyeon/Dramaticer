@@ -14,7 +14,10 @@ import {
 	loadRuntimeComputeProfile,
 	saveRuntimeComputeProfile,
 } from "../lib/compute-profile";
-import { resolvePlayModuleEnabled } from "../lib/on-demand-modules";
+import {
+	type OnDemandPluginFlag,
+	resolvePlayModuleState,
+} from "../lib/on-demand-modules";
 import { exportStoryTemplateFile } from "../lib/story-export";
 import { useToast } from "../lib/toast";
 export { NextWorkbenchInspectorSlot } from "./NextWorkbenchRunLog";
@@ -50,24 +53,26 @@ export function NextWorkbenchVisualStageSlot(props: {
 	readonly storyId: string;
 	readonly settings: StorySettings | null;
 	readonly capabilities?: readonly string[];
+	readonly plugins?: readonly OnDemandPluginFlag[];
 	readonly serverVisualStageEnabled?: boolean;
 	readonly onSettingsUpdated?: (next: StorySettings) => void;
 }) {
-	const { storyId, settings, capabilities, onSettingsUpdated } = props;
+	const { storyId, settings, capabilities, plugins, onSettingsUpdated } = props;
 	const toast = useToast();
 	const [expanded, setExpanded] = useState(false);
-	const [synced, setSynced] = useState(props.serverVisualStageEnabled ?? true);
+	const [synced, setSynced] = useState(props.serverVisualStageEnabled ?? false);
 	const [syncing, setSyncing] = useState(false);
 	useEffect(() => {
 		if (props.serverVisualStageEnabled) setSynced(true);
 	}, [props.serverVisualStageEnabled]);
 	if (
 		!storyId ||
-		!resolvePlayModuleEnabled("native.visual-stage", {
+		resolvePlayModuleState("native.visual-stage", {
 			capabilities,
 			settings,
 			storyId,
-		})
+			plugins,
+		}) !== "enabled"
 	) {
 		return null;
 	}
@@ -82,6 +87,7 @@ export function NextWorkbenchVisualStageSlot(props: {
 				setSynced(true);
 			} catch (err) {
 				toast(err instanceof Error ? err.message : "同步视觉舞台开关失败");
+				return;
 			} finally {
 				setSyncing(false);
 			}
@@ -121,9 +127,13 @@ export function NextWorkbenchLivingWorldSlot(props: {
 	readonly storyId: string;
 	readonly settings: StorySettings | null;
 	readonly capabilities?: readonly string[];
+	readonly plugins?: readonly OnDemandPluginFlag[];
 }) {
 	const [expanded, setExpanded] = useState(false);
-	if (!props.storyId || !resolvePlayModuleEnabled("native.living-world", props))
+	if (
+		!props.storyId ||
+		resolvePlayModuleState("native.living-world", props) !== "enabled"
+	)
 		return null;
 	return (
 		<div className="next-stack">
@@ -198,6 +208,7 @@ export interface NextWorkbenchLoreTabProps {
 	readonly storyTitle?: string;
 	readonly settings: StorySettings | null;
 	readonly lore: StoryLoreView | null;
+	readonly plugins?: readonly OnDemandPluginFlag[];
 	readonly serverVisualStageEnabled?: boolean;
 	readonly onChangeMode: (mode: WritingMode) => void;
 	readonly onSettingsUpdated?: (next: StorySettings) => void;
@@ -214,6 +225,7 @@ export const NextWorkbenchLoreTab = memo(function NextWorkbenchLoreTab(
 		storyTitle,
 		settings,
 		lore,
+		plugins,
 		serverVisualStageEnabled,
 		onChangeMode,
 		onSettingsUpdated,
@@ -575,6 +587,7 @@ export const NextWorkbenchLoreTab = memo(function NextWorkbenchLoreTab(
 			<NextWorkbenchVisualStageSlot
 				storyId={storyId}
 				settings={settings}
+				plugins={plugins}
 				serverVisualStageEnabled={serverVisualStageEnabled}
 				onSettingsUpdated={onSettingsUpdated}
 			/>

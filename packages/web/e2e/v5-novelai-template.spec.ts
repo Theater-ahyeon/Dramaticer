@@ -25,12 +25,9 @@ test.describe("NovelAI 模板扩展参数", () => {
 			data: { id: storyId, title: `NAI 模板 ${storyId}` },
 		});
 		expect(created.ok()).toBeTruthy();
-		// 视觉工坊槽位只认 settings.pluginOverrides.switches（`PUT /plugins`
-		// 写的是另一张 plugin_scope 表，不进这里）。
-		const enabled = await page.request.put(`/api/stories/${storyId}/settings`, {
-			data: {
-				pluginOverrides: { switches: { "native.visual-stage": true } },
-			},
+		// 视觉工坊槽位只认服务端插件作用域的 `plugins[].enabled`。
+		const enabled = await page.request.put(`/api/stories/${storyId}/plugins`, {
+			data: { switches: { "native.visual-stage": true } },
 		});
 		expect(enabled.ok()).toBeTruthy();
 

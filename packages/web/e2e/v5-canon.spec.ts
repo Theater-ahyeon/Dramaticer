@@ -17,14 +17,12 @@ function fixture(name: string): Buffer {
 	return readFileSync(join(FIXTURES, name));
 }
 
-/** 原著模块是按需模块（`native.canon`），默认关闭；开页前把它打开。 */
+/** 原著模块是按需模块（`native.canon`），默认关闭；在服务端全局插件作用域打开。 */
 async function enableCanonModule(page: Page): Promise<void> {
-	await page.addInitScript(() => {
-		localStorage.setItem(
-			"dramaticer.onDemandModules",
-			JSON.stringify({ "native.canon": true }),
-		);
+	const res = await page.request.put("/api/plugins/global", {
+		data: { switches: { "native.canon": true } },
 	});
+	expect(res.ok()).toBeTruthy();
 }
 
 async function openCanonShelf(page: Page): Promise<void> {
@@ -91,8 +89,14 @@ async function selectChapter(page: Page, pattern: RegExp): Promise<void> {
 
 test.describe("原著导入与分章", () => {
 	test.beforeEach(async ({ page }) => {
-		await enableCanonModule(page);
 		await login(page);
+		await enableCanonModule(page);
+	});
+	test.afterEach(async ({ page }) => {
+		const res = await page.request.put("/api/plugins/global", {
+			data: { switches: { "native.canon": false } },
+		});
+		expect(res.ok()).toBeTruthy();
 	});
 
 	test("导入 UTF-8 小说后能改标题、合并、拆分并刷新保留", async ({ page }) => {

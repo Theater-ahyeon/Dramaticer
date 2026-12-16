@@ -65,6 +65,25 @@ async function setFakeBackgroundRule(
 	expect(res.ok()).toBe(true);
 }
 
+async function resetFakeBackgroundRule(
+	page: Page,
+	fakeOrigin: string,
+): Promise<void> {
+	const res = await page.request.post(`${fakeOrigin}/__control/background`, {
+		data: { mode: "ok" },
+		headers: { connection: "close" },
+	});
+	expect(res.ok()).toBe(true);
+	const state = await page.request.get(`${fakeOrigin}/__control/background`);
+	expect(state.ok()).toBe(true);
+	const rule = (await state.json()) as {
+		readonly mode?: string;
+		readonly patterns?: readonly string[];
+	};
+	expect(rule.mode).toBe("ok");
+	expect(rule.patterns ?? []).toEqual([]);
+}
+
 async function pollHealth(
 	page: Page,
 	storyId: string,
@@ -118,7 +137,7 @@ test.describe("P1-a 后台健康灯、连续失败横幅与共享祖先安全重
 
 	test.afterEach(async ({ page }) => {
 		if (fakeOrigin !== "") {
-			await setFakeBackgroundRule(page, fakeOrigin, { mode: "ok" });
+			await resetFakeBackgroundRule(page, fakeOrigin);
 		}
 	});
 

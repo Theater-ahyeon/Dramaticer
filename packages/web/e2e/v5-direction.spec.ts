@@ -298,14 +298,9 @@ test.describe("剧情走向", () => {
 			db.close();
 		}
 
-		// 活体世界是可选模块（native.living-world），开关读故事设置的 pluginOverrides。
-		const enabled = await page.request.put(`/api/stories/${storyId}/settings`, {
-			data: {
-				pluginOverrides: {
-					config: {},
-					switches: { "native.living-world": true },
-				},
-			},
+		// 活体世界是可选模块（native.living-world），在服务端故事插件作用域启用。
+		const enabled = await page.request.put(`/api/stories/${storyId}/plugins`, {
+			data: { switches: { "native.living-world": true } },
 		});
 		expect(enabled.ok()).toBe(true);
 		await page.goto(`/stories/${storyId}/play`);

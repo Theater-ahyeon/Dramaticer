@@ -69,12 +69,10 @@ function packageView() {
 }
 
 async function enableCanonModule(page: Page): Promise<void> {
-	await page.addInitScript(() => {
-		localStorage.setItem(
-			"dramaticer.onDemandModules",
-			JSON.stringify({ "native.canon": true }),
-		);
+	const res = await page.request.put("/api/plugins/global", {
+		data: { switches: { "native.canon": true } },
 	});
+	expect(res.ok()).toBeTruthy();
 }
 
 /**
@@ -128,8 +126,14 @@ async function sendFloor(page: Page, text: string): Promise<void> {
 
 test.describe("原著窗口", () => {
 	test.beforeEach(async ({ page }) => {
-		await enableCanonModule(page);
 		await login(page);
+		await enableCanonModule(page);
+	});
+	test.afterEach(async ({ page }) => {
+		const res = await page.request.put("/api/plugins/global", {
+			data: { switches: { "native.canon": false } },
+		});
+		expect(res.ok()).toBeTruthy();
 	});
 
 	test("每轮可见当前原著事件；推进 2 件与从这里开始改变窗口", async ({

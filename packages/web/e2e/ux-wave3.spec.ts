@@ -144,12 +144,12 @@ test.describe("Wave 3A 双端交互与文案精修 E2E", () => {
 			.poll(() => openingsCalls, { timeout: 3_000 })
 			.toBe(initialCalls);
 
-		// 工作台「导演」签里的活体世界面板：打开幕后提案后可以暂停推进。
-		await page.request.put(`/api/stories/${storyId}/settings`, {
-			data: {
-				pluginOverrides: { switches: { "native.living-world": true } },
-			},
-		});
+		// 工作台「导演」签里的活体世界面板：在服务端插件作用域启用 native.living-world。
+		const enabledLivingWorld = await page.request.put(
+			`/api/stories/${storyId}/plugins`,
+			{ data: { switches: { "native.living-world": true } } },
+		);
+		expect(enabledLivingWorld.ok()).toBeTruthy();
 		await page.reload();
 		await expect(page.getByTestId(NEXT_TESTIDS.playView)).toBeVisible();
 		await openWorkbenchTab(page, "director");

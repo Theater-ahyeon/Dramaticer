@@ -7,6 +7,7 @@ import type {
 import { Suspense, lazy, memo, useEffect, useMemo, useState } from "react";
 import { api } from "../api";
 import type { AvatarPoseState } from "../features/companion/avatar-renderer";
+import { useToast } from "../lib/toast";
 import { NEXT_TESTIDS } from "./testids";
 
 const CompanionStage = lazy(() =>
@@ -55,6 +56,7 @@ export const NextCompanionStageSlot = memo(function NextCompanionStageSlot({
 	readonly onFloorsMutated?: () => void;
 	readonly onStageUpdated?: (next: StageModeStateView) => void;
 }) {
+	const toast = useToast();
 	const [workbenchOpen, setWorkbenchOpen] = useState(false);
 	const [serverSynced, setServerSynced] = useState(serverVisualStageEnabled);
 	const [syncingServer, setSyncingServer] = useState(false);
@@ -71,12 +73,13 @@ export const NextCompanionStageSlot = memo(function NextCompanionStageSlot({
 		if (!serverSynced && storyId) {
 			setSyncingServer(true);
 			try {
-				await api
-					.updateStoryPlugins(storyId, {
-						switches: { "native.visual-stage": true },
-					})
-					.catch(() => {});
+				await api.updateStoryPlugins(storyId, {
+					switches: { "native.visual-stage": true },
+				});
 				setServerSynced(true);
+			} catch (err) {
+				toast(err instanceof Error ? err.message : "同步视觉舞台开关失败");
+				return;
 			} finally {
 				setSyncingServer(false);
 			}

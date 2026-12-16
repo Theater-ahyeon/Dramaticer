@@ -133,6 +133,7 @@ import {
 	handleStorySerialExport,
 	handleTree,
 } from "./routes-stories.js";
+import { handleStoryUsageRoute } from "./routes-story-usage.js";
 import { handleSyncRoute } from "./routes-sync.js";
 import { handleStoryTemplateExportRoute } from "./routes-template.js";
 import {
@@ -312,6 +313,9 @@ export async function handleApiRequest(
 	}
 	if (first === "plugins" && second === "global" && parts.length === 2) {
 		await handleGlobalPluginsRoute(req, res, method, options);
+		return;
+	}
+	if (await handleStoryUsageRoute(req, res, url, method, options, parts)) {
 		return;
 	}
 	if (await handleDiagnosticsRoute(req, res, url, method, options, parts)) {

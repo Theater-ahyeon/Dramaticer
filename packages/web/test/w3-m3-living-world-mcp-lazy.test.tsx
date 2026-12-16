@@ -401,10 +401,6 @@ describe("W3-M3 按需活体世界、多卡群聊与 MCP 服务管理（零首�
 				};
 			});
 
-		const enabledSettings = {
-			...BASE_SETTINGS,
-			pluginOverrides: { switches: { "native.living-world": true } },
-		} as unknown as StorySettings;
 		const noop = () => {};
 
 		render(
@@ -416,8 +412,9 @@ describe("W3-M3 按需活体世界、多卡群聊与 MCP 服务管理（零首�
 					activeTab="director"
 					isDesktop
 					isStreaming={false}
-					settings={enabledSettings}
+					settings={BASE_SETTINGS}
 					direction={BASE_DIRECTION}
+					plugins={[{ id: "native.living-world", enabled: true }]}
 					onClose={noop}
 					onSelectTab={noop}
 					onSwitchHead={noop}

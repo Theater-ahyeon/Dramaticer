@@ -46,6 +46,10 @@ export interface NextWorkbenchProps {
 	readonly isStreaming: boolean;
 	readonly settings: StorySettings | null;
 	readonly direction: DirectionView | null;
+	readonly plugins?: readonly {
+		readonly id: string;
+		readonly enabled: boolean;
+	}[];
 	readonly serverVisualStageEnabled?: boolean;
 	readonly onClose: () => void;
 	readonly onSelectTab: (tab: WorkbenchTab) => void;
@@ -83,6 +87,7 @@ export const NextWorkbench = memo(function NextWorkbench({
 	isStreaming,
 	settings,
 	direction,
+	plugins,
 	serverVisualStageEnabled,
 	onClose,
 	onSelectTab,
@@ -409,6 +414,7 @@ export const NextWorkbench = memo(function NextWorkbench({
 						<NextWorkbenchLivingWorldSlot
 							storyId={storyId}
 							settings={settings}
+							plugins={plugins}
 						/>
 					</div>
 				) : null}
@@ -451,6 +457,7 @@ export const NextWorkbench = memo(function NextWorkbench({
 						storyTitle={storyTitle}
 						settings={settings}
 						lore={lore}
+						plugins={plugins}
 						serverVisualStageEnabled={serverVisualStageEnabled}
 						onChangeMode={onChangeMode}
 						onSettingsUpdated={onSettingsUpdated}

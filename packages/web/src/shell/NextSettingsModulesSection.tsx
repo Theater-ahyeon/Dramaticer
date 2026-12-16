@@ -1,11 +1,11 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { api } from "../api";
 import {
 	ON_DEMAND_MODULES,
 	type OnDemandModuleId,
-	hasExplicitOnDemandModuleSwitch,
 	isServerBackedOnDemandModule,
 	loadOnDemandModuleSwitches,
+	resolveServerModuleState,
 	saveOnDemandModuleSwitch,
 } from "../lib/on-demand-modules";
 import { useToast } from "../lib/toast";
@@ -26,7 +26,13 @@ export function NextSettingsModulesSection({
 	const toast = useToast();
 	const { activeStoryId } = useNextShell();
 	const [switches, setSwitches] = useState<Record<OnDemandModuleId, boolean>>(
-		() => loadOnDemandModuleSwitches(),
+		() => {
+			const initial = loadOnDemandModuleSwitches();
+			for (const mod of ON_DEMAND_MODULES) {
+				if (isServerBackedOnDemandModule(mod.id)) initial[mod.id] = false;
+			}
+			return initial;
+		},
 	);
 	const [busyId, setBusyId] = useState<OnDemandModuleId | null>(null);
 
@@ -36,51 +42,108 @@ export function NextSettingsModulesSection({
 
 	useEffect(() => {
 		let cancelled = false;
-		api
-			.getGlobalPlugins()
-			.then((plugins) => {
-				if (cancelled || !plugins?.switches) return;
-				setSwitches((prev) => {
-					const next = { ...prev };
-					for (const mod of ON_DEMAND_MODULES) {
-						if (
-							!hasExplicitOnDemandModuleSwitch(mod.id) &&
-							mod.id in plugins.switches
-						) {
-							next[mod.id] = plugins.switches[mod.id] === true;
-						}
+		const applySwitches = (
+			patch: Partial<Record<OnDemandModuleId, boolean>>,
+		): void => {
+			if (cancelled) return;
+			setSwitches((prev) => {
+				let changed = false;
+				const next = { ...prev };
+				for (const mod of ON_DEMAND_MODULES) {
+					const value = patch[mod.id];
+					if (value !== undefined && value !== prev[mod.id]) {
+						next[mod.id] = value;
+						changed = true;
 					}
-					return next;
-				});
-			})
-			.catch(() => {
-				// 离线或无服务端桩时保留本地持久化状态
+				}
+				return changed ? next : prev;
 			});
+		};
+		const request = activeStoryId
+			? api.getStoryPlugins(activeStoryId).then((view) => {
+					const patch: Partial<Record<OnDemandModuleId, boolean>> = {};
+					for (const mod of ON_DEMAND_MODULES) {
+						if (!isServerBackedOnDemandModule(mod.id)) continue;
+						const state = resolveServerModuleState(mod.id, view.plugins);
+						if (state !== "unknown") patch[mod.id] = state === "enabled";
+					}
+					applySwitches(patch);
+				})
+			: api.getGlobalPlugins().then((plugins) => {
+					const patch: Partial<Record<OnDemandModuleId, boolean>> = {};
+					for (const mod of ON_DEMAND_MODULES) {
+						if (!isServerBackedOnDemandModule(mod.id)) continue;
+						if (
+							plugins?.switches !== undefined &&
+							typeof plugins.switches[mod.id] === "boolean"
+						) {
+							patch[mod.id] = plugins.switches[mod.id] === true;
+							continue;
+						}
+						const item = plugins?.plugins?.find(
+							(plugin) => plugin.id === mod.id,
+						);
+						if (item !== undefined) patch[mod.id] = item.enabled === true;
+					}
+					applySwitches(patch);
+				});
+		request.catch(() => {
+			// 读取失败时服务端托管模块保持关闭（fail-closed）；纯前端模块仍看本机开关。
+		});
 		return () => {
 			cancelled = true;
 		};
-	}, []);
+	}, [activeStoryId]);
+
+	const readServerSwitch = useCallback(
+		async (id: OnDemandModuleId): Promise<boolean | null> => {
+			try {
+				if (activeStoryId) {
+					const view = await api.getStoryPlugins(activeStoryId);
+					const state = resolveServerModuleState(id, view.plugins);
+					return state === "unknown" ? null : state === "enabled";
+				}
+				const view = await api.getGlobalPlugins();
+				if (typeof view?.switches?.[id] === "boolean") {
+					return view.switches[id] === true;
+				}
+				const item = view?.plugins?.find((plugin) => plugin.id === id);
+				return item === undefined ? null : item.enabled === true;
+			} catch {
+				return null;
+			}
+		},
+		[activeStoryId],
+	);
 
 	const handleToggle = async (id: OnDemandModuleId, label: string) => {
 		if (busyId !== null) return;
-		const nextEnabled = !switches[id];
+		const previousEnabled = switches[id] === true;
+		const nextEnabled = !previousEnabled;
 		setBusyId(id);
-		const updated = saveOnDemandModuleSwitch(id, nextEnabled);
-		setSwitches(updated);
 		try {
 			if (isServerBackedOnDemandModule(id)) {
-				await api
-					.updateGlobalPlugins({ switches: { [id]: nextEnabled } })
-					.catch(() => {});
+				await api.updateGlobalPlugins({ switches: { [id]: nextEnabled } });
 				if (activeStoryId) {
-					await api
-						.updateStoryPlugins(activeStoryId, {
-							switches: { [id]: nextEnabled },
-						})
-						.catch(() => {});
+					await api.updateStoryPlugins(activeStoryId, {
+						switches: { [id]: nextEnabled },
+					});
 				}
+				setSwitches((prev) => ({ ...prev, [id]: nextEnabled }));
+			} else {
+				const updated = saveOnDemandModuleSwitch(id, nextEnabled);
+				setSwitches(updated);
 			}
 			toast(nextEnabled ? `已启用「${label}」` : `已停用「${label}」`);
+		} catch (err) {
+			const serverValue = isServerBackedOnDemandModule(id)
+				? await readServerSwitch(id)
+				: null;
+			setSwitches((prev) => ({
+				...prev,
+				[id]: serverValue ?? previousEnabled,
+			}));
+			toast(err instanceof Error ? err.message : `保存「${label}」开关失败`);
 		} finally {
 			setBusyId(null);
 		}

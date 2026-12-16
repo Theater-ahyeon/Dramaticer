@@ -582,7 +582,15 @@ export class UsageRepo extends StoreRepo {
 			});
 		}
 
-		return aggregateUsageSamples(samples, { days, since, generatedAt });
+		const storyIdFilter =
+			typeof options.storyId === "string" && options.storyId.length > 0
+				? options.storyId
+				: undefined;
+		const scopedSamples =
+			storyIdFilter === undefined
+				? samples
+				: samples.filter((sample) => sample.storyId === storyIdFilter);
+		return aggregateUsageSamples(scopedSamples, { days, since, generatedAt });
 	}
 }
 

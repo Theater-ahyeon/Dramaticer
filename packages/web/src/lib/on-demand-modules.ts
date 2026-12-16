@@ -14,6 +14,14 @@ export interface OnDemandModuleDescriptor {
 	readonly defaultEnabled: boolean;
 }
 
+/** 服务端托管模块按服务端插件清单解析出的三态；纯前端模块只看本机开关，不会返回 unknown。 */
+export type OnDemandModuleState = "enabled" | "disabled" | "unknown";
+
+export interface OnDemandPluginFlag {
+	readonly id: string;
+	readonly enabled: boolean;
+}
+
 export const ON_DEMAND_MODULES: readonly OnDemandModuleDescriptor[] =
 	Object.freeze([
 		{
@@ -50,24 +58,18 @@ export function isServerBackedOnDemandModule(id: OnDemandModuleId): boolean {
 }
 
 /**
- * 判断当前故事在服务端插件作用域中是否已启用指定模块。
- * 当尚未加载到服务端插件清单（如独立组件单测）时返回 `true`，避免多余同步请求。
+ * 服务端托管模块只认服务端插件清单 `plugins[].enabled`。
+ * 清单缺失（未传入、为空、或没有该模块条目）都返回 `unknown`，调用方必须 fail-closed。
  */
-export function isStoryServerModuleEnabled(
+export function resolveServerModuleState(
 	moduleId: OnDemandModuleId,
-	input: {
-		readonly settings: StorySettings | null;
-		readonly plugins?: readonly {
-			readonly id: string;
-			readonly enabled: boolean;
-		}[];
-	},
-): boolean {
-	const storySwitch = input.settings?.pluginOverrides?.switches?.[moduleId];
-	if (typeof storySwitch === "boolean") return storySwitch;
-	if (!input.plugins || input.plugins.length === 0) return true;
-	const item = input.plugins.find((plugin) => plugin.id === moduleId);
-	return item === undefined ? true : item.enabled;
+	plugins?: readonly OnDemandPluginFlag[],
+): OnDemandModuleState {
+	if (!isServerBackedOnDemandModule(moduleId)) return "unknown";
+	if (!plugins || plugins.length === 0) return "unknown";
+	const item = plugins.find((plugin) => plugin.id === moduleId);
+	if (item === undefined) return "unknown";
+	return item.enabled ? "enabled" : "disabled";
 }
 
 const STORAGE_KEY = "dramaticer.onDemandModules";
@@ -179,88 +181,35 @@ export interface ResolvePlayModuleOptions {
 	readonly settings: StorySettings | null;
 	readonly hasServerCanonBinding?: boolean;
 	readonly storyId?: string;
-	readonly plugins?: readonly {
-		readonly id: string;
-		readonly enabled: boolean;
-	}[];
+	readonly plugins?: readonly OnDemandPluginFlag[];
 }
 
-export function resolvePlayModuleEnabled(
+/**
+ * 解析模块在故事页的启用状态：
+ * - 服务端托管模块只认 `plugins[].enabled`，`settings.pluginOverrides` 与 localStorage 不参与；
+ * - 已有 `story_canon` 绑定的 `native.canon` 保留服务端绑定回退；
+ * - 清单缺失返回 `unknown`，调用方一律 fail-closed；
+ * - 纯前端模块 `native.mcp` 仍由显式开关决定。
+ */
+export function resolvePlayModuleState(
 	moduleId: OnDemandModuleId,
 	input: ResolvePlayModuleOptions,
-): boolean {
+): OnDemandModuleState {
 	if (input.capabilities !== undefined) {
-		return input.capabilities.includes(moduleId);
+		return input.capabilities.includes(moduleId) ? "enabled" : "disabled";
+	}
+	if (isServerBackedOnDemandModule(moduleId)) {
+		if (moduleId === "native.canon" && input.hasServerCanonBinding === true) {
+			return "enabled";
+		}
+		return resolveServerModuleState(moduleId, input.plugins);
 	}
 	const storySwitch = input.settings?.pluginOverrides?.switches?.[moduleId];
 	if (typeof storySwitch === "boolean") {
-		return storySwitch;
+		return storySwitch ? "enabled" : "disabled";
 	}
 	if (hasExplicitOnDemandModuleSwitch(moduleId)) {
-		return loadOnDemandModuleSwitch(moduleId, false);
+		return loadOnDemandModuleSwitch(moduleId, false) ? "enabled" : "disabled";
 	}
-	if (
-		input.plugins?.some((plugin) => plugin.id === moduleId && plugin.enabled)
-	) {
-		return true;
-	}
-	if (moduleId === "native.canon") {
-		let hasLocalCursor = false;
-		if (input.storyId && typeof localStorage !== "undefined") {
-			try {
-				hasLocalCursor =
-					localStorage.getItem(`dramaticer.canonCursor:${input.storyId}`) !==
-					null;
-			} catch {
-				hasLocalCursor = false;
-			}
-		}
-		return (input.hasServerCanonBinding ?? false) || hasLocalCursor;
-	}
-	return false;
-}
-
-export function resolvePlayCanonEnabled(input: {
-	readonly capabilities?: readonly string[];
-	readonly settings: StorySettings | null;
-	readonly hasServerCanonBinding: boolean;
-	readonly storyId?: string;
-	readonly plugins?: readonly {
-		readonly id: string;
-		readonly enabled: boolean;
-	}[];
-}): boolean {
-	return resolvePlayModuleEnabled("native.canon", input);
-}
-
-export function resolvePlayStageCapabilities<TCanon>(input: {
-	readonly capabilities?: readonly string[];
-	readonly settings: StorySettings | null;
-	readonly canon: TCanon | null | undefined;
-	readonly storyId?: string;
-	readonly plugins?: readonly {
-		readonly id: string;
-		readonly enabled: boolean;
-	}[];
-}): {
-	readonly visualStageEnabled: boolean;
-	readonly canonEnabled: boolean;
-	readonly visibleCanonInfo: TCanon | null;
-} {
-	const visualStageEnabled = resolvePlayModuleEnabled(
-		"native.visual-stage",
-		input,
-	);
-	const canonEnabled = resolvePlayCanonEnabled({
-		capabilities: input.capabilities,
-		settings: input.settings,
-		hasServerCanonBinding: (input.canon ?? null) !== null,
-		storyId: input.storyId,
-		plugins: input.plugins,
-	});
-	return {
-		visualStageEnabled,
-		canonEnabled,
-		visibleCanonInfo: canonEnabled ? (input.canon ?? null) : null,
-	};
+	return "disabled";
 }

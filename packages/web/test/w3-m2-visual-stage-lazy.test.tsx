@@ -28,10 +28,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, syncAutoApi } from "../src/api";
 import { stageExpressionsApi } from "../src/api/stage-expressions-api";
 import { visualStageExtraApi } from "../src/api/visual-stage-extra-api";
-import { loadOnDemandModuleSwitch } from "../src/lib/on-demand-modules";
 import { ToastProvider } from "../src/lib/toast";
 import { NextPlayView } from "../src/shell/NextPlayView";
 import { NextSettingsView } from "../src/shell/NextSettingsView";
+import { NextCompanionStageSlot } from "../src/shell/NextVisualStageSlot";
 import { NextWorkbenchLoreTab } from "../src/shell/NextWorkbenchSlots";
 import { NextShellProvider } from "../src/shell/next-context";
 import { NEXT_TESTIDS } from "../src/shell/testids";
@@ -633,9 +633,7 @@ describe("W3-M2 按需视觉舞台与多角色配音（零首屏开销、真实�
 		await waitFor(() => {
 			expect(vsToggle.getAttribute("aria-checked")).toBe("true");
 		});
-		expect(
-			loadOnDemandModuleSwitch("native.visual-stage", false, localStorage),
-		).toBe(true);
+		expect(localStorage.getItem("dramaticer.onDemandModules")).toBeNull();
 		settingsView.unmount();
 
 		// 2. Play 视图打开伴侣/视觉舞台，验证真实表情立绘而非占位圆圈
@@ -918,6 +916,7 @@ describe("W3-M2 按需视觉舞台与多角色配音（零首屏开销、真实�
 					storyId="s-vs-sync"
 					settings={makeBootstrap(false).settings}
 					lore={null}
+					plugins={[{ id: "native.visual-stage", enabled: true }]}
 					serverVisualStageEnabled={false}
 					onChangeMode={() => {}}
 				/>
@@ -935,5 +934,73 @@ describe("W3-M2 按需视觉舞台与多角色配音（零首屏开销、真实�
 			});
 			expect(getProfilesSpy).toHaveBeenCalledWith("s-vs-sync");
 		});
+	});
+
+	it("视觉工坊首次同步开关失败时显示错误、不展开且保持关闭", async () => {
+		vi.spyOn(api, "listPresets").mockResolvedValue({ presets: [] });
+		vi.spyOn(api, "listQuickReplies").mockResolvedValue({ sets: [] });
+		const updateStoryPluginsSpy = vi
+			.spyOn(api, "updateStoryPlugins")
+			.mockRejectedValue(new Error("同步视觉舞台开关失败"));
+
+		const wbView = render(
+			<ToastProvider>
+				<NextWorkbenchLoreTab
+					storyId="s-vs-sync"
+					settings={makeBootstrap(false).settings}
+					lore={null}
+					plugins={[{ id: "native.visual-stage", enabled: true }]}
+					serverVisualStageEnabled={false}
+					onChangeMode={() => {}}
+				/>
+			</ToastProvider>,
+		);
+
+		const toggle = await wbView.findByTestId(
+			NEXT_TESTIDS.workbenchVisualStageToggleBtn,
+		);
+		fireEvent.click(toggle);
+		await waitFor(() => {
+			expect(updateStoryPluginsSpy).toHaveBeenCalledWith("s-vs-sync", {
+				switches: { "native.visual-stage": true },
+			});
+			expect(wbView.getByText("同步视觉舞台开关失败")).toBeTruthy();
+		});
+		expect(wbView.queryByTestId("visual-stage-workbench")).toBeNull();
+		expect(toggle.textContent).toBe("打开视觉工坊");
+		expect(wbView.queryByText("收起视觉工坊")).toBeNull();
+	});
+
+	it("Play 视图视觉工坊首次同步失败时显示错误、不展开且保持关闭", async () => {
+		const updateStoryPluginsSpy = vi
+			.spyOn(api, "updateStoryPlugins")
+			.mockRejectedValue(new Error("同步视觉舞台开关失败"));
+
+		const view = render(
+			<ToastProvider>
+				<NextCompanionStageSlot
+					open
+					visualStageEnabled
+					serverVisualStageEnabled={false}
+					storyId="s-vs-sync"
+					sceneTitle="雨夜灯塔"
+					cast={[]}
+					hasVisualAssets={false}
+					lastFloorRaw={null}
+				/>
+			</ToastProvider>,
+		);
+
+		const toggle = await view.findByTestId(NEXT_TESTIDS.visualStageOpenBtn);
+		fireEvent.click(toggle);
+		await waitFor(() => {
+			expect(updateStoryPluginsSpy).toHaveBeenCalledWith("s-vs-sync", {
+				switches: { "native.visual-stage": true },
+			});
+			expect(view.getByText("同步视觉舞台开关失败")).toBeTruthy();
+		});
+		expect(view.queryByTestId("visual-stage-workbench")).toBeNull();
+		expect(toggle.textContent).toContain("视觉工坊（DNA");
+		expect(view.queryByText("收起视觉工坊")).toBeNull();
 	});
 });

@@ -108,6 +108,49 @@ test.describe("Card-UI v2 安全、CSP 三分组、SSRF、外置资产与 CAS �
 		context,
 	}, testInfo) => {
 		const isMobile = testInfo.project.name === "mobile";
+		const isRenderPath = (url: string): boolean => {
+			try {
+				return new URL(url).pathname.endsWith("/render");
+			} catch {
+				return false;
+			}
+		};
+		page.on("request", (request) => {
+			if (!isRenderPath(request.url())) return;
+			console.log(
+				"CARD_UI_NET",
+				JSON.stringify({
+					at: new Date().toISOString(),
+					event: "render_request_sent",
+					method: request.method(),
+					url: request.url(),
+				}),
+			);
+		});
+		page.on("response", (response) => {
+			if (!isRenderPath(response.url())) return;
+			console.log(
+				"CARD_UI_NET",
+				JSON.stringify({
+					at: new Date().toISOString(),
+					event: "render_response_received",
+					status: response.status(),
+					url: response.url(),
+					contentLength: response.headers()["content-length"] ?? null,
+				}),
+			);
+		});
+		page.on("requestfailed", (request) => {
+			console.log(
+				"CARD_UI_REQUESTFAILED",
+				JSON.stringify({
+					at: new Date().toISOString(),
+					method: request.method(),
+					url: request.url(),
+					failure: request.failure()?.errorText ?? null,
+				}),
+			);
+		});
 		await login(page);
 		const { storyId, firstAssistantId, headAssistantId } =
 			await setupSecurityStory(page);

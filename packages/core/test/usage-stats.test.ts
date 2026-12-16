@@ -724,4 +724,70 @@ describe("全局用量统计写入与聚合回归（SSOT）", () => {
 		expect(roleMap.get("assistant")?.cacheHitRate).toBe(0);
 		expect(roleMap.get("assistant")?.steadyCacheHitRate).toBeNull();
 	});
+
+	it("storyId 只统计能归属到该故事的调用，归属不到的样本不计入", () => {
+		const fixedNow = Date.parse("2026-12-06T12:00:00.000Z");
+		const { store } = openTempStore();
+		store.recordLlmUsage({
+			createdAt: "2026-12-06T10:00:00.000Z",
+			role: "writer",
+			source: "turn",
+			model: "m-demo",
+			storyId: "s-demo",
+			calls: 1,
+			promptTokens: 100,
+			completionTokens: 20,
+			totalTokens: 120,
+		});
+		store.recordLlmUsage({
+			createdAt: "2026-12-06T10:01:00.000Z",
+			role: "planner",
+			source: "scene_log",
+			model: "m-other",
+			storyId: "s-other",
+			calls: 2,
+			promptTokens: 300,
+			completionTokens: 60,
+			totalTokens: 360,
+		});
+		store.recordLlmUsage({
+			createdAt: "2026-12-06T10:02:00.000Z",
+			role: "assistant",
+			source: "assistant",
+			model: "m-unattributed",
+			calls: 1,
+			promptTokens: 50,
+			completionTokens: 10,
+			totalTokens: 60,
+		});
+
+		const global = store.queryUsageStats({ days: 30, nowMs: fixedNow });
+		expect(global.totalCalls).toBe(4);
+		expect(global.totalTokens).toBe(540);
+
+		const demo = store.queryUsageStats({
+			days: 30,
+			nowMs: fixedNow,
+			storyId: "s-demo",
+		});
+		expect(demo.totalCalls).toBe(1);
+		expect(demo.totalTokens).toBe(120);
+		expect(demo.byModel.map((entry) => entry.model)).toEqual(["m-demo"]);
+
+		const other = store.queryUsageStats({
+			days: 30,
+			nowMs: fixedNow,
+			storyId: "s-other",
+		});
+		expect(other.totalCalls).toBe(2);
+		expect(other.totalTokens).toBe(360);
+
+		const missing = store.queryUsageStats({
+			days: 30,
+			nowMs: fixedNow,
+			storyId: "s-missing",
+		});
+		expect(missing.totalCalls).toBe(0);
+		expect(missing.totalTokens).toBe(0);
+	});
 });

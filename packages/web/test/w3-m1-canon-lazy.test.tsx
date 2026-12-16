@@ -23,7 +23,6 @@ import {
 	saveLocalCanonCursor,
 } from "../src/features/canon/canon-cursor-state";
 import { createComposerStore } from "../src/lib/composer-store";
-import { loadOnDemandModuleSwitch } from "../src/lib/on-demand-modules";
 import { createStreamingStore } from "../src/lib/streaming-store";
 import { ToastProvider } from "../src/lib/toast";
 import { NextPlayComposer } from "../src/shell/NextPlayComposer";
@@ -374,9 +373,7 @@ describe("W3-M1 按需原著同人引擎（零首屏开销、懒加载、切入�
 			expect(canonToggle.getAttribute("aria-checked")).toBe("true");
 			expect(canonToggle.textContent).toBe("已开启");
 		});
-		expect(loadOnDemandModuleSwitch("native.canon", false, localStorage)).toBe(
-			true,
-		);
+		expect(localStorage.getItem("dramaticer.onDemandModules")).toBeNull();
 		expect(updateGlobalSpy).toHaveBeenCalledWith({
 			switches: { "native.canon": true },
 		});

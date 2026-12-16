@@ -16,11 +16,6 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { api } from "../api";
 import { resolveGlobalSearchHitPath } from "../api/search";
 import { ErrorNotice } from "../components/ErrorNotice";
-import {
-	hasExplicitOnDemandModuleSwitch,
-	loadOnDemandModuleSwitch,
-	saveOnDemandModuleSwitch,
-} from "../lib/on-demand-modules";
 import { useToast } from "../lib/toast";
 import { NextShelfImportDropzone } from "./NextShelfImportDropzone";
 import { NextShelfStoryCard } from "./NextShelfStoryCard";
@@ -72,15 +67,10 @@ export function NextShelfView() {
 	const navigate = useNavigate();
 	const location = useLocation();
 	const toast = useToast();
-	const { resourceStore, setActiveStoryId } = useNextShell();
-	const [canonEnabled, setCanonEnabled] = useState(() =>
-		loadOnDemandModuleSwitch("native.canon", false),
-	);
+	const { resourceStore, setActiveStoryId, activeStoryId } = useNextShell();
+	const [canonEnabled, setCanonEnabled] = useState(false);
 	const [tab, setTab] = useState<ShelfTab>(() =>
-		location.pathname.startsWith("/canon") &&
-		loadOnDemandModuleSwitch("native.canon", false)
-			? "canon"
-			: "stories",
+		location.pathname.startsWith("/canon") ? "canon" : "stories",
 	);
 	const [archiveFilter, setArchiveFilter] =
 		useState<ShelfArchiveFilter>("active");
@@ -138,20 +128,20 @@ export function NextShelfView() {
 		api
 			.getGlobalPlugins()
 			.then((plugins) => {
-				if (cancelled || hasExplicitOnDemandModuleSwitch("native.canon")) {
-					return;
-				}
+				if (cancelled) return;
 				const canonItem = plugins?.plugins?.find(
 					(item) => item.id === "native.canon",
 				);
 				if (canonItem !== undefined) {
-					setCanonEnabled(canonItem.enabled);
+					setCanonEnabled(canonItem.enabled === true);
 				} else if (plugins?.switches && "native.canon" in plugins.switches) {
 					setCanonEnabled(plugins.switches["native.canon"] === true);
+				} else {
+					setCanonEnabled(false);
 				}
 			})
 			.catch(() => {
-				// 忽略未实现或离线单测桩，默认保持关闭以守零负担边界。
+				if (!cancelled) setCanonEnabled(false);
 			});
 		return () => {
 			cancelled = true;
@@ -300,17 +290,16 @@ export function NextShelfView() {
 
 			<NextShelfImportDropzone
 				canonEnabled={canonEnabled}
+				activeStoryId={activeStoryId}
 				onOpenStory={openStory}
 				onImported={() => {
 					setArchiveFilter("active");
 					void loadShelf("active");
 				}}
 				onCanonEnabled={() => {
-					saveOnDemandModuleSwitch("native.canon", true);
 					setCanonEnabled(true);
 				}}
 				onCanonImported={(result) => {
-					saveOnDemandModuleSwitch("native.canon", true);
 					setCanonEnabled(true);
 					setLastImportedCanonBookId(result.book.id);
 					setCanonRefreshKey((prev) => prev + 1);

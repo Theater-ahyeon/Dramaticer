@@ -394,6 +394,101 @@ describe("W0-M2 书架拖拽导入、floorZero 持久化与故事卡生命周期
 		});
 	});
 
+	it("原著自动启用写入故事作用域失败时显示错误、不导入、不报成功", async () => {
+		stubShelfBaselineApis({ canonEnabled: false });
+		const enableSpy = vi.spyOn(api, "updateGlobalPlugins").mockResolvedValue({
+			plugins: [{ id: "native.canon", enabled: true }],
+			switches: { "native.canon": true },
+		} as unknown as GlobalPluginsView);
+		const updateStorySpy = vi
+			.spyOn(api, "updateStoryPlugins")
+			.mockRejectedValue(new Error("保存故事原著开关失败"));
+		const canonSpy = vi.spyOn(api, "importCanonBook");
+
+		render(
+			<MemoryRouter initialEntries={["/"]}>
+				<ToastProvider>
+					<NextShellProvider active initialStoryId="s-1">
+						<NextShelfView />
+					</NextShellProvider>
+				</ToastProvider>
+			</MemoryRouter>,
+		);
+
+		const dropzone = await screen.findByTestId(NEXT_TESTIDS.shelfDropzone);
+		await act(async () => {
+			fireEvent.drop(dropzone, {
+				dataTransfer: {
+					files: [makeFakeFile("book.txt", new TextEncoder().encode("第一章"))],
+				},
+			});
+		});
+		const prompt = await screen.findByTestId(NEXT_TESTIDS.shelfCanonPrompt);
+		const enableBtn = prompt.querySelector(".next-row button");
+		expect(enableBtn).not.toBeNull();
+		if (enableBtn) fireEvent.click(enableBtn);
+		await waitFor(() => {
+			expect(enableSpy).toHaveBeenCalledWith({
+				switches: { "native.canon": true },
+			});
+			expect(updateStorySpy).toHaveBeenCalledWith("s-1", {
+				switches: { "native.canon": true },
+			});
+			expect(screen.getByRole("alert").textContent).toContain(
+				"保存故事原著开关失败",
+			);
+		});
+		expect(canonSpy).not.toHaveBeenCalled();
+		expect(screen.getByTestId(NEXT_TESTIDS.shelfCanonPrompt)).toBeTruthy();
+		expect(screen.queryByText(/已导入原著/)).toBeNull();
+		expect(localStorage.getItem("dramaticer.onDemandModules")).toBeNull();
+	});
+
+	it("原著自动启用写入全局作用域失败时显示错误、不调用故事作用域且不报成功", async () => {
+		stubShelfBaselineApis({ canonEnabled: false });
+		const enableSpy = vi
+			.spyOn(api, "updateGlobalPlugins")
+			.mockRejectedValue(new Error("保存全局原著开关失败"));
+		const updateStorySpy = vi.spyOn(api, "updateStoryPlugins");
+		const canonSpy = vi.spyOn(api, "importCanonBook");
+
+		render(
+			<MemoryRouter initialEntries={["/"]}>
+				<ToastProvider>
+					<NextShellProvider active initialStoryId="s-1">
+						<NextShelfView />
+					</NextShellProvider>
+				</ToastProvider>
+			</MemoryRouter>,
+		);
+
+		const dropzone = await screen.findByTestId(NEXT_TESTIDS.shelfDropzone);
+		await act(async () => {
+			fireEvent.drop(dropzone, {
+				dataTransfer: {
+					files: [makeFakeFile("book.txt", new TextEncoder().encode("第一章"))],
+				},
+			});
+		});
+		const prompt = await screen.findByTestId(NEXT_TESTIDS.shelfCanonPrompt);
+		const enableBtn = prompt.querySelector(".next-row button");
+		expect(enableBtn).not.toBeNull();
+		if (enableBtn) fireEvent.click(enableBtn);
+		await waitFor(() => {
+			expect(enableSpy).toHaveBeenCalledWith({
+				switches: { "native.canon": true },
+			});
+			expect(screen.getByRole("alert").textContent).toContain(
+				"保存全局原著开关失败",
+			);
+		});
+		expect(updateStorySpy).not.toHaveBeenCalled();
+		expect(canonSpy).not.toHaveBeenCalled();
+		expect(screen.getByTestId(NEXT_TESTIDS.shelfCanonPrompt)).toBeTruthy();
+		expect(screen.queryByText(/已导入原著/)).toBeNull();
+		expect(localStorage.getItem("dramaticer.onDemandModules")).toBeNull();
+	});
+
 	it("故事卡支持封面加载与 404 占位回退、内联重命名、置顶重排、归档与切换已归档后恢复", async () => {
 		const { activeList, archivedList } = stubShelfBaselineApis();
 

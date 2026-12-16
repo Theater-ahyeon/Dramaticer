@@ -1,7 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { type Page, expect } from "@playwright/test";
+import {
+	type ConsoleMessage,
+	type Page,
+	type Request,
+	type Response,
+	expect,
+	request,
+} from "@playwright/test";
 import { NEXT_TESTIDS } from "../src/lib/testids";
 
 export const PASSWORD = "e2e-password";
@@ -39,36 +46,93 @@ const CARD = {
 	},
 };
 
+function describeProbeError(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
+}
+
 /**
- * 登录页拿不到「访问密码」输入框时收集可判定现场：URL、`/api/auth/methods`
- * 的状态码与响应体、页面可见文本前 200 字。诊断自身有 5 秒上限，不覆盖原错误。
+ * 登录页拿不到「访问密码」输入框时收集可判定现场：URL、请求时间线、
+ * `document.readyState` 与 `#root` 子节点数，以及独立短超时探针读取的主文档、
+ * 主 JS 与 `/api/auth/methods` 的状态码与响应长度。诊断不输出响应体正文或页面
+ * 可见文本，不覆盖原错误，也不改登录页。
  */
-async function describeLoginFormFailure(page: Page): Promise<string> {
+async function describeLoginFormFailure(
+	page: Page,
+	timeline: readonly string[],
+	startedAt: number,
+): Promise<string> {
 	const url = page.url();
-	let methods = "未取到";
+	let origin = `http://127.0.0.1:${process.env.E2E_APP_PORT ?? 4517}`;
+	let probePath = "/login";
 	try {
-		const res = await page.request.get("/api/auth/methods", {
-			timeout: 5_000,
-		});
-		methods = `${res.status()} ${(await res.text()).slice(0, 200)}`;
-	} catch (error) {
-		methods = `失败：${error instanceof Error ? error.message : String(error)}`;
+		const parsed = new URL(url);
+		if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+			origin = parsed.origin;
+			probePath = `${parsed.pathname}${parsed.search}`;
+		}
+	} catch {
+		// URL 不可解析时保留默认探针地址
 	}
-	let bodyText = "未取到";
+	let pageState = "未取到";
+	let timer: ReturnType<typeof setTimeout> | undefined;
 	try {
-		const visible = page.evaluate(() =>
-			(document.body?.innerText ?? "").trim().slice(0, 200),
-		);
-		bodyText = await Promise.race([
-			visible,
-			new Promise<string>((resolve) => {
-				setTimeout(() => resolve("读取超时"), 5_000);
+		const state = await Promise.race([
+			page.evaluate(() => ({
+				readyState: document.readyState,
+				rootChildren: document.getElementById("root")?.childElementCount ?? -1,
+			})),
+			new Promise<never>((_, reject) => {
+				timer = setTimeout(() => reject(new Error("读取超时(2s)")), 2_000);
 			}),
 		]);
+		pageState = `readyState=${state.readyState}；rootChildren=${state.rootChildren}`;
 	} catch (error) {
-		bodyText = `失败：${error instanceof Error ? error.message : String(error)}`;
+		pageState = `读取失败：${describeProbeError(error)}`;
+	} finally {
+		clearTimeout(timer);
 	}
-	return `login 无法定位「访问密码」：url=${url}；/api/auth/methods=${methods}；页面文本=${JSON.stringify(bodyText)}`;
+	const probeResults: string[] = [];
+	try {
+		const probeCtx = await request.newContext({ baseURL: origin });
+		const probe = async (
+			label: string,
+			path: string,
+		): Promise<string | null> => {
+			const begin = Date.now();
+			try {
+				const res = await probeCtx.get(path, { timeout: 4_000 });
+				const body = await res.text();
+				probeResults.push(
+					`${label} ${path} -> ${res.status()} (${body.length}B, ${Date.now() - begin}ms)`,
+				);
+				return body;
+			} catch (error) {
+				probeResults.push(
+					`${label} ${path} 失败：${describeProbeError(error)} (${Date.now() - begin}ms)`,
+				);
+				return null;
+			}
+		};
+		try {
+			const doc = await probe("主文档", probePath);
+			if (doc !== null) {
+				const match = /<script[^>]+src="([^"]+)"/i.exec(doc);
+				if (match?.[1] !== undefined) {
+					await probe("主JS", match[1]);
+				} else {
+					probeResults.push("主JS：主文档中未找到 script src");
+				}
+			}
+			await probe("auth", "/api/auth/methods");
+		} finally {
+			await probeCtx.dispose();
+		}
+	} catch (error) {
+		probeResults.push(`探针失败：${describeProbeError(error)}`);
+	}
+	const elapsed = Date.now() - startedAt;
+	const recentTimeline = timeline.slice(-60).join(" | ");
+	return `login 无法定位「访问密码」：url=${url}；页面=${pageState}；独立探针=${probeResults.join("；")}；相对耗时=${elapsed}ms；请求时间线=${recentTimeline}`;
 }
 
 export async function login(
@@ -81,16 +145,77 @@ export async function login(
 		await page.waitForURL("**/");
 		return;
 	}
-	await page.goto("/login");
+	const startedAt = Date.now();
+	const timeline: string[] = [];
+	const pushTimeline = (line: string): void => {
+		if (timeline.length < 160) {
+			timeline.push(`+${Date.now() - startedAt}ms ${line}`);
+		}
+	};
+	const pathOf = (url: string): string => {
+		try {
+			const parsed = new URL(url);
+			return `${parsed.pathname}${parsed.search}`.slice(0, 180);
+		} catch {
+			return url.slice(0, 180);
+		}
+	};
+	const isLoginRelevant = (url: string, resourceType?: string): boolean => {
+		if (url.includes("/api/auth/") || url.includes("/api/login")) return true;
+		if (resourceType === "document") return true;
+		return resourceType === "script" || resourceType === "stylesheet";
+	};
+	const onRequest = (req: Request): void => {
+		if (isLoginRelevant(req.url(), req.resourceType())) {
+			pushTimeline(
+				`request ${req.method()} ${pathOf(req.url())} [${req.resourceType()}]`,
+			);
+		}
+	};
+	const onResponse = (res: Response): void => {
+		if (isLoginRelevant(res.url(), res.request().resourceType())) {
+			pushTimeline(`response ${res.status()} ${pathOf(res.url())}`);
+		}
+	};
+	const onRequestFailed = (req: Request): void => {
+		if (isLoginRelevant(req.url(), req.resourceType())) {
+			pushTimeline(
+				`requestfailed ${req.method()} ${pathOf(req.url())} ${req.failure()?.errorText ?? "unknown"}`,
+			);
+		}
+	};
+	const onConsole = (msg: ConsoleMessage): void => {
+		if (msg.type() === "error") {
+			pushTimeline(`console.error ${msg.text().slice(0, 200)}`);
+		}
+	};
+	const onPageError = (error: Error): void => {
+		pushTimeline(`pageerror ${error.message.slice(0, 200)}`);
+	};
+	page.on("request", onRequest);
+	page.on("response", onResponse);
+	page.on("requestfailed", onRequestFailed);
+	page.on("console", onConsole);
+	page.on("pageerror", onPageError);
 	try {
-		await page.getByLabel("访问密码").fill(password);
-	} catch (error) {
-		const detail = await describeLoginFormFailure(page);
-		const message = error instanceof Error ? error.message : String(error);
-		throw new Error(`${message}\n${detail}`, { cause: error });
+		await page.goto("/login");
+		try {
+			await page.getByLabel("访问密码").fill(password);
+		} catch (error) {
+			const detail = await describeLoginFormFailure(page, timeline, startedAt);
+			console.log("[login-diagnostic]", detail);
+			const message = error instanceof Error ? error.message : String(error);
+			throw new Error(`${message}\n${detail}`, { cause: error });
+		}
+		await page.getByRole("button", { name: "登录" }).click();
+		await page.waitForURL("**/");
+	} finally {
+		page.off("request", onRequest);
+		page.off("response", onResponse);
+		page.off("requestfailed", onRequestFailed);
+		page.off("console", onConsole);
+		page.off("pageerror", onPageError);
 	}
-	await page.getByRole("button", { name: "登录" }).click();
-	await page.waitForURL("**/");
 }
 
 export async function createImportedStory(

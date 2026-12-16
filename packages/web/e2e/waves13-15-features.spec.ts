@@ -146,10 +146,6 @@ test.describe("Waves 13-15 新特性双视口端到端闭环", () => {
 			attachRuntimeErrorGuard(page);
 		let demoStoryId: string | null = null;
 
-		const usageBeforeRes = await page.request.get("/api/stats/usage?days=30");
-		expect(usageBeforeRes.ok()).toBeTruthy();
-		const usageBefore = (await usageBeforeRes.json()) as UsageStatsSnapshot;
-
 		try {
 			await page.goto("/");
 			await expect(page.getByTestId(NEXT_TESTIDS.shelfView)).toBeVisible();
@@ -230,18 +226,18 @@ test.describe("Waves 13-15 新特性双视口端到端闭环", () => {
 			).toBeVisible();
 			await expectNoHorizontalOverflow(page);
 
-			// 验证 GET /api/stats/usage?days=30 不被示例故事污染
-			const usageAfterRes = await page.request.get("/api/stats/usage?days=30");
+			// 验证示例故事自身没有产生任何模型调用（故事级用量为零；别的故事的后台任务不影响它）
+			const usageAfterRes = await page.request.get(
+				`/api/stories/${encodeURIComponent(demoStoryId)}/usage?days=30`,
+			);
 			expect(usageAfterRes.ok()).toBeTruthy();
 			const usageAfter = (await usageAfterRes.json()) as UsageStatsSnapshot;
-			expect(usageAfter.totalCalls).toBe(usageBefore.totalCalls);
-			expect(usageAfter.totalInputTokens).toBe(usageBefore.totalInputTokens);
-			expect(usageAfter.totalOutputTokens).toBe(usageBefore.totalOutputTokens);
-			expect(usageAfter.totalTokens).toBe(usageBefore.totalTokens);
-			expect(usageAfter.totals.allCalls).toBe(usageBefore.totals.allCalls);
-			expect(usageAfter.totals.cachedTokens).toBe(
-				usageBefore.totals.cachedTokens,
-			);
+			expect(usageAfter.totalCalls).toBe(0);
+			expect(usageAfter.totalInputTokens).toBe(0);
+			expect(usageAfter.totalOutputTokens).toBe(0);
+			expect(usageAfter.totalTokens).toBe(0);
+			expect(usageAfter.totals.allCalls).toBe(0);
+			expect(usageAfter.totals.cachedTokens).toBe(0);
 
 			expect(failedRequests).toEqual([]);
 			expect(consoleErrors).toEqual([]);

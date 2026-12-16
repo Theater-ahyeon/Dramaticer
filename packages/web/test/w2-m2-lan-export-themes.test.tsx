@@ -411,4 +411,44 @@ describe("W2-M2 局域网配对卡片、故事卡导出菜单、纸墨阅读主�
 			});
 		});
 	});
+
+	it("安全模式重置插件失败时显示错误且不报成功、不写本机开关", async () => {
+		localStorage.clear();
+		Object.defineProperty(window, "visualViewport", {
+			value: null,
+			configurable: true,
+			writable: true,
+		});
+		vi.spyOn(api, "getChannels").mockResolvedValue({
+			channels: [],
+			models: [],
+			roles: { writer: null, settler: null, planner: null },
+			warnings: [],
+		} as unknown as Awaited<ReturnType<typeof api.getChannels>>);
+		vi.spyOn(api, "listStories").mockResolvedValue([]);
+		vi.spyOn(api, "listCanonBooks").mockResolvedValue([]);
+		vi.spyOn(api, "getGlobalPlugins").mockResolvedValue({
+			plugins: [],
+			switches: { "native.canon": true },
+		} as unknown as GlobalPluginsView);
+		const updatePluginsSpy = vi
+			.spyOn(api, "updateGlobalPlugins")
+			.mockRejectedValue(new Error("重置服务端插件失败"));
+
+		render(
+			<MemoryRouter initialEntries={["/?safe_css=1&safe_mode=1"]}>
+				<NextShellRoot />
+			</MemoryRouter>,
+		);
+
+		expect(await screen.findByTestId(NEXT_TESTIDS.safeModeBanner)).toBeTruthy();
+		fireEvent.click(screen.getByTestId(NEXT_TESTIDS.safeModeResetPluginsBtn));
+		await waitFor(() => {
+			expect(updatePluginsSpy).toHaveBeenCalledTimes(1);
+			expect(screen.getByText("重置服务端插件失败")).toBeTruthy();
+		});
+		expect(screen.queryByText("已重置扩展开关并清除自定义样式")).toBeNull();
+		expect(screen.getByTestId(NEXT_TESTIDS.safeModeBanner)).toBeTruthy();
+		expect(localStorage.getItem("dramaticer.onDemandModules")).toBeNull();
+	});
 });

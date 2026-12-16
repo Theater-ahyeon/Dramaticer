@@ -3,11 +3,12 @@ import type {
 	StoryPluginsView,
 	StorySandboxView,
 	StorySettings,
+	WritingPresetDto,
 	WritingPresetListResponse,
 	WritingView,
 } from "@dramaticer/protocol";
-import { expect, test } from "@playwright/test";
-import { login } from "./helpers";
+import { type Page, expect, test } from "@playwright/test";
+import { login, sendTurn } from "./helpers";
 
 const SAMPLE_CARD = {
 	spec: "chara_card_v2",
@@ -75,7 +76,122 @@ function makePresetJson(options: {
 	});
 }
 
-async function clearPresets(page: import("@playwright/test").Page) {
+function makeOrderedPresetJson(): string {
+	return JSON.stringify({
+		name: "顺序校验预设",
+		temperature: 0.66,
+		openai_max_tokens: 1800,
+		prompts: [
+			{
+				identifier: "first",
+				name: "第一顺位",
+				role: "system",
+				content: "【顺序甲】先发送的启用提示。",
+				enabled: true,
+			},
+			{
+				identifier: "second",
+				name: "第二顺位",
+				role: "system",
+				content: "【顺序乙】后发送的启用提示。",
+				enabled: true,
+			},
+			{
+				identifier: "disabled",
+				name: "禁用顺位",
+				role: "system",
+				content: "【禁用丙】不得发送的提示。",
+				enabled: false,
+			},
+		],
+	});
+}
+
+interface CapturedMessage {
+	readonly role: string;
+	readonly content: unknown;
+}
+
+interface CapturedLlmRequest {
+	readonly seq: number;
+	readonly channel: "writer" | "background";
+	readonly path: string;
+	readonly capturedAt: string;
+	readonly model: string | null;
+	readonly temperature: number | null;
+	readonly maxTokens: number | null;
+	readonly messages: readonly CapturedMessage[];
+	readonly rawBody?: Record<string, unknown>;
+}
+
+interface CaptureResponse {
+	readonly total: number;
+	readonly latestSeq: number;
+	readonly requests: readonly CapturedLlmRequest[];
+}
+
+function flattenMessageContent(content: unknown): string {
+	if (typeof content === "string") return content;
+	if (!Array.isArray(content)) return "";
+	return content
+		.map((part) =>
+			typeof part === "object" && part !== null && "text" in part
+				? String((part as { readonly text: unknown }).text)
+				: "",
+		)
+		.join("");
+}
+
+function capturedRequestText(request: CapturedLlmRequest): string {
+	return request.messages
+		.map(
+			(message) => `${message.role}: ${flattenMessageContent(message.content)}`,
+		)
+		.join("\n");
+}
+
+async function discoverFakeWriterOrigin(page: Page): Promise<string> {
+	const res = await page.request.get("/api/channels");
+	expect(res.ok()).toBe(true);
+	const body = (await res.json()) as {
+		readonly channels: readonly {
+			readonly id: string;
+			readonly baseUrl: string;
+		}[];
+	};
+	const writer = body.channels.find((channel) => channel.id === "writer");
+	expect(writer).toBeDefined();
+	return new URL((writer as { readonly baseUrl: string }).baseUrl).origin;
+}
+
+async function clearCapturedRequests(
+	page: Page,
+	fakeOrigin: string,
+): Promise<number> {
+	const res = await page.request.delete(`${fakeOrigin}/__capture/requests`);
+	expect(res.ok()).toBe(true);
+	const body = (await res.json()) as {
+		readonly cleared: boolean;
+		readonly latestSeq: number;
+	};
+	expect(body.cleared).toBe(true);
+	return body.latestSeq;
+}
+
+async function fetchCapturedWriterRequests(
+	page: Page,
+	fakeOrigin: string,
+	sinceSeq = 0,
+): Promise<readonly CapturedLlmRequest[]> {
+	const res = await page.request.get(
+		`${fakeOrigin}/__capture/requests?channel=writer&sinceSeq=${sinceSeq}`,
+	);
+	expect(res.ok()).toBe(true);
+	const body = (await res.json()) as CaptureResponse;
+	return body.requests;
+}
+
+async function clearPresets(page: Page) {
 	const listRes = await page.request.get("/api/presets");
 	if (!listRes.ok()) return;
 	const body = (await listRes.json()) as WritingPresetListResponse;
@@ -85,7 +201,7 @@ async function clearPresets(page: import("@playwright/test").Page) {
 }
 
 async function createStoryWithCard(
-	page: import("@playwright/test").Page,
+	page: Page,
 	card: unknown,
 	extra: Record<string, unknown>,
 ): Promise<string> {
@@ -136,7 +252,12 @@ test.describe("全局预设库与新建故事随卡导预设（接口契约）",
 		await expect(page.getByTestId("studio-presets")).toBeVisible();
 		await expect(page.getByRole("region", { name: "预设列表" })).toBeVisible();
 
-		// 1. 导入预设 JSON：走真实文件输入。
+		// 1. 导入预设 JSON：先注册成功响应等待，再触发文件输入，避免抢在导入完成前读列表。
+		const importResponsePromise = page.waitForResponse(
+			(response) =>
+				response.url().endsWith("/api/presets") &&
+				response.request().method() === "POST",
+		);
 		await page.getByTestId("next-studio-presets-import-input").setInputFiles({
 			name: "night-ferry.json",
 			mimeType: "application/json",
@@ -149,13 +270,45 @@ test.describe("全局预设库与新建故事随卡导预设（接口契约）",
 				}),
 			),
 		});
+		const importResponse = await importResponsePromise;
+		expect(importResponse.status()).toBe(201);
+		const created = (await importResponse.json()) as WritingPresetDto;
+		expect(created.name).toBe("夜航初版");
+		expect(created.summary.promptCount).toBe(2);
+		expect(created.summary.temperature).toBe(0.77);
+		expect(created.summary.maxTokens).toBe(2100);
+
+		// 导入成功后才允许出现成功提示。
+		const successNotice = page.locator(
+			'[data-testid="studio-presets"] output.studio-notice:not(.studio-notice-err)',
+		);
+		await expect(successNotice).toBeVisible();
+		await expect(successNotice).toContainText("已导入 1 个写作预设");
 
 		const listRes = await page.request.get("/api/presets");
 		expect(listRes.ok()).toBeTruthy();
 		const imported = (await listRes.json()) as WritingPresetListResponse;
 		const preset = imported.presets.find((item) => item.name === "夜航初版");
 		expect(preset).toBeDefined();
+		expect(preset?.summary.promptCount).toBe(2);
+		expect(preset?.summary.temperature).toBe(0.77);
+		expect(preset?.summary.maxTokens).toBe(2100);
 		const presetId = preset?.id ?? "";
+
+		// 刷新重开后仍能读回同一预设与摘要。
+		await page.reload();
+		await expect(page.getByTestId("studio-presets")).toBeVisible();
+		await expect(page.getByRole("region", { name: "预设列表" })).toBeVisible();
+		const reloadedList = (await (
+			await page.request.get("/api/presets")
+		).json()) as WritingPresetListResponse;
+		const reloadedPreset = reloadedList.presets.find(
+			(item) => item.id === presetId,
+		);
+		expect(reloadedPreset?.name).toBe("夜航初版");
+		expect(reloadedPreset?.summary.promptCount).toBe(2);
+		expect(reloadedPreset?.summary.temperature).toBe(0.77);
+		expect(reloadedPreset?.summary.maxTokens).toBe(2100);
 
 		// 列表里能看到它，且两条提示词（一条启用）。
 		const item = page
@@ -211,6 +364,50 @@ test.describe("全局预设库与新建故事随卡导预设（接口契约）",
 		).json()) as PresetCompatReportView;
 		expect(autoReport.report?.presetName).toBe("夜航默认预设");
 
+		// 实际发给本地假渠道的请求必须带启用提示与采样参数，禁用条目不得出现。
+		const fakeOrigin = await discoverFakeWriterOrigin(page);
+		const autoSeq = await clearCapturedRequests(page, fakeOrigin);
+		const autoTurnText = "自动套用预设后的推进输入：核对灯塔年表。";
+		await page.goto(`/stories/${autoStoryId}/play`);
+		await expect(page.getByTestId("next-play-view")).toBeVisible();
+		await sendTurn(page, autoStoryId, autoTurnText);
+		const autoCaptured = await fetchCapturedWriterRequests(
+			page,
+			fakeOrigin,
+			autoSeq,
+		);
+		const autoRequest = autoCaptured.find((request) =>
+			capturedRequestText(request).includes(autoTurnText),
+		);
+		expect(autoRequest).toBeDefined();
+		const captured = autoRequest as CapturedLlmRequest;
+		expect(captured.temperature).toBe(0.77);
+		const rawBody = captured.rawBody as Record<string, unknown>;
+		expect(rawBody.temperature).toBe(0.77);
+		expect(rawBody.max_completion_tokens).toBe(2100);
+		const capturedText = capturedRequestText(captured);
+		expect(capturedText).toContain("来自全局预设库的专用提示指令。");
+		expect(capturedText).not.toContain("备用内容。");
+		expect(JSON.stringify(rawBody)).not.toContain("备用内容。");
+		const presetMessageIndex = captured.messages.findIndex((message) =>
+			flattenMessageContent(message.content).includes(
+				"来自全局预设库的专用提示指令。",
+			),
+		);
+		const userMessageIndex = captured.messages.findIndex(
+			(message) =>
+				message.role === "user" &&
+				flattenMessageContent(message.content).includes(autoTurnText),
+		);
+		expect(presetMessageIndex).toBeGreaterThanOrEqual(0);
+		expect(userMessageIndex).toBeGreaterThan(presetMessageIndex);
+		const openingMessageIndex = captured.messages.findIndex((message) =>
+			flattenMessageContent(message.content).includes("雾笛响过三声"),
+		);
+		if (openingMessageIndex >= 0) {
+			expect(openingMessageIndex).toBeGreaterThan(presetMessageIndex);
+		}
+
 		// 5. 显式 applyDefaultPreset: false：不套用默认预设。
 		const skippedStoryId = await createStoryWithCard(page, SAMPLE_CARD, {
 			applyDefaultPreset: false,
@@ -221,6 +418,27 @@ test.describe("全局预设库与新建故事随卡导预设（接口契约）",
 			)
 		).json()) as PresetCompatReportView;
 		expect(skippedReport.report).toBeNull();
+
+		// 隔离：另一个未套用预设的故事，其发往假渠道的请求不包含本预设提示。
+		const skippedSeq = await clearCapturedRequests(page, fakeOrigin);
+		const isolatedTurnText = "未套用预设的隔离故事推进输入：检查门闩。";
+		await page.goto(`/stories/${skippedStoryId}/play`);
+		await expect(page.getByTestId("next-play-view")).toBeVisible();
+		await sendTurn(page, skippedStoryId, isolatedTurnText);
+		const skippedCaptured = await fetchCapturedWriterRequests(
+			page,
+			fakeOrigin,
+			skippedSeq,
+		);
+		const skippedRequest = skippedCaptured.find((request) =>
+			capturedRequestText(request).includes(isolatedTurnText),
+		);
+		expect(skippedRequest).toBeDefined();
+		const skippedText = capturedRequestText(
+			skippedRequest as CapturedLlmRequest,
+		);
+		expect(skippedText).not.toContain("来自全局预设库的专用提示指令。");
+		expect(skippedText).not.toContain("备用内容。");
 
 		// 6. 显式指定 presetLibraryId：套用该预设。
 		const pinnedStoryId = await createStoryWithCard(page, SAMPLE_CARD, {
@@ -315,5 +533,95 @@ test.describe("全局预设库与新建故事随卡导预设（接口契约）",
 		).toBeVisible();
 		await page.getByTestId("next-shelf-worldsmith-link").click();
 		await expect(page).toHaveURL(/\/worldsmith/);
+	});
+
+	test("预设提示顺序、禁用条目与采样参数在实际发给假渠道的请求中生效", async ({
+		page,
+	}) => {
+		await page.goto("/assets/presets");
+		await expect(page.getByTestId("studio-presets")).toBeVisible();
+		const importPromise = page.waitForResponse(
+			(response) =>
+				response.url().endsWith("/api/presets") &&
+				response.request().method() === "POST",
+		);
+		await page.getByTestId("next-studio-presets-import-input").setInputFiles({
+			name: "ordered-preset.json",
+			mimeType: "application/json",
+			buffer: Buffer.from(makeOrderedPresetJson(), "utf8"),
+		});
+		const importResponse = await importPromise;
+		expect(importResponse.status()).toBe(201);
+		const created = (await importResponse.json()) as WritingPresetDto;
+		expect(created.summary.promptCount).toBe(3);
+		expect(created.summary.enabledPromptCount).toBe(2);
+		expect(created.summary.temperature).toBe(0.66);
+		expect(created.summary.maxTokens).toBe(1800);
+		const setDefault = await page.request.post(
+			`/api/presets/${encodeURIComponent(created.id)}/default`,
+			{ data: { isDefault: true } },
+		);
+		expect(setDefault.ok()).toBeTruthy();
+
+		const storyId = await createStoryWithCard(page, SAMPLE_CARD, {});
+		const fakeOrigin = await discoverFakeWriterOrigin(page);
+		const seq = await clearCapturedRequests(page, fakeOrigin);
+		const turnText = "顺序校验推进输入：核对灯塔钟声。";
+		await page.goto(`/stories/${storyId}/play`);
+		await expect(page.getByTestId("next-play-view")).toBeVisible();
+		await sendTurn(page, storyId, turnText);
+		const captured = await fetchCapturedWriterRequests(page, fakeOrigin, seq);
+		const request = captured.find((entry) =>
+			capturedRequestText(entry).includes(turnText),
+		);
+		expect(request).toBeDefined();
+		const rawBody = (request as CapturedLlmRequest).rawBody as Record<
+			string,
+			unknown
+		>;
+		expect(rawBody.temperature).toBe(0.66);
+		expect(rawBody.max_completion_tokens).toBe(1800);
+		const text = capturedRequestText(request as CapturedLlmRequest);
+		const firstIndex = text.indexOf("【顺序甲】先发送的启用提示。");
+		const secondIndex = text.indexOf("【顺序乙】后发送的启用提示。");
+		expect(firstIndex).toBeGreaterThanOrEqual(0);
+		expect(secondIndex).toBeGreaterThan(firstIndex);
+		expect(text).not.toContain("【禁用丙】不得发送的提示。");
+		expect(JSON.stringify(rawBody)).not.toContain("【禁用丙】不得发送的提示。");
+	});
+
+	test("导入非法预设 JSON 时显示失败提示且不写入预设库", async ({ page }) => {
+		await page.goto("/assets/presets");
+		await expect(page.getByTestId("studio-presets")).toBeVisible();
+		const postRequests: string[] = [];
+		page.on("request", (request) => {
+			if (
+				request.method() === "POST" &&
+				request.url().endsWith("/api/presets")
+			) {
+				postRequests.push(request.url());
+			}
+		});
+		await page.getByTestId("next-studio-presets-import-input").setInputFiles({
+			name: "broken-preset.json",
+			mimeType: "application/json",
+			buffer: Buffer.from("{ not valid json", "utf8"),
+		});
+		const errorNotice = page.locator(
+			'[data-testid="studio-presets"] output.studio-notice-err',
+		);
+		await expect(errorNotice).toBeVisible();
+		await expect(errorNotice).toContainText("导入失败");
+		await expect(
+			page.locator(
+				'[data-testid="studio-presets"] output.studio-notice:not(.studio-notice-err)',
+			),
+		).toHaveCount(0);
+		await expect(page.getByText(/已导入\s*\d+\s*个写作预设/)).toHaveCount(0);
+		expect(postRequests).toEqual([]);
+		const listRes = await page.request.get("/api/presets");
+		expect(listRes.ok()).toBeTruthy();
+		const list = (await listRes.json()) as WritingPresetListResponse;
+		expect(list.presets).toEqual([]);
 	});
 });
