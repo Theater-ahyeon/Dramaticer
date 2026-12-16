@@ -2,7 +2,7 @@
 /**
  * One-command runner for Dramaticer's Background Replay & Concurrent Story State TLA+ check.
  *
- * Checks coverage drift on the 19 covered source files, ensures pinned tla2tools.jar v1.7.4
+ * Checks coverage drift on the 20 covered source files, ensures pinned tla2tools.jar v1.7.4
  * (SHA-256 verified, stored in user cache outside the repo), and runs TLC with deterministic flags.
  *
  * Usage:
@@ -22,7 +22,7 @@ const MODEL_DIR = path.join(SKILL_DIR, "model");
 const SPEC_PATH = path.join(MODEL_DIR, "ReplayProtocol.tla");
 const CFG_PATH = path.join(MODEL_DIR, "ReplayProtocol.cfg");
 
-export const SYNC_COMMIT = "c51c4c90747a3d8604c5998a4a4c5261371f21cb";
+export const SYNC_COMMIT = "988d1b5675fda111c081e7ffe11415135200820f";
 
 /** Covered source files and their verified SHA-256 hashes at last model sync. */
 export const COVERED_FILES = {
@@ -33,7 +33,7 @@ export const COVERED_FILES = {
 	"packages/core/src/store/ports/ledger-diffs-port.ts":
 		"a5eb70e7558965803c7569a3547ba6dcb579429881db15397eb4bf131205a551",
 	"packages/core/src/store/ports/player-edits-port.ts":
-		"3e67a7e6c9681bbd91acdcd72a7d7b7c695995924b4d2a645d7de329e51b5007",
+		"aeb086ac104e504dff047003bd25c60ed3bea81554ab0fc7fe2bd5c9d1cfc9de",
 	"packages/core/src/store/repos/replay.ts":
 		"55796af6a4be2b54f884523e66a8a390f995702376a21a8580df916325d3c703",
 	"packages/core/src/store/repos/story-purge.ts":
@@ -43,13 +43,15 @@ export const COVERED_FILES = {
 	"packages/core/src/background/drain.ts":
 		"4a0ba85dcd8f0a4546feb0b28c45cc4d3a08c742b0644e8720e876db366550a7",
 	"packages/core/src/store/encrypted-sync.ts":
-		"7757448049bab1c140e170ea1741267de22a52d84f27922fd9a46cd9d8f26fc0",
+		"81d8c4aacb2d596379edc0a21fcee625258694f4d5112efbb627370e09db1141",
+	"packages/core/src/store/sync-lww.ts":
+		"8315a9df9bef1f4d34cc611c24b96774b65709a48756d488435b65c79e4c8ba5",
 	"packages/server/src/memory-state-write.ts":
 		"a80a6545900be54c2122fa5bface3b06d9fa45183f4812c0b057e42bc17fb685",
 	"packages/server/src/routes-next.ts":
-		"ce0baf92c60302e3bfd1c220b1ed4964f566ac9818cc5e48d467b2d138f39fc4",
+		"adedf5672252b0a86bfed7bef0bdb30ee61764c9680399919087812171de83a9",
 	"packages/server/src/routes-nodes.ts":
-		"70a014417859adb6299e2681ad6b3dd6b2dcead2173f53d0725e1fe8af49ac15",
+		"9dc3b29ab2ce45d4e6fa6d343eea9e2aebf699334b71f8a202221e6a9695e7cf",
 	"packages/server/src/routes-rp-actions.ts":
 		"f9315f478ea72f293e60027f1774e2c837dac3e04e4c07bde7688d47e60483d7",
 	"packages/server/src/routes-stories.ts":
@@ -57,11 +59,11 @@ export const COVERED_FILES = {
 	"packages/server/src/routes-wiki-diff.ts":
 		"86fefb9f18754847e63892c3c168c4205a9119dd40797ffde16364fd7f1c969e",
 	"packages/server/src/routes-sync.ts":
-		"6d076563d7d20e93fa13b0f9467c56b828c092c6e6a7bf58bc57bd580dd6aa50",
+		"0db594ce014759940124e1253ee6bdf6f392f05f010116f8c7396c13f6562f78",
 	"packages/server/src/turns.ts":
 		"43a17c2d2c6d7a0d7d65b0b23b510affa571379372815b2b4bd50453b2e24ed4",
 	"packages/server/src/server.ts":
-		"4e2230cd7c1d7e46f2a64091b283d0c7386a5abf10c0c434ceb64af0acf84dc4",
+		"5bc15fe9ac3fdf11ab690cd36a8c66ca0df4f708678e549da1074ec73468e5fc",
 	"packages/server/src/background.ts":
 		"8dc533c1ad7fde66e44071c99dac51f2304086fca82ab209819ae4140e1f1721",
 };

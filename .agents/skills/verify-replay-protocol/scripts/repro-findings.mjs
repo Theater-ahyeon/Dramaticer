@@ -1231,6 +1231,99 @@ async function checkW4SyncApplyDelta() {
 	}
 }
 
+/** W4-A LWW: concurrent edits on the same (node_id, target) converge to the max-HLC winner and a stale synced edit never overwrites the newer local locked value. */
+async function checkW4SyncLwwConvergence() {
+	const kdf = { N: 1024, r: 8, p: 1, keyLen: 32 };
+	const pass = "lww-convergence-pass";
+	const storeA = StoryStore.open(":memory:");
+	const storeB = StoryStore.open(":memory:");
+	try {
+		const s = storeA.createStory({ title: "LWW 收敛校验" });
+		const n1 = storeA.appendNode({
+			storyId: s.id,
+			parentId: null,
+			role: "assistant",
+			raw: "共同基线楼层",
+		});
+		storeA.setHead(s.id, n1.id);
+		const base = exportEncryptedSyncDelta(storeA, {
+			passphrase: pass,
+			nowMs: 1_734_000_000_000,
+			kdfParams: kdf,
+		});
+		applyEncryptedSyncDelta(storeB, {
+			passphrase: pass,
+			envelope: base.envelope,
+			nowMs: 1_734_000_000_500,
+		});
+
+		editState(storeA, s.id, n1.id, ["mvu", "hp"], 60);
+		const deltaA = exportEncryptedSyncDelta(storeA, {
+			passphrase: pass,
+			sinceSeq: base.summary.toSeq,
+			nowMs: 1_734_000_010_000,
+			kdfParams: kdf,
+		});
+		editState(storeB, s.id, n1.id, ["mvu", "hp"], 95);
+		const deltaB = exportEncryptedSyncDelta(storeB, {
+			passphrase: pass,
+			nowMs: 1_734_000_090_000,
+			kdfParams: kdf,
+		});
+
+		applyEncryptedSyncDelta(storeA, {
+			passphrase: pass,
+			envelope: deltaB.envelope,
+			nowMs: 1_734_000_100_000,
+		});
+		// B already holds the newer local edit (95); applying A's older delta must not overwrite it.
+		applyEncryptedSyncDelta(storeB, {
+			passphrase: pass,
+			envelope: deltaA.envelope,
+			nowMs: 1_734_000_100_000,
+		});
+
+		const hpA = storeA.getStateSnapshot(n1.id).state?.mvu?.hp ?? null;
+		const hpB = storeB.getStateSnapshot(n1.id).state?.mvu?.hp ?? null;
+		const lockedA =
+			storeA.ports.playerEdits.listLockedStatePaths(s.id, n1.id).length;
+		const lockedB =
+			storeB.ports.playerEdits.listLockedStatePaths(s.id, n1.id).length;
+		const heldValueA = storeA.ports.playerEdits.getLockedEditValue(
+			s.id,
+			"state",
+			JSON.stringify(["mvu", "hp"]),
+			n1.id,
+		);
+		const heldValueB = storeB.ports.playerEdits.getLockedEditValue(
+			s.id,
+			"state",
+			JSON.stringify(["mvu", "hp"]),
+			n1.id,
+		);
+		const holds =
+			hpA === 95 &&
+			hpB === 95 &&
+			heldValueA === 95 &&
+			heldValueB === 95 &&
+			lockedA === 1 &&
+			lockedB === 1;
+		return {
+			property: "W4:SyncLwwConvergence(PlayerEditNeverLost)",
+			holds,
+			hpA,
+			hpB,
+			heldValueA,
+			heldValueB,
+			lockedA,
+			lockedB,
+		};
+	} finally {
+		storeA.close();
+		storeB.close();
+	}
+}
+
 /** W1 Guard: applyMemoryStateWrite rejects stale expectedEditRevision with CasConflictError. */
 async function checkW1MemoryStateWriteEditRevCas() {
 	const store = StoryStore.open(":memory:");
@@ -1500,6 +1593,7 @@ const findings = [
 	await checkD19AdoptAndLock(),
 	await checkD19BurstFinal(),
 	await checkW4SyncApplyDelta(),
+	await checkW4SyncLwwConvergence(),
 	await checkW1MemoryStateWriteEditRevCas(),
 	await checkAdr0179RetractDuringBusy(),
 	await checkAdr0179PurgeDuringStaging(),
