@@ -26,6 +26,10 @@ export interface SamplingDraft {
 export interface PresetDraft {
 	readonly id: string | null;
 	readonly name: string;
+	/** 解析或新建时的初始显示名；与原件顶层 name 分离保存。 */
+	readonly initialName?: string;
+	/** 编辑器是否显式改过显示名；未改时保留原件的缺失、空串或自定义 name。 */
+	readonly nameEdited?: boolean;
 	readonly isDefault: boolean;
 	readonly prompts: readonly PromptItem[];
 	readonly sampling: SamplingDraft;
@@ -50,6 +54,8 @@ export function emptyPreset(): PresetDraft {
 	return {
 		id: null,
 		name: "",
+		initialName: "",
+		nameEdited: false,
 		isDefault: false,
 		prompts: [
 			{
@@ -150,6 +156,8 @@ export function parsePresetJson(
 		return {
 			id,
 			name,
+			initialName: name,
+			nameEdited: false,
 			isDefault,
 			prompts: definitions
 				.sort((a, b) => a.index - b.index)
@@ -252,7 +260,13 @@ function writePrompts(out: RawObject, prompts: readonly PromptItem[]): void {
 }
 
 export function serializePresetJson(draft: PresetDraft): string {
-	const out: RawObject = { ...draft.rawExtra, name: draft.name };
+	const out: RawObject = { ...draft.rawExtra };
+	const renamed =
+		draft.nameEdited === true ||
+		(draft.initialName !== undefined && draft.name !== draft.initialName);
+	if (renamed || draft.initialName === undefined) {
+		out.name = draft.name;
+	}
 	const setNum = (key: string, val: string, alias?: string) => {
 		const trimmed = val.trim();
 		const previous = out[key] ?? (alias ? out[alias] : undefined);
