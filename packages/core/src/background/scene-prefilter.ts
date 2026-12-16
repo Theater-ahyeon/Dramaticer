@@ -4,7 +4,10 @@ import type {
 	SituationParts,
 } from "../domain/scene-log.js";
 import { readEffectiveEdits } from "../edits/index.js";
-import { readMemorySecrets } from "../memory/epistemic.js";
+import {
+	type SecretReadStore,
+	readMemorySecrets,
+} from "../memory/epistemic.js";
 import {
 	detectBannedWordHits,
 	detectOocHits,
@@ -14,23 +17,19 @@ import {
 import { readAuditorBannedWords } from "../settings/skills.js";
 import type { StoryStore } from "../store/story-store.js";
 
-export type ScenePrefilterStore = Pick<
-	StoryStore,
-	| "getNode"
-	| "getSceneLog"
-	| "getLatestSceneLogOnPath"
-	| "listEntities"
-	| "getStorySettings"
-	| "listEntityProfiles"
-	| "getStoryValue"
-	| "listPlayerEdits"
-	| "getHead"
-	| "getPathToNode"
-	| "getStateDiffsAlongPath"
-	| "listSceneArchivesAlongPath"
-	| "getMemoryEventQuotes"
-	| "getEventsForPath"
->;
+export type ScenePrefilterStore = SecretReadStore &
+	Pick<
+		StoryStore,
+		| "getNode"
+		| "getSceneLog"
+		| "getLatestSceneLogOnPath"
+		| "listEntities"
+		| "getStorySettings"
+		| "getStoryValue"
+		| "getStateDiffsAlongPath"
+		| "listSceneArchivesAlongPath"
+		| "getMemoryEventQuotes"
+	>;
 
 export interface ScenePrefilterInput {
 	readonly store: ScenePrefilterStore;
@@ -115,12 +114,11 @@ function detectInfoLeakHints(
 	priorPresent: readonly string[],
 ): SceneLogHint[] {
 	const hints: SceneLogHint[] = [];
-	const secrets = readMemorySecrets(store as StoryStore, storyId, nodeId);
+	const secrets = readMemorySecrets(store, storyId, nodeId);
 	const entities = store.listEntities(storyId);
 	const entityById = new Map(entities.map((e) => [e.id, e.name] as const));
-	const entityNames = entities.map((e) => e.name);
 	const activePresent = new Set<string>(priorPresent);
-	for (const name of entityNames) {
+	for (const { name } of entities) {
 		if (raw.includes(name)) activePresent.add(name);
 	}
 	for (const secret of secrets) {

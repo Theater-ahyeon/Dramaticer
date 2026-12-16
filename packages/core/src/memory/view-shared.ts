@@ -1,4 +1,4 @@
-import type { StoryStore } from "../store/story-store.js";
+import type { EditReadStore } from "../edits/index.js";
 
 /** 不当作状态项展示的台账命名空间：它们有自己的分页。 */
 export const NON_STATE_NAMESPACES = new Set(["userWill", "knowledge"]);
@@ -11,7 +11,7 @@ export interface PathIndex {
 	readonly floorOf: ReadonlyMap<string, number>;
 }
 
-export function indexPath(store: StoryStore, nodeId: string): PathIndex {
+export function indexPath(store: EditReadStore, nodeId: string): PathIndex {
 	const path = store.getPathToNode(nodeId);
 	return {
 		nodeId,
@@ -20,7 +20,7 @@ export function indexPath(store: StoryStore, nodeId: string): PathIndex {
 }
 
 export function requireAnchor(
-	store: StoryStore,
+	store: EditReadStore,
 	storyId: string,
 	nodeId: string | null,
 ) {

@@ -391,6 +391,8 @@ export function createReplayStagingStore(
 		listLoreEntries: (targetStoryId) => store.listLoreEntries(targetStoryId),
 		listEntities: (targetStoryId, options) =>
 			store.listEntities(targetStoryId, options),
+		readEntityReferenceIndex: (targetStoryId) =>
+			store.readEntityReferenceIndex(targetStoryId),
 		listStoryRules: (targetStoryId) => store.listStoryRules(targetStoryId),
 		getStorySettings: (targetStoryId) => store.getStorySettings(targetStoryId),
 		getLatestSceneLogOnPath: (nodeId) => store.getLatestSceneLogOnPath(nodeId),

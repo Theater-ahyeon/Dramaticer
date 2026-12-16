@@ -1,6 +1,6 @@
 import { MAX_MEMORY_EVENT_LIMIT, type MemoryEvent } from "../domain/memory.js";
 import type { CodexSecret } from "../domain/world-codex.js";
-import { readEffectiveEdits } from "../edits/index.js";
+import { type EditReadStore, readEffectiveEdits } from "../edits/index.js";
 import { normalizeEntityName } from "../entity.js";
 import { isJsonObject } from "../json.js";
 import type { EntityReferenceIndex } from "../store/repos/entities.js";
@@ -86,12 +86,11 @@ function readMistakenBeliefs(
 }
 
 function readKnowledgeFactsByFactId(
-	store: StoryStore,
+	store: Pick<StoryStore, "getStateSnapshot">,
 	anchor: string,
 ): Map<string, Set<string>> {
 	const told = new Map<string, Set<string>>();
-	const knowledge = store.getStateSnapshot(anchor).state;
-	const table = knowledge.knowledge;
+	const table = store.getStateSnapshot(anchor).state.knowledge;
 	if (!isJsonObject(table)) return told;
 	for (const [knower, entries] of Object.entries(table)) {
 		if (!isJsonObject(entries)) continue;
@@ -104,11 +103,6 @@ function readKnowledgeFactsByFactId(
 	}
 	return told;
 }
-
-const acqField = (raw: unknown): Pick<MemorySecret, "acquisition"> => {
-	const acquisition = parseSecretAcquisition(raw);
-	return acquisition ? { acquisition } : {};
-};
 
 function projectSecret(
 	index: EntityReferenceIndex,
@@ -125,13 +119,14 @@ function projectSecret(
 ): MemorySecret {
 	const knowers = readNames(rawKnowers, index);
 	const beliefs = readMistakenBeliefs(rawBeliefs, index);
+	const acquisition = parseSecretAcquisition(rawAcquisition);
 	return {
 		id,
 		text,
 		knowers,
 		mistakenBeliefs: index.pruneKnownBeliefs(beliefs, knowers),
 		unlockWhen: optText(rawUnlockWhen),
-		...acqField(rawAcquisition),
+		...(acquisition ? { acquisition } : {}),
 		nodeId,
 		floorNo,
 		locked,
@@ -141,7 +136,7 @@ function projectSecret(
 
 /** 事件按根到锚点排序分页；完整视图必须读全路径，不能停在第一页。 */
 export function readAllPathEvents(
-	store: StoryStore,
+	store: Pick<StoryStore, "getEventsForPath">,
 	anchor: string,
 ): MemoryEvent[] {
 	const events: MemoryEvent[] = [];
@@ -155,9 +150,18 @@ export function readAllPathEvents(
 	}
 }
 
+export type SecretReadStore = EditReadStore &
+	Pick<
+		StoryStore,
+		| "getStateSnapshot"
+		| "readEntityReferenceIndex"
+		| "getEventsForPath"
+		| "listEntityProfiles"
+	>;
+
 /** 读取当前路径上的秘密投影：自动记录受限事件、图谱秘密与玩家修改表条目。 */
 export function readMemorySecrets(
-	store: StoryStore,
+	store: SecretReadStore,
 	storyId: string,
 	nodeId: string | null = null,
 	options: {
