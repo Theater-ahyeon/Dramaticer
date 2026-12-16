@@ -161,6 +161,8 @@ function projectCodexSecret(
 export interface MemorySecretsOptions {
 	/** 玩家查看的完整视图读全路径事件；上下文组装保留默认窗口防失控。 */
 	readonly allEvents?: boolean;
+	/** 群聊按故事演职员判断知情时，保留仅在事件参与者之间受限的事件。 */
+	readonly includeKnownEventSecrets?: boolean;
 }
 
 /** 事件按根到锚点排序分页；完整视图必须读全路径，不能停在第一页。 */
@@ -221,7 +223,12 @@ export function readMemorySecrets(
 				...(told.get(e.id) ?? []),
 			]);
 			const ov = isJsonObject(edit?.value) ? edit.value : null;
-			if (![...cast].some((n) => !knowers.has(n)) && ov === null) continue;
+			if (
+				options.includeKnownEventSecrets !== true &&
+				![...cast].some((n) => !knowers.has(n)) &&
+				ov === null
+			)
+				continue;
 			seen.add(e.id);
 			secrets.push({
 				id: e.id,
