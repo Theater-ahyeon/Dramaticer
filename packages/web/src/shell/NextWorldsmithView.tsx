@@ -63,8 +63,8 @@ export function NextWorldsmithView() {
 
 	const saveDraft = async (): Promise<void> => {
 		const before = state.dirty;
-		await state.saveDraft();
-		if (before && state.saveError === null) toast("草案已保存");
+		const saved = await state.saveDraft();
+		if (before && saved) toast("草案已保存");
 	};
 
 	return (

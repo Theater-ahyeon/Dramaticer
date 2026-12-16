@@ -73,6 +73,19 @@ export interface NextBranchDropdownProps {
 	readonly onOpenDag?: () => void;
 }
 
+type BranchMenuLoadState =
+	| { readonly requestKey: string; readonly status: "loading" }
+	| {
+			readonly requestKey: string;
+			readonly status: "ready";
+			readonly branches: readonly BranchSummaryItem[];
+	  }
+	| {
+			readonly requestKey: string;
+			readonly status: "error";
+			readonly message: string;
+	  };
+
 export const NextBranchDropdown = memo(function NextBranchDropdown({
 	storyId,
 	open,
@@ -81,32 +94,50 @@ export const NextBranchDropdown = memo(function NextBranchDropdown({
 	onOpenCompare,
 	onOpenDag,
 }: NextBranchDropdownProps) {
-	const [branches, setBranches] = useState<readonly BranchSummaryItem[]>([]);
-	const [loading, setLoading] = useState(false);
+	const [loadState, setLoadState] = useState<BranchMenuLoadState | null>(null);
+	const [retryTick, setRetryTick] = useState(0);
+	const requestKey = `${storyId}:${retryTick}`;
 
 	useOverlay({ id: "next-branch-dropdown", open, onClose, kind: "menu" });
 
 	useEffect(() => {
-		if (!open || !storyId) return;
+		if (!open || !storyId) {
+			setLoadState(null);
+			return;
+		}
+		const pendingKey = `${storyId}:${retryTick}`;
 		let cancelled = false;
-		setLoading(true);
-		api
-			.getTreeLazy(storyId)
-			.then((tree) => {
-				if (!cancelled) setBranches(summarizeBranches(tree));
-			})
-			.catch(() => {
-				if (!cancelled) setBranches([]);
-			})
-			.finally(() => {
-				if (!cancelled) setLoading(false);
-			});
+		setLoadState({ requestKey: pendingKey, status: "loading" });
+		api.getTreeLazy(storyId).then(
+			(tree) => {
+				if (cancelled) return;
+				setLoadState({
+					requestKey: pendingKey,
+					status: "ready",
+					branches: summarizeBranches(tree),
+				});
+			},
+			(error: unknown) => {
+				if (cancelled) return;
+				setLoadState({
+					requestKey: pendingKey,
+					status: "error",
+					message: error instanceof Error ? error.message : String(error),
+				});
+			},
+		);
 		return () => {
 			cancelled = true;
 		};
-	}, [open, storyId]);
+	}, [open, storyId, retryTick]);
 
 	if (!open) return null;
+
+	const currentState: BranchMenuLoadState =
+		loadState !== null && loadState.requestKey === requestKey
+			? loadState
+			: { requestKey, status: "loading" };
+	const branches = currentState.status === "ready" ? currentState.branches : [];
 
 	return (
 		<div
@@ -155,8 +186,21 @@ export const NextBranchDropdown = memo(function NextBranchDropdown({
 						) : null}
 					</div>
 				</div>
-				{loading ? (
+				{currentState.status === "loading" ? (
 					<p className="next-muted">加载分支摘要…</p>
+				) : currentState.status === "error" ? (
+					<div role="alert" className="next-row">
+						<span className="next-muted">
+							分支加载失败：{currentState.message}
+						</span>
+						<button
+							type="button"
+							className="next-btn"
+							onClick={() => setRetryTick((value) => value + 1)}
+						>
+							重试
+						</button>
+					</div>
 				) : branches.length === 0 ? (
 					<p className="next-muted">当前只有主线分支</p>
 				) : (
