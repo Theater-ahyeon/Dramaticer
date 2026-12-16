@@ -428,8 +428,28 @@ function permissionOn(label: RegExp): boolean {
 	return controls.some((control) => isOn(control));
 }
 
-function clickPermission(label: RegExp, nextOn: boolean): void {
-	expect(visibleText(label)).not.toBeNull();
+async function clickPermission(label: RegExp, nextOn: boolean): Promise<void> {
+	await waitFor(
+		() => {
+			expect(visibleText(label)).not.toBeNull();
+			const controls = permissionControls(label);
+			const toggle = controls.find(isToggle);
+			const action = nextOn
+				? /授予|开启|允许|启用/
+				: /撤回|取消授权|关闭|停用|撤销/;
+			const button = controls.find(
+				(control) =>
+					control.tagName === "BUTTON" && action.test(accessibleName(control)),
+			);
+			const target = toggle ?? button;
+			expect(
+				target,
+				`找不到可用的权限控件（可见标签 ${String(label)}）`,
+			).toBeDefined();
+			if (target !== undefined) expect(isDisabled(target)).toBe(false);
+		},
+		{ timeout: 4000 },
+	);
 	const controls = permissionControls(label);
 	const toggle = controls.find(isToggle);
 	if (toggle !== undefined) {
@@ -443,11 +463,8 @@ function clickPermission(label: RegExp, nextOn: boolean): void {
 		(control) =>
 			control.tagName === "BUTTON" && action.test(accessibleName(control)),
 	);
-	expect(
-		button,
-		`找不到${nextOn ? "授予" : "撤回"}权限控件（可见标签 ${String(label)}）`,
-	).not.toBeNull();
-	if (button !== undefined) fireEvent.click(button);
+	if (button === undefined) throw new Error("权限控件未找到");
+	fireEvent.click(button);
 }
 
 async function waitForPermissionUi(): Promise<void> {
@@ -455,8 +472,24 @@ async function waitForPermissionUi(): Promise<void> {
 		() => {
 			expect(visibleText(WRITE_STATE_LABEL)).not.toBeNull();
 			expect(visibleText(SEND_MESSAGE_LABEL)).not.toBeNull();
+			for (const label of [WRITE_STATE_LABEL, SEND_MESSAGE_LABEL]) {
+				const toggle = permissionControls(label).find(isToggle);
+				expect(toggle).toBeDefined();
+				if (toggle !== undefined) expect(isDisabled(toggle)).toBe(false);
+			}
 		},
-		{ timeout: 2500 },
+		{ timeout: 4000 },
+	);
+}
+
+function activeFrame(titlePrefix: string): HTMLIFrameElement | null {
+	return (
+		Array.from(document.querySelectorAll("iframe")).find(
+			(item) =>
+				item.isConnected &&
+				item.title.startsWith(titlePrefix) &&
+				item.contentWindow !== null,
+		) ?? null
 	);
 }
 
@@ -464,12 +497,8 @@ async function getFrame(titlePrefix: string): Promise<HTMLIFrameElement> {
 	let frame: HTMLIFrameElement | null = null;
 	await waitFor(
 		() => {
-			frame =
-				Array.from(document.querySelectorAll("iframe")).find((item) =>
-					item.title.startsWith(titlePrefix),
-				) ?? null;
+			frame = activeFrame(titlePrefix);
 			expect(frame).not.toBeNull();
-			expect(frame?.contentWindow).not.toBeNull();
 		},
 		{ timeout: 5000 },
 	);
@@ -562,7 +591,7 @@ describe("原卡权限修复后验收", () => {
 		expect(permissionOn(WRITE_STATE_LABEL)).toBe(false);
 		expect(permissionOn(SEND_MESSAGE_LABEL)).toBe(false);
 
-		clickPermission(SEND_MESSAGE_LABEL, true);
+		await clickPermission(SEND_MESSAGE_LABEL, true);
 		await waitFor(() => {
 			expect(harness.calls).toContainEqual({
 				storyId: STORY_A,
@@ -581,7 +610,7 @@ describe("原卡权限修复后验收", () => {
 			expect(feedback).toMatch(/代发对话消息|sendMessage/);
 		});
 
-		clickPermission(SEND_MESSAGE_LABEL, false);
+		await clickPermission(SEND_MESSAGE_LABEL, false);
 		await waitFor(() => {
 			expect(harness.calls).toContainEqual({
 				storyId: STORY_A,
@@ -599,9 +628,8 @@ describe("原卡权限修复后验收", () => {
 	it("未授权时楼层 writeState 被拒绝；授予 writeState 后宿主与楼层立即反映且不影响 sendMessage", async () => {
 		const harness = createHarness({});
 		renderShell(`/stories/${STORY_A}/inspector`);
-		const hostFrame = await getFrame("故事级原卡交互沙箱");
-		const floorFrame = await getFrame("楼层渲染：");
-		await bridgeFloor(floorFrame, 1, "writeState", [
+		await getFrame("故事级原卡交互沙箱");
+		await bridgeFloor(await getFrame("楼层渲染："), 1, "writeState", [
 			{ path: ["hp"], op: "set", value: 9 },
 		]);
 		expect(api.writeSandboxState).not.toHaveBeenCalled();
@@ -609,7 +637,7 @@ describe("原卡权限修复后验收", () => {
 		expect(permissionOn(WRITE_STATE_LABEL)).toBe(false);
 		expect(permissionOn(SEND_MESSAGE_LABEL)).toBe(false);
 
-		clickPermission(WRITE_STATE_LABEL, true);
+		await clickPermission(WRITE_STATE_LABEL, true);
 		await waitFor(() => {
 			expect(harness.calls).toContainEqual({
 				storyId: STORY_A,
@@ -624,13 +652,13 @@ describe("原卡权限修复后验收", () => {
 		).toBe(false);
 		await waitFor(
 			() => {
-				expect(hostFrame.getAttribute("srcdoc")).toMatch(
-					/"permissions":\[[^\]]*"writeState"/,
-				);
+				expect(
+					activeFrame("故事级原卡交互沙箱")?.getAttribute("srcdoc"),
+				).toMatch(/"permissions":\[[^\]]*"writeState"/);
 			},
 			{ timeout: 2500 },
 		);
-		await bridgeFloor(floorFrame, 2, "writeState", [
+		await bridgeFloor(await getFrame("楼层渲染："), 2, "writeState", [
 			{ path: ["hp"], op: "set", value: 8 },
 		]);
 		await waitFor(() => {
@@ -649,10 +677,9 @@ describe("原卡权限修复后验收", () => {
 	it("单独授予 sendMessage 后宿主配置与楼层发送立即生效，writeState 仍未授权时被拒绝", async () => {
 		const harness = createHarness({});
 		renderShell(`/stories/${STORY_A}/inspector`);
-		const hostFrame = await getFrame("故事级原卡交互沙箱");
-		const floorFrame = await getFrame("楼层渲染：");
+		await getFrame("故事级原卡交互沙箱");
 		await waitForPermissionUi();
-		clickPermission(SEND_MESSAGE_LABEL, true);
+		await clickPermission(SEND_MESSAGE_LABEL, true);
 		await waitFor(() => {
 			expect(harness.calls).toContainEqual({
 				storyId: STORY_A,
@@ -667,13 +694,15 @@ describe("原卡权限修复后验收", () => {
 		);
 		await waitFor(
 			() => {
-				expect(hostFrame.getAttribute("srcdoc")).toMatch(
-					/"permissions":\[[^\]]*"sendMessage"/,
-				);
+				expect(
+					activeFrame("故事级原卡交互沙箱")?.getAttribute("srcdoc"),
+				).toMatch(/"permissions":\[[^\]]*"sendMessage"/);
 			},
 			{ timeout: 2500 },
 		);
-		await bridgeFloor(floorFrame, 3, "sendMessage", ["从卡内按钮发送"]);
+		await bridgeFloor(await getFrame("楼层渲染："), 3, "sendMessage", [
+			"从卡内按钮发送",
+		]);
 		await waitFor(() => {
 			expect(api.streamTurn).toHaveBeenCalledWith(
 				STORY_A,
@@ -681,7 +710,7 @@ describe("原卡权限修复后验收", () => {
 				expect.any(AbortSignal),
 			);
 		});
-		await bridgeFloor(floorFrame, 4, "writeState", [
+		await bridgeFloor(await getFrame("楼层渲染："), 4, "writeState", [
 			{ path: ["hp"], op: "set", value: 5 },
 		]);
 		expect(api.writeSandboxState).not.toHaveBeenCalled();
@@ -690,11 +719,11 @@ describe("原卡权限修复后验收", () => {
 	it("授权失败不翻转也不报成功；随后正常授予显示成功提示并更新宿主", async () => {
 		const harness = createHarness({});
 		renderShell(`/stories/${STORY_A}/inspector`);
-		const hostFrame = await getFrame("故事级原卡交互沙箱");
+		await getFrame("故事级原卡交互沙箱");
 		await waitForPermissionUi();
 		harness.fail.add("writeState");
 
-		clickPermission(WRITE_STATE_LABEL, true);
+		await clickPermission(WRITE_STATE_LABEL, true);
 		await waitFor(() => {
 			expect(harness.calls).toContainEqual({
 				storyId: STORY_A,
@@ -707,12 +736,12 @@ describe("原卡权限修复后验收", () => {
 		expect(`${statusText()} ${alertText()}`).not.toMatch(
 			/已授权|已授予|已开启|已启用/,
 		);
-		expect(hostFrame.getAttribute("srcdoc")).not.toMatch(
-			/"permissions":\[[^\]]*"writeState"/,
-		);
+		expect(
+			activeFrame("故事级原卡交互沙箱")?.getAttribute("srcdoc"),
+		).not.toMatch(/"permissions":\[[^\]]*"writeState"/);
 
 		harness.fail.delete("writeState");
-		clickPermission(WRITE_STATE_LABEL, true);
+		await clickPermission(WRITE_STATE_LABEL, true);
 		await waitFor(() => {
 			expect(
 				harness.calls.filter(
@@ -731,9 +760,9 @@ describe("原卡权限修复后验收", () => {
 		});
 		await waitFor(
 			() => {
-				expect(hostFrame.getAttribute("srcdoc")).toMatch(
-					/"permissions":\[[^\]]*"writeState"/,
-				);
+				expect(
+					activeFrame("故事级原卡交互沙箱")?.getAttribute("srcdoc"),
+				).toMatch(/"permissions":\[[^\]]*"writeState"/);
 			},
 			{ timeout: 2500 },
 		);
