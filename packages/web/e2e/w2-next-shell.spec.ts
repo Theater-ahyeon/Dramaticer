@@ -141,6 +141,9 @@ test.describe("W3-A 默认新壳端到端闭环与性能门禁", () => {
 		}
 
 		// 3. 发送一轮实时对话：断言单轮 HTTP ≤ 3、/tree 请求 = 0、CLS = 0
+		// 首屏舞台 HUD 可能晚于楼层首帧挂载；等它完成首次渲染并消费完首屏布局位移，再清零测量窗口。
+		await expect(page.getByTestId(NEXT_TESTIDS.stagePanelHud)).toBeVisible();
+		await page.waitForTimeout(100);
 		await page.evaluate(() => window.__resetDramaticerCls?.());
 		trackTurnWindow = true;
 		await page

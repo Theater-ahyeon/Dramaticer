@@ -313,6 +313,35 @@ test.describe("原著导入与分章", () => {
 		expect(view.events.some((ev) => ev.isInterlude)).toBe(true);
 		expect(view.voices.length).toBeGreaterThan(0);
 
+		// 从原著开局要求全书汇编已完成；先完成合成汇编，再绑定故事以触达拆分冲突。
+		const compileStarted = await page.request.post(
+			`/api/canon/books/${bookId}/compile`,
+		);
+		expect([200, 202]).toContain(compileStarted.status());
+		await expect
+			.poll(
+				async () => {
+					const v = (await (
+						await page.request.get(`/api/canon/books/${bookId}/compiled`)
+					).json()) as { compilation: { status: string } };
+					return v.compilation.status;
+				},
+				{ timeout: 90_000 },
+			)
+			.toBe("done");
+		const compiledView = (await (
+			await page.request.get(`/api/canon/books/${bookId}/compiled`)
+		).json()) as {
+			events: readonly {
+				id: number;
+				title: string;
+				chapterId: string;
+				paragraphStart: number;
+				isInterlude: boolean;
+			}[];
+		};
+		expect(compiledView.events.length).toBeGreaterThan(0);
+
 		// 被 409 拒绝的拆分路径：先让故事绑定该章前半事件，再点拆分。
 		const chapterDetail = (await (
 			await page.request.get(`/api/canon/books/${bookId}`)
@@ -326,7 +355,7 @@ test.describe("原著导入与分章", () => {
 		};
 		const boundChapter = chapterDetail.chapters.find((c) => c.ordinal === 2);
 		expect(boundChapter).toBeDefined();
-		const boundEvent = view.events.find(
+		const boundEvent = compiledView.events.find(
 			(ev) => ev.chapterId === boundChapter?.id && ev.paragraphStart <= 1,
 		);
 		expect(boundEvent).toBeDefined();

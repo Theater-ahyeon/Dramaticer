@@ -272,8 +272,14 @@ test("酒馆卡的状态栏与按钮在沙箱里可点；一键可停用；关�
 	await expect(frame.getByRole("button", { name: "休息" })).toBeVisible();
 
 	// 按钮经助手脚本 → 事件总线 → 写 mvu.*（结算器校验）→ 发消息。
+	const stateWriteResponse = page.waitForResponse(
+		(response) =>
+			response.url().includes(`/api/stories/${storyId}/sandbox/state`) &&
+			response.request().method() === "POST",
+	);
 	await frame.getByRole("button", { name: "休息" }).click();
 	await expect(frame.locator("#energy")).toHaveText("气力：4");
+	expect((await stateWriteResponse).status()).toBe(200);
 	const mvu = await page.request.get(
 		`/api/stories/${storyId}/sandbox/state?${new URLSearchParams({
 			nodeId,
