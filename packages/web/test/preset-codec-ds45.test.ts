@@ -55,7 +55,18 @@ describe("预设编辑器保存合成输入（ds45）", () => {
 		const saved = saveDraft(draftFrom());
 		expect(saved.temperature).toBe(0);
 		expect(saved.top_p).toBe(0.6);
-		expect(saved).toEqual({ ...SYNTHETIC_INPUT, name: "同预设" });
+		expect(saved).toEqual(SYNTHETIC_INPUT);
+		expect(Object.hasOwn(saved, "name")).toBe(false);
+	});
+
+	it("显式改名对照：未改名保留原件缺 name，显式改名才写入 name", () => {
+		const loaded = draftFrom(SYNTHETIC_INPUT, "同预设");
+		const unchanged = saveDraft(loaded);
+		expect(unchanged).toEqual(SYNTHETIC_INPUT);
+		expect(Object.hasOwn(unchanged, "name")).toBe(false);
+		const renamed = saveDraft({ ...loaded, name: "显式改名" });
+		expect(renamed).toEqual({ ...SYNTHETIC_INPUT, name: "显式改名" });
+		expect(renamed.name).toBe("显式改名");
 	});
 
 	it("仅改名称：只改变 name，其余字段与原件一致", () => {
@@ -78,9 +89,9 @@ describe("预设编辑器保存合成输入（ds45）", () => {
 		];
 		expect(saved).toEqual({
 			...SYNTHETIC_INPUT,
-			name: "同预设",
 			prompts: expectedPrompts,
 		});
+		expect(Object.hasOwn(saved, "name")).toBe(false);
 		const prompts = saved.prompts;
 		if (!Array.isArray(prompts)) throw new Error("prompts 应为数组");
 		const savedA = parseObject(JSON.stringify(prompts[0]));
