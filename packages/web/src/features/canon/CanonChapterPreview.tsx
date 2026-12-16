@@ -1,10 +1,11 @@
 import type {
 	CanonBookView,
+	CanonChapterKind,
 	CanonChapterRecord,
 	CanonChapterView,
 	CanonCompiledView,
 } from "@dramaticer/protocol";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { api } from "../../api";
 import { NEXT_TESTIDS } from "../../lib/testids";
 import { useToast } from "../../lib/toast";
@@ -22,7 +23,18 @@ export interface CanonChapterPreviewProps {
 	readonly compiled: CanonCompiledView | null;
 	readonly onError: (err: unknown) => void;
 	readonly onOpenStory: (storyId: string) => void;
+	readonly onChapterUpdated: (chapter: CanonChapterRecord) => void;
 }
+
+const CHAPTER_KIND_OPTIONS: readonly {
+	readonly value: CanonChapterKind;
+	readonly label: string;
+}[] = [
+	{ value: "chapter", label: "章节" },
+	{ value: "prologue", label: "序章" },
+	{ value: "epilogue", label: "尾声" },
+	{ value: "extra", label: "番外" },
+];
 
 export function CanonChapterPreview({
 	book,
@@ -33,6 +45,7 @@ export function CanonChapterPreview({
 	compiled,
 	onError,
 	onOpenStory,
+	onChapterUpdated,
 }: CanonChapterPreviewProps) {
 	const toast = useToast();
 	const [paraStart, setParaStart] = useState(1);
@@ -43,6 +56,14 @@ export function CanonChapterPreview({
 	);
 	const [playerName, setPlayerName] = useState("旅人");
 	const [starting, setStarting] = useState(false);
+	const [titleDraft, setTitleDraft] = useState(chapter.title);
+	const [kindDraft, setKindDraft] = useState<CanonChapterKind>(chapter.kind);
+	const [chapterBusy, setChapterBusy] = useState(false);
+
+	useEffect(() => {
+		setTitleDraft(chapter.title);
+		setKindDraft(chapter.kind);
+	}, [chapter.title, chapter.kind]);
 
 	const maxPara = Math.max(
 		1,
@@ -121,8 +142,67 @@ export function CanonChapterPreview({
 		}
 	};
 
+	const handleSaveChapter = async () => {
+		if (chapterBusy) return;
+		const title = titleDraft.trim();
+		if (title.length === 0) {
+			onError(new Error("章节标题不能为空"));
+			return;
+		}
+		setChapterBusy(true);
+		onError(null);
+		try {
+			const updated = await api.updateCanonChapter(book.id, chapter.id, {
+				title,
+				kind: kindDraft,
+			});
+			onChapterUpdated(updated);
+			toast("已保存章节标题与类型");
+		} catch (err) {
+			onError(err);
+		} finally {
+			setChapterBusy(false);
+		}
+	};
+
 	return (
 		<div className="next-stack" data-testid={NEXT_TESTIDS.canonChapterPreview}>
+			<div className="next-stack" style={{ gap: "8px" }}>
+				<div className="next-row" style={{ flexWrap: "wrap" }}>
+					<input
+						type="text"
+						className="next-input"
+						style={{ flex: "1 1 180px" }}
+						aria-label="章节标题"
+						value={titleDraft}
+						data-testid={NEXT_TESTIDS.canonChapterTitleInput}
+						onChange={(e) => setTitleDraft(e.target.value)}
+					/>
+					<select
+						aria-label="章节类型"
+						className="next-select"
+						style={{ width: "auto" }}
+						value={kindDraft}
+						data-testid={NEXT_TESTIDS.canonChapterKindSelect}
+						onChange={(e) => setKindDraft(e.target.value as CanonChapterKind)}
+					>
+						{CHAPTER_KIND_OPTIONS.map((option) => (
+							<option key={option.value} value={option.value}>
+								{option.label}
+							</option>
+						))}
+					</select>
+					<button
+						type="button"
+						className="next-btn"
+						disabled={chapterBusy || titleDraft.trim().length === 0}
+						data-testid={NEXT_TESTIDS.canonChapterSaveBtn}
+						onClick={() => void handleSaveChapter()}
+					>
+						保存章节信息
+					</button>
+				</div>
+			</div>
 			<div className="next-row">
 				<label className="next-row">
 					<span className="next-muted">起始段落</span>

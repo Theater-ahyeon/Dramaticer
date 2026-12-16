@@ -208,4 +208,45 @@ describe("章节标识与开局关系", () => {
 		expect(cursor?.eventId).toBe(eventId);
 		expect(cursor?.chapterOrdinal).toBe(2);
 	});
+
+	it("split 后前半章事件的故事绑定与游标仍然保留", () => {
+		const { store } = openTempStore();
+		seedBookWithOneLongChapter(store);
+		const eventId = insertEvent(store, {
+			bookId: "b2",
+			chapterId: "k1",
+			chapterOrdinal: 1,
+			seq: 1,
+			title: "前半事件",
+			paragraphStart: 1,
+			paragraphEnd: 2,
+		});
+		const { storyId, nodeId } = seedStoryBoundToEvent(store, {
+			bookId: "b2",
+			eventId,
+			chapterOrdinal: 1,
+		});
+		const canon = canonStore(store);
+		const result = canon.splitCanonChapter("b2", "k1", 2);
+		expect(result).not.toBeNull();
+
+		const eventRow = store.extensionDb
+			.prepare(
+				"SELECT chapter_id, chapter_ordinal FROM canon_events WHERE id = ?",
+			)
+			.get(eventId) as
+			| { readonly chapter_id: string; readonly chapter_ordinal: number }
+			| undefined;
+		expect(eventRow?.chapter_id).toBe("k1");
+		expect(eventRow?.chapter_ordinal).toBe(1);
+
+		const binding = canon.getStoryCanonBinding(storyId);
+		expect(binding).not.toBeNull();
+		expect(binding?.startEventId).toBe(eventId);
+		expect(binding?.startChapterOrdinal).toBe(1);
+		const cursor = canon.getCanonCursor(storyId, nodeId);
+		expect(cursor).not.toBeNull();
+		expect(cursor?.eventId).toBe(eventId);
+		expect(cursor?.chapterOrdinal).toBe(1);
+	});
 });

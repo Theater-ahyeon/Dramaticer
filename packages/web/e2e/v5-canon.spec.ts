@@ -114,7 +114,7 @@ test.describe("原著导入与分章", () => {
 		await expect(paras).toHaveCount(3);
 		await expect(paras.nth(1)).toContainText("第三天，雨停了。");
 
-		// 章节编辑：接口层（正文标题与类型），界面不再提供就地改标题。
+		// 章节编辑：在预览区改标题与类型，刷新后读回。
 		const detail = (await (
 			await page.request.get(`/api/canon/books/${bookId}`)
 		).json()) as {
@@ -122,18 +122,27 @@ test.describe("原著导入与分章", () => {
 		};
 		const second = detail.chapters.find((c) => c.ordinal === 2);
 		expect(second).toBeDefined();
-		const patched = await page.request.patch(
-			`/api/canon/books/${bookId}/chapters/${second?.id}`,
-			{ data: { title: "第一章 e2e 改名", kind: "extra" } },
-		);
-		expect(patched.status()).toBe(200);
-		const patchedBody = (await patched.json()) as {
-			chapter: { title: string; kind: string };
-		};
-		expect(patchedBody.chapter.title).toBe("第一章 e2e 改名");
-		expect(patchedBody.chapter.kind).toBe("extra");
+		await page
+			.getByTestId(NEXT_TESTIDS.canonChapterTitleInput)
+			.fill("第一章 e2e 改名");
+		await page
+			.getByTestId(NEXT_TESTIDS.canonChapterKindSelect)
+			.selectOption("extra");
+		await page.getByTestId(NEXT_TESTIDS.canonChapterSaveBtn).click();
+		await expect(
+			chapterButtons(page).filter({ hasText: /第一章 e2e 改名/ }),
+		).not.toHaveCount(0);
+		await page.reload();
+		await expect(chapterButtons(page)).toHaveCount(8);
+		await selectChapter(page, /第一章 e2e 改名/);
+		await expect(
+			page.getByTestId(NEXT_TESTIDS.canonChapterTitleInput),
+		).toHaveValue("第一章 e2e 改名");
+		await expect(
+			page.getByTestId(NEXT_TESTIDS.canonChapterKindSelect),
+		).toHaveValue("extra");
 
-		// 合并下一章：章数减一，段落并入。
+		// 既有接口层回归：合并下一章后章数减一，拆分后出现「（续）」。
 		const merged = await page.request.post(
 			`/api/canon/books/${bookId}/chapters/${second?.id}/merge-next`,
 		);
@@ -143,7 +152,6 @@ test.describe("原著导入与分章", () => {
 		};
 		expect(mergedBody.chapters).toHaveLength(7);
 
-		// 在第 1 段后拆分：章数加一，出现「（续）」。
 		const split = await page.request.post(
 			`/api/canon/books/${bookId}/chapters/${second?.id}/split`,
 			{ data: { paragraphIndex: 1 } },

@@ -569,6 +569,53 @@ describe("W3-M1 按需原著同人引擎（零首屏开销、懒加载、切入�
 		});
 	});
 
+	it("CanonShelfPanel 章节预览支持编辑标题与类型并读回", async () => {
+		vi.spyOn(api, "listCanonBooks").mockResolvedValue([SAMPLE_BOOK]);
+		vi.spyOn(api, "getCanonBook").mockResolvedValue(SAMPLE_BOOK_DETAIL);
+		vi.spyOn(api, "getCanonChapter").mockImplementation(
+			async (_bookId, chapterId) =>
+				SAMPLE_CHAPTERS.find((chapter) => chapter.id === chapterId) ??
+				SAMPLE_CHAPTERS[0],
+		);
+		const updated: CanonChapterRecord = {
+			...SAMPLE_CHAPTERS[1],
+			title: "旧账入港·修订",
+			kind: "extra",
+		};
+		const updateSpy = vi
+			.spyOn(api, "updateCanonChapter")
+			.mockResolvedValue(updated);
+		const { CanonShelfPanel } = await import(
+			"../src/features/canon/CanonShelfPanel"
+		);
+		render(
+			<ToastProvider>
+				<CanonShelfPanel onOpenStory={() => {}} />
+			</ToastProvider>,
+		);
+
+		fireEvent.click(await screen.findByTestId("canon-chapter-item-2"));
+		const titleInput = (await screen.findByTestId(
+			NEXT_TESTIDS.canonChapterTitleInput,
+		)) as HTMLInputElement;
+		fireEvent.change(titleInput, { target: { value: "旧账入港·修订" } });
+		fireEvent.change(screen.getByTestId(NEXT_TESTIDS.canonChapterKindSelect), {
+			target: { value: "extra" },
+		});
+		fireEvent.click(screen.getByTestId(NEXT_TESTIDS.canonChapterSaveBtn));
+
+		await waitFor(() => {
+			expect(updateSpy).toHaveBeenCalledWith("book-1", "ch-2", {
+				title: "旧账入港·修订",
+				kind: "extra",
+			});
+			expect(screen.getByTestId("canon-chapters-list").textContent).toContain(
+				"旧账入港·修订",
+			);
+		});
+		expect(titleInput.value).toBe("旧账入港·修订");
+	});
+
 	it("CanonCursorBar 展示原著游标、支持上下章/跳章、防剧透开关与蝴蝶效应偏离度计算", async () => {
 		saveLocalCanonCursor(
 			"s-cutin-2",
