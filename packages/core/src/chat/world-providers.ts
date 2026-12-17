@@ -15,6 +15,7 @@ import { readSceneSegments } from "../ledger/scenes.js";
 import { readNotebookPages } from "../memory/notebook.js";
 import { renderWorldIndex } from "../memory/situation.js";
 import {
+	type CodexSlotRenderResult,
 	hasCodexL0Content,
 	renderCodexCharacterL0,
 	renderCodexConstantL0,
@@ -23,6 +24,7 @@ import {
 import { readStoryFeatureState } from "../settings/features.js";
 import type { StoryStore } from "../store/story-store.js";
 import { createTokenEstimator } from "../tokens.js";
+import { createLoreDynamicSlotProvider } from "./lore-providers.js";
 import type { TurnAssemblyCache } from "./turn-types.js";
 
 function contextItem(
@@ -310,6 +312,18 @@ export function createBlueprintSlotProvider(
 	};
 }
 
+function codexContent(
+	rendered: CodexSlotRenderResult | null,
+): ContextSlotContent | null {
+	return (
+		rendered && {
+			messages: [{ role: "system", content: rendered.text }],
+			source: rendered.source,
+			items: rendered.items,
+		}
+	);
+}
+
 /**
  * `native.world-codex` L0 角色槽位（BP1 冷前缀）：
  * 当存在 `protagonist`/`main` 原生角色档案时渲染核心花名册并抑制原始 `characterPrompt` 防双注入；
@@ -330,12 +344,7 @@ export function createCodexCharacterSlotProvider(
 				characterPrompt,
 				estimator,
 			);
-			if (rendered === null) return null;
-			return {
-				messages: [{ role: "system", content: rendered.text }],
-				source: rendered.source,
-				items: rendered.items,
-			};
+			return codexContent(rendered);
 		},
 	};
 }
@@ -355,12 +364,7 @@ export function createCodexConstantSlotProvider(
 				estimator,
 				{ includeThreads: false },
 			);
-			if (rendered === null) return null;
-			return {
-				messages: [{ role: "system", content: rendered.text }],
-				source: rendered.source,
-				items: rendered.items,
-			};
+			return codexContent(rendered);
 		},
 	};
 }
@@ -371,9 +375,12 @@ export function createCodexDynamicSlotProvider(
 	options: { readonly turnCache?: TurnAssemblyCache } = {},
 ): ContextSlotProvider {
 	const estimator = createTokenEstimator();
+	const lore = createLoreDynamicSlotProvider(store, {
+		inheritParentPrefilter: false,
+	});
 	return {
-		packKey: "codex_dynamic",
-		provide(request): ContextSlotContent | null {
+		packKey: `codex_dynamic:${lore.packKey}`,
+		async provide(request) {
 			if (request.nodeId === null) return null;
 			const cache = options.turnCache?.codexSceneL1ByNodeId;
 			let rendered = cache?.get(request.nodeId);
@@ -386,11 +393,15 @@ export function createCodexDynamicSlotProvider(
 				);
 				cache?.set(request.nodeId, rendered);
 			}
-			if (rendered === null) return null;
+			// 图谱只覆盖已迁移条目。未迁移的关键词命中仍在热尾缀按需注入。
+			const scene = codexContent(rendered);
+			const hits = await lore.provide(request);
+			if (!hits || !scene) return hits ?? scene;
 			return {
-				messages: [{ role: "system", content: rendered.text }],
-				source: rendered.source,
-				items: rendered.items,
+				...hits,
+				messages: [...scene.messages, ...hits.messages],
+				source: `${scene.source} / ${hits.source}`,
+				items: [...(scene.items ?? []), ...(hits.items ?? [])],
 			};
 		},
 	};
