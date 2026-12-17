@@ -16,7 +16,7 @@ Run this skill before finishing any change that touches any file in the **Covera
 
 ## Sync Anchor & Coverage Record
 
-- **Sync base commit** `b8f7881f19ea1440c0ec6b23584886b342ec86fc`。20 个覆盖文件里仅重放暂存层新增了只读的角色身份查询。它不写入实体、不改变快照来源，也不引入等待点。
+- **Sync base commit** `45450713999ddeb2c42eab84cee36e107da754ea`。本次同步只涉及 turns.ts 与 routes-next.ts 的楼层开销转换。二者共用只读的 floorCostFromTrace，新增输出上限标记。没有改动互斥、重放提交、台账锁和等待点。
 - **Rule:** Move `SYNC_COMMIT` and `COVERED_FILES` hashes in `scripts/run-check.mjs` forward **only after** you have inspected every diff in the covered files and confirmed that `model/ReplayProtocol.tla` accurately describes the updated code.
 
 | File | Covered Functions / Responsibilities |
