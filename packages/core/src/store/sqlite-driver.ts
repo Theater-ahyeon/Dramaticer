@@ -220,7 +220,7 @@ class NodeSqliteAdapter {
 	}
 
 	close(): this {
-		this.#raw.close();
+		if (this.#raw.isOpen) this.#raw.close();
 		return this;
 	}
 }
