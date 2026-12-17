@@ -56,6 +56,7 @@ import type {
 	VectorRequeueResult,
 } from "@dramaticer/protocol";
 import { resolveResumeFromSeq, wantsSseStream } from "./detached-stream-hub.js";
+import { floorCostFromTrace } from "./floor-cost.js";
 import { HttpError, sendJson } from "./http.js";
 import { handleCardRoute } from "./routes-card.js";
 import {
@@ -835,57 +836,7 @@ export function storyFloors(
 			}
 			const trace = tracesByNode.get(node.id) ?? null;
 			if (trace !== null) {
-				const cache = trace.cache;
-				const { promptTokens, completionTokens, cachedTokens } =
-					trace.llm.usage;
-				const cachedTokensRate =
-					cache?.cachedTokensRate !== undefined
-						? cache.cachedTokensRate
-						: cachedTokens !== null && promptTokens !== null && promptTokens > 0
-							? Math.min(1, cachedTokens / promptTokens)
-							: null;
-				const prefixStabilityRate = cache?.prefixStabilityRate ?? null;
-				const effectiveMode =
-					trace.plan !== undefined ? "plan" : trace.turnMode;
-				const totalMs = trace.deep?.durationMs ?? trace.timing.durationMs;
-				const firstTokenMs = trace.timing.firstTokenMs;
-				const sharedCache = {
-					...(cache?.prefixBytes === undefined
-						? {}
-						: { prefixBytes: cache.prefixBytes }),
-					...(cache?.stablePrefixBytes === undefined
-						? {}
-						: { stablePrefixBytes: cache.stablePrefixBytes }),
-					previousPrefixBytes: cache?.previousPrefixBytes ?? null,
-					prefixRebuildReason: cache?.prefixRebuildReason ?? null,
-					prefixStabilityRate,
-					cachedTokensRate,
-				};
-				cost = {
-					input: promptTokens,
-					output: completionTokens,
-					cached: cachedTokens,
-					waitMs:
-						effectiveMode === "plan" ? totalMs : (firstTokenMs ?? totalMs),
-					firstTokenMs,
-					totalMs,
-					mode: effectiveMode,
-					...(trace.plan === undefined ? {} : { plan: trace.plan }),
-					...sharedCache,
-					cache: cache
-						? {
-								hitTokens: cache.hitTokens,
-								promptTokens: cache.promptTokens,
-								source: cache.source,
-								...sharedCache,
-								degraded: cache.degraded,
-								degradationReason: cache.degradationReason ?? null,
-								breakFloor: cache.breakFloor ?? null,
-								coldPrefixHash: cache.coldPrefixHash ?? null,
-								zoneTokens: cache.zoneTokens ?? null,
-							}
-						: null,
-				};
+				cost = floorCostFromTrace(trace);
 			}
 		}
 		return {

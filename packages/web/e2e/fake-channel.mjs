@@ -182,7 +182,7 @@ function baseChunk(id) {
 	};
 }
 
-function streamText(res, chunks, delayMs = 0) {
+function streamText(res, chunks, delayMs = 0, finishReason = "stop") {
 	res.writeHead(200, {
 		"content-type": "text/event-stream; charset=utf-8",
 		"cache-control": "no-cache",
@@ -201,7 +201,7 @@ function streamText(res, chunks, delayMs = 0) {
 		res.write(
 			sseChunk({
 				...baseChunk(id),
-				choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+				choices: [{ index: 0, delta: {}, finish_reason: finishReason }],
 			}),
 		);
 		res.write(
@@ -914,6 +914,19 @@ export async function startFakeChannel(options = {}) {
 				}
 				if (userText.includes("读取状态") && !hasToolResult(body)) {
 					streamText(res, splitForStream('<tool name="state_get">{}</tool>'));
+					return;
+				}
+				if (userText.includes("测试输出达到上限")) {
+					streamText(res, ["灯塔上响起了"], streamDelayMs, "length");
+					return;
+				}
+				// 覆盖自动续写后仍触及上限的情况。后续独立回合继续使用正常响应。
+				const previous = body.messages.at(-2);
+				if (
+					previous?.role === "assistant" &&
+					textOf(previous.content) === "灯塔上响起了"
+				) {
+					streamText(res, ["钟声，随后"], streamDelayMs, "length");
 					return;
 				}
 				streamText(res, splitForStream(writerText(userText)), streamDelayMs);

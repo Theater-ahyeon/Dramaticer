@@ -9,6 +9,39 @@ import {
 } from "./helpers";
 
 test.describe("写作台与固定导航布局", () => {
+	test("回复达到上限后能调整本故事的输出，刷新保留提示，正常回复不再提示", async ({
+		page,
+	}) => {
+		await login(page);
+		const id = await createImportedStory(page, "灯塔");
+		await page.goto(`/stories/${id}/play`);
+		const notice = page.getByRole("button", { name: "调整输出上限" });
+		await expect(notice).toHaveCount(0);
+		await sendTurn(page, id, "测试输出达到上限");
+		await expect(notice).toBeVisible();
+		await page.reload();
+		await expect(notice).toBeVisible();
+		const draft = page.getByTestId(NEXT_TESTIDS.composerTextarea);
+		await draft.fill("我停下脚步。");
+		await notice.click();
+		const limit = page.getByTestId(NEXT_TESTIDS.capsuleMaxTokensInput);
+		await expect(limit).toBeFocused();
+		await limit.fill("1200");
+		const saved = page.waitForResponse(
+			(r) =>
+				r.url().endsWith(`/stories/${id}/settings`) &&
+				r.request().method() === "PUT",
+		);
+		await page.getByTestId(NEXT_TESTIDS.capsuleSamplingSaveBtn).click();
+		expect((await saved).ok()).toBe(true);
+		await page.keyboard.press("Escape");
+		await expect(draft).toHaveValue("我停下脚步。");
+		await expect(
+			page.getByTestId(NEXT_TESTIDS.floorList).locator("article"),
+		).toHaveCount(3);
+		await sendTurn(page, id, "我停下脚步。");
+		await expect(notice).toHaveCount(0);
+	});
 	test("待发消息在前一轮落库后只提交一次并携带附件", async ({ page }) => {
 		await login(page);
 		const id = await createImportedStory(page, "连续发言");

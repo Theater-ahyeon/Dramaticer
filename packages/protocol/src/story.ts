@@ -508,6 +508,7 @@ export interface FloorCostPlanSummary {
 
 /** `/api/stories/:id/floors` 返回的单楼耗时与双口径缓存开销。 */
 export interface FloorCost {
+	readonly outputLimitReached?: boolean;
 	readonly input: number | null;
 	readonly output: number | null;
 	readonly cached: number | null;

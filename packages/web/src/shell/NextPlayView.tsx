@@ -5,6 +5,7 @@ import {
 	useCallback,
 	useEffect,
 	useMemo,
+	useRef,
 	useSyncExternalStore,
 } from "react";
 import { useParams } from "react-router-dom";
@@ -79,6 +80,7 @@ export function NextPlayView({
 	const shell = useNextShell();
 	const { composerStore, undoStack, playActionsRef } = shell;
 	const shellSnap = useShellSnapshot();
+	const adjustLimit = useRef<(() => void) | null>(null);
 
 	const session = usePlaySession({
 		storyId,
@@ -168,22 +170,6 @@ export function NextPlayView({
 			}
 		},
 		[actionCtx, setInlineEditNodeId],
-	);
-	const handleRunReplacePreview = useCallback(
-		() => void cockpit.runReplacePreview(actionCtx),
-		[actionCtx, cockpit],
-	);
-	const handleAdoptReplace = useCallback(
-		() => void cockpit.adoptReplace(actionCtx),
-		[actionCtx, cockpit],
-	);
-	const handleAddCandidate = useCallback(
-		(node: StoryPathNode) => void addFloorCandidateAction(actionCtx, node),
-		[actionCtx],
-	);
-	const handleRetractLast = useCallback(
-		(node: StoryPathNode) => void retractLastFloorAction(actionCtx, node),
-		[actionCtx],
 	);
 	const handleToggleStateLock = useCallback(
 		(item: Parameters<typeof toggleMemoryStateLockAction>[1]) =>
@@ -333,6 +319,7 @@ export function NextPlayView({
 			>
 				<div className="next-play-column">
 					<NextPlayTopbar
+						adjustLimit={adjustLimit}
 						storyId={storyId}
 						settings={session.settings}
 						title={session.title}
@@ -454,8 +441,12 @@ export function NextPlayView({
 							onFillInput={(text) => composerStore.setText(text)}
 							onFloorsMutated={handleFloorsMutated}
 							onRerollLast={(n, r, c) => void rp.handleRerollLast(n, r, c)}
-							onAddCandidate={handleAddCandidate}
-							onRetractLast={handleRetractLast}
+							onAddCandidate={(node) =>
+								void addFloorCandidateAction(actionCtx, node)
+							}
+							onRetractLast={(node) =>
+								void retractLastFloorAction(actionCtx, node)
+							}
 							onStartInlineEdit={cockpit.handleStartInlineEdit}
 							onSaveInlineEdit={handleSaveInlineEdit}
 							onCancelInlineEdit={cockpit.handleCancelInlineEdit}
@@ -463,13 +454,21 @@ export function NextPlayView({
 							onUpdateReplaceInstruction={
 								cockpit.handleUpdateReplaceInstruction
 							}
-							onRunReplacePreview={handleRunReplacePreview}
-							onAdoptReplace={handleAdoptReplace}
+							onRunReplacePreview={() =>
+								void cockpit.runReplacePreview(actionCtx)
+							}
+							onAdoptReplace={() => void cockpit.adoptReplace(actionCtx)}
 							onCancelReplace={cockpit.handleCancelReplace}
 							onLongPressAction={handleLongPressAction}
 						/>
 
 						<NextStreamingSection
+							outputLimitReached={
+								headNodeId !== null &&
+								session.floorMetaById.get(headNodeId)?.cost
+									?.outputLimitReached === true
+							}
+							onAdjustLimit={adjustLimit}
 							streamingStore={session.streamingStore}
 							lastPersistedUserText={lastPersistedUserText}
 						/>

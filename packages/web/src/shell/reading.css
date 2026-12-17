@@ -275,3 +275,16 @@
 html.kbd-open .next-composer-wrap {
 	bottom: 0;
 }
+
+.next-limit-note {
+	font: var(--t-sm) / var(--lh-ui) var(--f-ui);
+	color: var(--muted);
+	gap: var(--s-1);
+	margin-bottom: var(--s-2);
+}
+.next-limit-note .next-btn {
+	color: var(--cinnabar-ink);
+	padding-inline: var(--s-1);
+	text-decoration: underline;
+	text-underline-offset: 3px;
+}

@@ -1,5 +1,13 @@
 import type { CanonDirectionView, StorySettings } from "@dramaticer/protocol";
-import { memo, useCallback, useEffect, useRef, useState } from "react";
+import {
+	type Ref,
+	memo,
+	useCallback,
+	useEffect,
+	useImperativeHandle,
+	useRef,
+	useState,
+} from "react";
 import { useOverlay } from "../lib/overlay-stack";
 import { useStorySandboxHost } from "../sandbox/story-sandbox-context";
 import { NextBackgroundNotice } from "./NextBackgroundNotice";
@@ -14,6 +22,7 @@ import { NEXT_TESTIDS } from "./testids";
 
 export interface NextPlayTopbarProps {
 	readonly storyId?: string;
+	readonly adjustLimit?: Ref<() => void>;
 	readonly settings?: StorySettings | null;
 	readonly title: string;
 	readonly canonInfo: CanonDirectionView | null;
@@ -46,6 +55,7 @@ export interface NextPlayTopbarProps {
 /** U6 顶栏与健康告警条：单枚上下文胶囊（支线/原著），移动端（<720px）主操作按钮严格 <= 4 枚。 */
 export const NextPlayTopbar = memo(function NextPlayTopbar({
 	storyId = "",
+	adjustLimit,
 	settings = null,
 	title,
 	canonInfo,
@@ -78,7 +88,15 @@ export const NextPlayTopbar = memo(function NextPlayTopbar({
 	const moreButton = useRef<HTMLButtonElement>(null);
 	const morePanel = useRef<HTMLDivElement>(null);
 	const [moreOpen, setMoreOpen] = useState(false);
-	const [capsuleOpen, setCapsuleOpen] = useState(false);
+	const [capsuleOpen, setCapsuleOpen] = useState<boolean | "limit">(false);
+	useImperativeHandle(
+		adjustLimit,
+		() => () => {
+			setMoreOpen(false);
+			setCapsuleOpen("limit");
+		},
+		[],
+	);
 
 	const closeMore = useCallback(() => {
 		setMoreOpen(false);
@@ -237,7 +255,8 @@ export const NextPlayTopbar = memo(function NextPlayTopbar({
 				storyId={storyId}
 				settings={settings}
 				active={active}
-				open={capsuleOpen}
+				open={Boolean(capsuleOpen)}
+				focusLimit={capsuleOpen === "limit"}
 				onOpenChange={setCapsuleOpen}
 				onSettingsUpdated={onSettingsUpdated}
 			/>
@@ -249,7 +268,8 @@ export const NextPlayTopbar = memo(function NextPlayTopbar({
 				storyId={storyId}
 				settings={settings}
 				active={active}
-				open={capsuleOpen}
+				open={Boolean(capsuleOpen)}
+				focusLimit={capsuleOpen === "limit"}
 				onOpenChange={handleMobileCapsuleOpenChange}
 				renderPopover={false}
 				onSettingsUpdated={onSettingsUpdated}
@@ -262,7 +282,8 @@ export const NextPlayTopbar = memo(function NextPlayTopbar({
 				storyId={storyId}
 				settings={settings}
 				active={active}
-				open={capsuleOpen}
+				open={Boolean(capsuleOpen)}
+				focusLimit={capsuleOpen === "limit"}
 				onOpenChange={setCapsuleOpen}
 				renderTrigger={false}
 				onSettingsUpdated={onSettingsUpdated}

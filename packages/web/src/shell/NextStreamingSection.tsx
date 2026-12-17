@@ -1,4 +1,4 @@
-import { memo, useMemo, useSyncExternalStore } from "react";
+import { type RefObject, memo, useMemo, useSyncExternalStore } from "react";
 import type { StreamingStore } from "../lib/streaming-store";
 import {
 	renderMarkdownText,
@@ -29,6 +29,8 @@ const StreamingMarkdownBlock = memo(function StreamingMarkdownBlock({
 export interface NextStreamingSectionProps {
 	readonly streamingStore: StreamingStore;
 	readonly lastPersistedUserText: string | null;
+	readonly outputLimitReached?: boolean;
+	readonly onAdjustLimit?: RefObject<(() => void) | null>;
 }
 
 /**
@@ -40,6 +42,8 @@ export interface NextStreamingSectionProps {
 export const NextStreamingSection = memo(function NextStreamingSection({
 	streamingStore,
 	lastPersistedUserText,
+	outputLimitReached,
+	onAdjustLimit,
 }: NextStreamingSectionProps) {
 	const streaming = useSyncExternalStore(
 		streamingStore.subscribeFine,
@@ -54,7 +58,19 @@ export const NextStreamingSection = memo(function NextStreamingSection({
 		[streamingText],
 	);
 
-	if (streaming === null) return null;
+	if (streaming === null)
+		return outputLimitReached && onAdjustLimit ? (
+			<div className="next-row next-limit-note" data-non-prose="true">
+				<output>这条回复达到了输出上限，可能没写完。</output>
+				<button
+					type="button"
+					className="next-btn next-btn-ghost"
+					onClick={() => onAdjustLimit.current?.()}
+				>
+					调整输出上限
+				</button>
+			</div>
+		) : null;
 
 	const showOptimisticUser =
 		streaming.said !== null &&

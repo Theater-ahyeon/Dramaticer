@@ -4,7 +4,7 @@ import type {
 	StorySettings,
 	WritingPresetDto,
 } from "@dramaticer/protocol";
-import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import { useOverlay } from "../lib/overlay-stack";
 import { useToast } from "../lib/toast";
@@ -20,6 +20,7 @@ export interface NextTopbarCapsuleProps {
 	readonly onOpenChange?: (open: boolean) => void;
 	readonly renderTrigger?: boolean;
 	readonly renderPopover?: boolean;
+	readonly focusLimit?: boolean;
 	readonly onBeforeOpen?: () => void;
 	readonly onSettingsUpdated?: (next: StorySettings) => void;
 }
@@ -38,6 +39,7 @@ export const NextTopbarCapsule = memo(function NextTopbarCapsule({
 	onOpenChange,
 	renderTrigger = true,
 	renderPopover = true,
+	focusLimit = false,
 	onBeforeOpen,
 	onSettingsUpdated,
 }: NextTopbarCapsuleProps) {
@@ -53,6 +55,11 @@ export const NextTopbarCapsule = memo(function NextTopbarCapsule({
 	const [tempInput, setTempInput] = useState(() =>
 		formatTemp(settings?.temperature),
 	);
+	const limitInput = useRef<HTMLInputElement>(null);
+	useEffect(() => {
+		if (active && open && renderPopover && focusLimit)
+			limitInput.current?.focus();
+	}, [active, open, renderPopover, focusLimit]);
 	const [maxTokensInput, setMaxTokensInput] = useState(() =>
 		String(settings?.maxTokens ?? 4096),
 	);
@@ -158,7 +165,7 @@ export const NextTopbarCapsule = memo(function NextTopbarCapsule({
 	const handleSaveSampling = async () => {
 		if (!storyId) return;
 		const temperature = Number(tempInput);
-		const maxTokens = Number.parseInt(maxTokensInput, 10);
+		const maxTokens = Number(maxTokensInput);
 		if (!Number.isFinite(temperature) || temperature < 0 || temperature > 2) {
 			toast("温度须在 0 到 2 之间");
 			return;
@@ -319,12 +326,13 @@ export const NextTopbarCapsule = memo(function NextTopbarCapsule({
 								/>
 							</label>
 							<label className="next-stack" style={{ flex: "1 1 110px" }}>
-								<span className="next-muted">最大输出字元</span>
+								<span className="next-muted">最大输出（token）</span>
 								<input
 									type="number"
-									min={64}
+									ref={limitInput}
+									min={1}
 									max={32768}
-									step={64}
+									step={1}
 									className="next-input"
 									disabled={busy}
 									value={maxTokensInput}
