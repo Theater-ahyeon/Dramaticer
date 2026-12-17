@@ -22,6 +22,8 @@ export interface LoreSlotProviderOptions {
 	/** 世界书段占用的 token 上限，默认 800。 */
 	readonly tokenLimit?: number;
 	readonly tokenEstimator?: TokenEstimator;
+	/** 原生图谱按本轮输入激活动态条目，不让父节点旧预筛替代本轮关键词。 */
+	readonly inheritParentPrefilter?: boolean;
 }
 
 export const DEFAULT_LORE_TOKEN_LIMIT = 800;
@@ -103,23 +105,6 @@ function lastIndexWhere<T>(
 		if (item !== undefined && predicate(item)) return index;
 	}
 	return -1;
-}
-
-function readLorePrefilterForRequest(
-	store: StoryStore,
-	storyId: string,
-	nodeId: string,
-): LorePrefilter | null {
-	const node = store.getNode(nodeId);
-	if (!node) throw new Error(`楼层节点不存在：${nodeId}`);
-	if (node.storyId !== storyId) {
-		throw new Error(`楼层节点 ${nodeId} 属于另一个故事 ${node.storyId}`);
-	}
-	const own = store.getLorePrefilter(nodeId);
-	if (own !== null) return own;
-	if (node.parentId === null) return null;
-	const parent = store.getLorePrefilter(node.parentId);
-	return parent !== null && parent.storyId === storyId ? parent : null;
 }
 
 type LoreProviderScope = "all" | "constant" | "dynamic";
@@ -291,6 +276,7 @@ function createScopedLoreSlotProvider(
 		packKey: `${packKeyPrefix}:${tokenLimit}`,
 		provide(request): ContextSlotContent | null {
 			const nodeId = request.nodeId;
+			let prefilter: LorePrefilter | null = null;
 			let rawQuery = "";
 			let normalizedQuery = "";
 			if (nodeId !== null) {
@@ -302,6 +288,15 @@ function createScopedLoreSlotProvider(
 				if (scope !== "constant") {
 					rawQuery = node.raw;
 					normalizedQuery = normalizeEntityName(node.raw);
+					prefilter = store.getLorePrefilter(nodeId);
+					if (
+						!prefilter &&
+						node.parentId !== null &&
+						options.inheritParentPrefilter !== false
+					) {
+						const parent = store.getLorePrefilter(node.parentId);
+						if (parent?.storyId === request.storyId) prefilter = parent;
+					}
 				}
 			}
 			const migratedMap = readMigratedLoreEntries(store, request.storyId);
@@ -377,10 +372,6 @@ function createScopedLoreSlotProvider(
 			}
 
 			if (scope === "all" || scope === "dynamic") {
-				const prefilter =
-					nodeId === null
-						? null
-						: readLorePrefilterForRequest(store, request.storyId, nodeId);
 				const matchedEntries: LoreEntry[] = [];
 				if (prefilter !== null) {
 					const byId = new Map(

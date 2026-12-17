@@ -11,7 +11,6 @@ import {
 } from "./entity-import.js";
 import { buildWorldbookAuditEntries } from "./import-audit.js";
 import { type StWorldInfo, worldInfoFromCharacterBook } from "./world-info.js";
-import { classifyWorldbookEntries } from "./worldbook-classify.js";
 
 export interface LoreImportOptions {
 	/** 来源前缀，默认 `world-info`；完整来源是 `<前缀>:<世界书名称>:<条目键>`。 */
@@ -45,21 +44,22 @@ export function importWorldInfoLore(
 	const sourcePrefix = options.source ?? "world-info";
 	const worldName = options.worldName ?? worldInfo.name ?? "world";
 	const entitiesMode = options.entitiesMode ?? "all";
+	const audit = buildWorldbookAuditEntries(worldInfo, {
+		source: sourcePrefix,
+		worldName,
+	});
+	// 写入实体、链接别名、保存审计共用同一次分型，避免同名条件线索覆盖人物档案。
+	const useEntity = (index: number) =>
+		entitiesMode === "all" || audit[index]?.rulePrimary === "entity";
 	let worldForEntities = worldInfo;
 	if (entitiesMode === "classified") {
-		const classification = classifyWorldbookEntries(worldInfo.entries);
-		const kindByKey = new Map(
-			classification.entries.map(
-				(item) => [item.sourceKey, item.primaryKind] as const,
-			),
-		);
 		worldForEntities = {
 			...worldInfo,
 			entries: worldInfo.entries.filter(
-				(entry) =>
+				(entry, index) =>
 					!entry.disabled &&
 					entry.content.trim().length > 0 &&
-					kindByKey.get(entry.sourceKey) === "entity",
+					useEntity(index),
 			),
 		};
 	}
@@ -69,14 +69,16 @@ export function importWorldInfoLore(
 	const inputs: NewLoreEntryInput[] = [];
 	const disabledSources = new Set<string>();
 	let skipped = 0;
-	for (const entry of worldInfo.entries) {
+	for (const [index, entry] of worldInfo.entries.entries()) {
 		const name = worldEntryName(entry);
 		const content = entry.content.trim();
 		if (name === null || content.length === 0) {
 			skipped += 1;
 			continue;
 		}
-		const entity = store.findEntityByName(storyId, name);
+		const entity = useEntity(index)
+			? store.findEntityByName(storyId, name)
+			: null;
 		if (entitiesMode !== "classified" && !entry.disabled && entity === null) {
 			throw new Error(
 				`世界书条目 "${entry.sourceKey}" 的实体没有导入成功：${name}`,
@@ -111,13 +113,7 @@ export function importWorldInfoLore(
 		});
 	}
 	// 审计覆盖全部条目（含停用与空内容），来源与 lore 条目一致；lore 写入失败时不留半截记录。
-	store.saveImportAuditEntries(
-		storyId,
-		buildWorldbookAuditEntries(worldInfo, {
-			source: sourcePrefix,
-			worldName,
-		}),
-	);
+	store.saveImportAuditEntries(storyId, audit);
 	return {
 		inserted: inserted.length,
 		existing: inputs.length - inserted.length,
