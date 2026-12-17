@@ -312,6 +312,11 @@ export interface StoryCompatDiagnosticView {
 	readonly summaryLines: readonly string[];
 	readonly currentProfileId: StoryCompatProfileId;
 	readonly rawCordisProfileId: StoryPluginProfileId | null;
+	/** 与 scopeRevision 同次解析的生效值；旧服务仅返回 sandboxEnabled。 */
+	readonly resolvedPlugins?: readonly {
+		readonly id: string;
+		readonly enabled: boolean;
+	}[];
 	readonly recommendedProfileId: StoryCompatProfileId;
 	readonly scopeRevision: number;
 	readonly hasCardFrontend: boolean;

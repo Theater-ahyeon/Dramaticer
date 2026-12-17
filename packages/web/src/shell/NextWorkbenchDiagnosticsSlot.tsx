@@ -35,6 +35,7 @@ import { NEXT_TESTIDS } from "./testids";
 export interface NextWorkbenchDiagnosticsSlotProps {
 	readonly storyId?: string;
 	readonly settings?: StorySettings | null;
+	readonly onProfileUpdated?: (view: StoryCompatDiagnosticView) => void;
 	readonly onSettingsUpdated?: (next: StorySettings) => void;
 	readonly onConfigureChannel?: () => void;
 	readonly children?: ReactNode;
@@ -68,6 +69,7 @@ const CurrentStoryDiagnosticsPanel = memo(
 	function CurrentStoryDiagnosticsPanel({
 		storyId,
 		onSettingsUpdated,
+		onProfileUpdated,
 		onConfigureChannel,
 		children,
 	}: NextWorkbenchDiagnosticsSlotProps) {
@@ -146,6 +148,8 @@ const CurrentStoryDiagnosticsPanel = memo(
 					id,
 					profileId,
 				);
+				if (next.storyId !== id) throw new Error("切换结果与当前故事不一致");
+				onProfileUpdated?.(next);
 				setView(next);
 				await refreshStorySettings();
 				return `已热切换运行档位（版本 r${next.scopeRevision}）`;

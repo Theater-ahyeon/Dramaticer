@@ -3,6 +3,7 @@ import type {
 	DirectionView,
 	FloorMetaView,
 	StoryBootstrapView,
+	StoryCompatDiagnosticView,
 	StoryDockView,
 	StorySettings,
 	WritingMode,
@@ -91,14 +92,38 @@ export function usePlaySession({
 	const [direction, setDirection] = useState<DirectionView | null>(null);
 	const [health, setHealth] = useState<BackgroundHealthView | null>(null);
 	const [dock, setDock] = useState<StoryDockView | null>(null);
-	const [stagePanelEnabled, setStagePanelEnabled] = useState(false);
-	const [plugins, setPlugins] = useState<
-		readonly { readonly id: string; readonly enabled: boolean }[]
-	>([]);
-	const hasCardFrontend = useMemo(
-		() => resolveHasCardFrontend(plugins, settings),
-		[plugins, settings],
+	const activeStory = useRef(storyId);
+	activeStory.current = storyId;
+	const [scope, setScope] = useState<{
+		storyId: string;
+		scopeRevision: number;
+		plugins: NonNullable<StoryCompatDiagnosticView["resolvedPlugins"]>;
+		sandboxEnabled?: boolean;
+	} | null>(null);
+	const currentScope = scope?.storyId === storyId ? scope : null;
+	const plugins = currentScope?.plugins ?? [];
+	const stagePanelEnabled = plugins.some(
+		(p) => p.enabled && p.id === "native.stage-panel",
 	);
+	const hasCardFrontend =
+		currentScope !== null &&
+		(currentScope.sandboxEnabled ??
+			plugins.find((plugin) => plugin.id === "compat.st-card-sandbox")
+				?.enabled ??
+			resolveHasCardFrontend(plugins, settings));
+	const applyProfile = useCallback((view: StoryCompatDiagnosticView) => {
+		if (activeStory.current !== view.storyId) return;
+		setScope((prev) => {
+			const current = prev?.storyId === view.storyId ? prev : null;
+			if (current && view.scopeRevision < current.scopeRevision) return prev;
+			return {
+				storyId: view.storyId,
+				scopeRevision: view.scopeRevision,
+				plugins: view.resolvedPlugins ?? current?.plugins ?? [],
+				sandboxEnabled: view.sandboxEnabled,
+			};
+		});
+	}, []);
 	const [entities, setEntities] = useState<readonly MatchableEntity[]>([]);
 	const [floorMetaById, setFloorMetaById] = useState<
 		ReadonlyMap<string, FloorMetaView>
@@ -181,12 +206,16 @@ export function usePlaySession({
 			setDirection(boot.direction);
 			setHealth(boot.backgroundHealth);
 			setDock(boot.dock);
-			setStagePanelEnabled(
-				boot.plugins.plugins.some(
-					(p) => p.enabled && p.id === "native.stage-panel",
-				),
+			setScope((prev) =>
+				prev?.storyId === boot.story.id &&
+				prev.scopeRevision >= (boot.plugins.scopeRevision ?? 0)
+					? prev
+					: {
+							storyId: boot.story.id,
+							scopeRevision: boot.plugins.scopeRevision ?? 0,
+							plugins: boot.plugins.plugins,
+						},
 			);
-			setPlugins(boot.plugins.plugins);
 			paginator.seed(boot.story.id, boot.path);
 			setFloorMetaById(new Map(boot.floors.floors.map((f) => [f.nodeId, f])));
 			setEntities(extractBootstrapEntities(boot));
@@ -467,6 +496,7 @@ export function usePlaySession({
 		health,
 		dock,
 		hasCardFrontend,
+		applyProfile,
 		stagePanelEnabled,
 		plugins,
 		entities,

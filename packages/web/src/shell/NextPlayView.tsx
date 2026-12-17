@@ -535,6 +535,7 @@ export function NextPlayView({
 						onOpenAssistant={() => openAssistant()}
 						onOpenDag={cockpit.openDag}
 						onSettingsUpdated={session.setSettings}
+						onProfileUpdated={session.applyProfile}
 						onQuickRepliesMutated={cockpit.bumpQuickRepliesVersion}
 					/>
 				</Suspense>

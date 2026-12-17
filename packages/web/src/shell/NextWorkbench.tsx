@@ -2,6 +2,7 @@ import type {
 	DirectionEditRequest,
 	DirectionView,
 	SandboxRejectionsView,
+	StoryCompatDiagnosticView,
 	StoryLoreView,
 	StoryMemoryView,
 	StorySettings,
@@ -66,6 +67,7 @@ export interface NextWorkbenchProps {
 		nodeId?: string | null,
 		mode?: "inspect" | "compare" | "replay",
 	) => void;
+	readonly onProfileUpdated?: (view: StoryCompatDiagnosticView) => void;
 	readonly onSettingsUpdated?: (next: StorySettings) => void;
 	readonly onQuickRepliesMutated?: () => void;
 }
@@ -97,6 +99,7 @@ export const NextWorkbench = memo(function NextWorkbench({
 	onOpenAssistant,
 	onOpenDag,
 	onSettingsUpdated,
+	onProfileUpdated,
 	onQuickRepliesMutated,
 }: NextWorkbenchProps) {
 	const toast = useToast();
@@ -471,6 +474,7 @@ export const NextWorkbench = memo(function NextWorkbench({
 					<div className="next-stack">
 						<NextWorkbenchDiagnosticsSlot
 							storyId={storyId}
+							onProfileUpdated={onProfileUpdated}
 							settings={settings}
 							onSettingsUpdated={onSettingsUpdated}
 						/>
