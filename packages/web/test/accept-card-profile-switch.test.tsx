@@ -1,12 +1,10 @@
 import type {
 	FloorRenderView,
 	GlobalPluginsView,
-	SandboxBridgeCapability,
 	StoryBootstrapView,
 	StoryCompatDiagnosticView,
 	StoryCompatProfileId,
 	StoryPluginsView,
-	StorySandboxHostBootstrapView,
 	StorySandboxView,
 	StorySettings,
 } from "@dramaticer/protocol";
@@ -37,6 +35,7 @@ import { api, storyDiagnosticsApi } from "../src/api";
 import { ToastProvider } from "../src/lib/toast";
 import { NextShellRoot } from "../src/shell/NextShellRoot";
 import { NEXT_TESTIDS } from "../src/shell/testids";
+import { hostBootstrapFor } from "./helpers/card-host";
 import {
 	emptyLore,
 	emptyMemory,
@@ -216,37 +215,6 @@ function sandboxView(storyId: string, profile: ProfileKind): StorySandboxView {
 		hasCardFrontend: full,
 		regexRuleCount: full ? 1 : 0,
 		renderers: [],
-	};
-}
-
-function hostBootstrapFor(
-	storyId: string,
-	profile: ProfileKind,
-): StorySandboxHostBootstrapView {
-	const full = profile === "full";
-	const granted: readonly SandboxBridgeCapability[] = [];
-	return {
-		storyId,
-		enabled: full,
-		renderer: full ? "card-renderer" : null,
-		characterName: "切档验收角色",
-		bootNonce: `nonce-${storyId}`,
-		vendorAssetUrls: null,
-		storyAssets: [],
-		inlineScripts: [],
-		allowedDomainGroups: { media: [], cdn: [], api: [] },
-		grantedCapabilities: [...granted],
-		allowDynamicEval: false,
-		permissions: [],
-		storageQuotaBytes: 65536,
-		storageSnapshot: { local: {}, session: {} },
-		mvuState: {},
-		nativeProjection: {},
-		floorsWindow: [],
-		headNodeId: "n-1",
-		headRevision: 1,
-		loreEntries: [],
-		events: {},
 	};
 }
 
@@ -471,6 +439,22 @@ describe("档位热切换后原卡入口与宿主", () => {
 		cleanup();
 		vi.restoreAllMocks();
 		vi.unstubAllGlobals();
+	});
+
+	it("仅有楼层渲染的卡不显示无法打开的原卡面板", async () => {
+		const harness = createHarness({ [STORY_A]: "full" });
+		harness.getStorySandboxHostSpy.mockResolvedValue(
+			hostBootstrapFor(STORY_A, "native"),
+		);
+		renderShellAt(`/stories/${STORY_A}/play`);
+		await waitFor(
+			() =>
+				expect(harness.getStorySandboxHostSpy).toHaveBeenCalledWith(STORY_A),
+			{ timeout: 5000 },
+		);
+		await screen.findByTestId(`${NEXT_TESTIDS.floorItemPrefix}n-1`);
+		expect(hostFrame()).toBeNull();
+		expect(heavyCardEntry()).toBeNull();
 	});
 
 	it("原生档位切到酒馆全兼容后，关闭工作台回到故事页仍当场出现入口并能读出当前宿主且未预写权限", async () => {

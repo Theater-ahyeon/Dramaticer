@@ -50,49 +50,28 @@ export function buildShimStorageRuntime(bootstrapJson: string): string {
 		message: Object.create(null),
 		script: Object.create(null)
 	};
-	function hydrateScopedVarsFromMvu(rawMvu) {
-		var cleanChat = {};
-		if (isObject(rawMvu)) {
-			Object.keys(rawMvu).forEach(function (key) {
-				if (key === "__scopes" && isObject(rawMvu.__scopes)) {
-					if (isObject(rawMvu.__scopes.global)) {
-						scopedVars.global = clone(rawMvu.__scopes.global);
-					}
-					if (isObject(rawMvu.__scopes.character)) {
-						scopedVars.character = clone(rawMvu.__scopes.character);
-					}
-					if (isObject(rawMvu.__scopes.message)) {
-						Object.keys(rawMvu.__scopes.message).forEach(function (mk) {
-							if (isObject(rawMvu.__scopes.message[mk])) {
-								scopedVars.message[mk] = clone(rawMvu.__scopes.message[mk]);
-							}
-						});
-					}
-					return;
-				}
-				cleanChat[key] = clone(rawMvu[key]);
+	function loadScopes(data) {
+		if (!isObject(data)) return;
+		for (var type of ["global", "character"]) {
+			if (isObject(data[type])) scopedVars[type] = clone(data[type]);
+		}
+		if (isObject(data.message)) {
+			Object.keys(data.message).forEach(function (key) {
+				if (isObject(data.message[key])) scopedVars.message[key] = clone(data.message[key]);
 			});
 		}
-		scopedVars.chat = cleanChat;
+	}
+	function hydrateScopedVarsFromMvu(data) {
+		var { __scopes, ...chat } = isObject(data) ? data : {};
+		loadScopes(__scopes);
+		scopedVars.chat = clone(chat);
 	}
 	hydrateScopedVarsFromMvu(boot.mvu);
-	if (isObject(boot.globalVariables)) {
-		scopedVars.global = clone(boot.globalVariables);
-	}
-	if (isObject(boot.characterVariables)) {
-		scopedVars.character = clone(boot.characterVariables);
-	}
-	if (isObject(boot.messageVariables)) {
-		Object.keys(boot.messageVariables).forEach(function (mk) {
-			if (isObject(boot.messageVariables[mk])) {
-				scopedVars.message[mk] = clone(boot.messageVariables[mk]);
-			}
-		});
-	}
-	var local = scopedVars.chat;
-	function syncChatScopeFromMvu(nextMvu) {
+	loadScopes({ global: boot.globalVariables, character: boot.characterVariables, message: boot.messageVariables });
+	var mvuNodeId = boot.nodeId;
+	function syncChatScopeFromMvu(nextMvu, nodeId) {
+		if (typeof nodeId === "string") mvuNodeId = nodeId;
 		hydrateScopedVarsFromMvu(nextMvu);
-		local = scopedVars.chat;
 	}
 
 	function report(error) {
@@ -284,15 +263,28 @@ export function buildShimStorageRuntime(bootstrapJson: string): string {
 			bucket: scopedVars.chat,
 			setBucket: function (next) {
 				scopedVars.chat = next;
-				local = next;
 			},
 			ledgerPrefix: ["mvu"]
 		};
 	}
 
+	function mvuStatData(values) {
+		return isObject(values.stat_data) ? values.stat_data : values;
+	}
+	// 原卡按末楼取 stat_data，台账则按节点提供状态。只在两者指向同一版本时派生只读视图。
+	function variableView(scope) {
+		if (scope.type !== "message" || Object.keys(scope.bucket).length !== 0) return scope.bucket;
+		var last = floorsCache[floorsCache.length - 1];
+		if (!last || !last.nodeId || last.nodeId !== mvuNodeId || scope.key !== resolveMessageScopeKey()) return scope.bucket;
+		if (Object.keys(scopedVars.chat).length === 0) return scope.bucket;
+		return { stat_data: mvuStatData(scopedVars.chat) };
+	}
 	function getVariables(option) {
-		var scope = resolveVariableScope(option);
-		return clone(scope.bucket);
+		return clone(variableView(resolveVariableScope(option)));
+	}
+	function getMvuSnapshot(option) {
+		var values = getVariables(option);
+		return { stat_data: mvuStatData(values), initialized_lorebooks: values.initialized_lorebooks || {} };
 	}
 	function getNativeVariables() {
 		return clone(nativeView);
@@ -306,7 +298,7 @@ export function buildShimStorageRuntime(bootstrapJson: string): string {
 			return clone(readPath(nativeView, segments.slice(1)));
 		}
 		var scope = resolveVariableScope(option);
-		return clone(readPath(scope.bucket, segments));
+		return clone(readPath(variableView(scope), segments));
 	}
 	function insertOrAssignVariable(path, value, option) {
 		var segments = splitPath(path);
@@ -355,7 +347,7 @@ export function buildShimStorageRuntime(bootstrapJson: string): string {
 		return clone(after);
 	}
 	function updateVariablesWith(updater, option) {
-		var draft = getVariables(option);
+		var draft = clone(resolveVariableScope(option).bucket);
 		var returned = updater(draft);
 		var next = returned === undefined ? draft : returned;
 		replaceVariables(next, option);

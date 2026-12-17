@@ -349,11 +349,11 @@ export function StorySandboxHost({
 	useEffect(() => {
 		pendingOpsRef.current = [];
 		setFrameReady(false);
-		setDiagnostics([]);
 		setZoomed(null);
 		setActionBusyId(null);
 		setHasVisibleUi(false);
 		if (!isActiveStory) {
+			setDiagnostics([]);
 			setBootstrap(null);
 			setSandboxMeta(null);
 		}
@@ -367,12 +367,15 @@ export function StorySandboxHost({
 			.getStorySandboxHost(storyId)
 			.then((view) => {
 				if (!active) return;
+				// 旧帧在配置请求期间仍能上报拒绝，随新配置一并切换诊断。
+				setDiagnostics([]);
 				setBootstrap(view);
 				setHostEnabled(view.enabled);
 				setStorageSnapshot(view.enabled ? view.storageSnapshot : null);
 			})
 			.catch(() => {
 				if (!active) return;
+				setDiagnostics([]);
 				setBootstrap(null);
 				setHostEnabled(false);
 				setStorageSnapshot(null);

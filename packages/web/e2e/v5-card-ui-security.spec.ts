@@ -223,6 +223,30 @@ test.describe("Card-UI v2 安全、CSP 三分组、SSRF、外置资产与 CAS �
 			"data-dom-ready",
 			"yes",
 		);
+		if (!isMobile) {
+			await hostPortal
+				.getByRole("button", { name: "分屏", exact: true })
+				.click();
+			await expect(hostPortal).toHaveClass(/split/);
+			const panel = hostPortal.getByRole("complementary");
+			const topbar = page.getByTestId(NEXT_TESTIDS.playTopbar);
+			const composer = page.getByTestId(NEXT_TESTIDS.composer);
+			for (const control of [topbar, composer]) {
+				await expect
+					.poll(async () => {
+						const area = await control.boundingBox();
+						const split = await panel.boundingBox();
+						return area && split
+							? area.x + area.width - split.x
+							: Number.POSITIVE_INFINITY;
+					})
+					.toBeLessThanOrEqual(1);
+			}
+			await page.getByTestId(NEXT_TESTIDS.workbenchToggleBtn).click();
+			await expect(page.getByTestId(NEXT_TESTIDS.workbench)).toBeVisible();
+			await page.getByTestId(NEXT_TESTIDS.workbenchCloseBtn).click();
+			await expect(hostPortal).toHaveClass(/split/);
+		}
 		// 视图切换是「原卡面板视图」这组里互斥的三个按钮：抽屉 / 弹窗 / 全屏。
 		const viewToggle = hostPortal
 			.getByRole("group", { name: "原卡面板视图" })

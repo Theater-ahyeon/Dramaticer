@@ -74,7 +74,7 @@ export const NextPlayTopbar = memo(function NextPlayTopbar({
 	onOpenAssistant,
 	onSettingsUpdated,
 }: NextPlayTopbarProps) {
-	const { diagnosticCount } = useStorySandboxHost();
+	const { diagnosticCount, enabled: hostEnabled } = useStorySandboxHost();
 	const moreButton = useRef<HTMLButtonElement>(null);
 	const morePanel = useRef<HTMLDivElement>(null);
 	const [moreOpen, setMoreOpen] = useState(false);
@@ -137,7 +137,7 @@ export const NextPlayTopbar = memo(function NextPlayTopbar({
 	const storyControls = (
 		<>
 			{" "}
-			{hasCardFrontend && onToggleHeavyCard !== undefined ? (
+			{hasCardFrontend && hostEnabled && onToggleHeavyCard !== undefined ? (
 				<button
 					type="button"
 					className={heavyCardOpen ? "next-btn next-btn-primary" : "next-btn"}

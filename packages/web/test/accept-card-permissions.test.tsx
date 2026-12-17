@@ -572,6 +572,38 @@ describe("原卡权限修复后验收", () => {
 		vi.unstubAllGlobals();
 	});
 
+	it("授权刷新期间旧面板迟到的拒绝提示不会留在新面板", async () => {
+		createHarness({});
+		renderShell(`/stories/${STORY_A}/inspector`);
+		const frame = await getFrame("故事级原卡交互沙箱");
+		await waitForPermissionUi();
+		const pending = Promise.withResolvers<StorySandboxHostBootstrapView>();
+		const host = vi.mocked(api.getStorySandboxHost);
+		host.mockClear();
+		host.mockReturnValueOnce(pending.promise);
+		await clickPermission(WRITE_STATE_LABEL, true);
+		await waitFor(() => expect(host).toHaveBeenCalled());
+		await bridgeFloor(frame, 77, "writeState", [
+			{ path: ["hp"], op: "set", value: 1 },
+		]);
+		expect(api.recordSandboxRejection).toHaveBeenCalled();
+		await act(async () =>
+			pending.resolve(hostBootstrap(STORY_A, ["writeState"])),
+		);
+		await waitFor(() =>
+			expect(frame.getAttribute("srcdoc")).toContain(
+				'"permissions":["writeState"]',
+			),
+		);
+		fireEvent.click(screen.getByTestId(NEXT_TESTIDS.heavyCardToggleBtn));
+		await waitFor(() =>
+			expect(
+				screen.getByTestId("story-sandbox-host").classList.contains("open"),
+			).toBe(true),
+		);
+		expect(screen.queryByText("缺少权限：修改角色状态与变量")).toBeNull();
+	});
+
 	it("点击入口进入当前故事检视器，显示中文单项权限控件，可任选 sendMessage 授予并撤回且不影响 writeState", async () => {
 		const harness = createHarness({});
 		renderShell(`/stories/${STORY_A}/play`, STORY_A);

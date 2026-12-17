@@ -14,6 +14,7 @@ import { api } from "../api";
 import { useOverlay } from "../lib/overlay-stack";
 import type { WorkbenchTab } from "../lib/shell-store";
 import { useToast } from "../lib/toast";
+import { useStorySandboxHost } from "../sandbox/story-sandbox-context";
 import { NextEpistemicMatrix } from "./NextEpistemicMatrix";
 import { NextLedgerPanel } from "./NextLedgerPanel";
 import { NextWorkbenchSceneControl } from "./NextWorkbenchSceneControl";
@@ -85,7 +86,7 @@ export const NextWorkbench = memo(function NextWorkbench({
 	headNodeId,
 	open,
 	activeTab,
-	isDesktop,
+	isDesktop: desktopViewport,
 	isStreaming,
 	settings,
 	direction,
@@ -102,6 +103,9 @@ export const NextWorkbench = memo(function NextWorkbench({
 	onProfileUpdated,
 	onQuickRepliesMutated,
 }: NextWorkbenchProps) {
+	// 原卡占据右侧时，工作台沿用抽屉，避免把左侧正文挤成第三栏。
+	const isDesktop =
+		useStorySandboxHost().openMode !== "split" && desktopViewport;
 	const toast = useToast();
 
 	const [memory, setMemory] = useState<StoryMemoryView | null>(null);

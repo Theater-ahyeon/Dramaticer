@@ -432,6 +432,61 @@ describe("Stage 2 · Stream B：Zod v4 + fast-json-patch (RFC 6902) MVU v2/v3 �
 });
 
 describe("Stage 2 · Stream B：st-renderer 四层作用域变量 + 4 项 Bootstrap + STScript", () => {
+	it("原卡读取本楼变量兼容扁平和已有 stat_data 的台账，不能读到别的版本", () => {
+		const states: JsonObject[] = [{ hp: 7 }, { stat_data: { hp: 7 } }];
+		for (const mvu of states) {
+			const { win, stateWrites } = createSandboxHarness(
+				buildStCardUiScript({
+					storyId: "book",
+					nodeId: "n1",
+					characterName: "星澜",
+					raw: "正文",
+					mvu,
+					mvuActive: true,
+					floorsWindow: [0, 1].map((message_id) => ({
+						message_id,
+						nodeId: `n${message_id}`,
+						role: "assistant" as const,
+						name: "星澜",
+						message: "正文",
+						is_hidden: false,
+						swipe_id: 0,
+					})),
+					scripts: [],
+					events: ST_HELPER_TAVERN_EVENTS,
+				}),
+			);
+			const helper = win.TavernHelper as Record<
+				string,
+				(...args: unknown[]) => unknown
+			>;
+			const api = win.Mvu as {
+				getMvuData: (options?: unknown) => {
+					stat_data: Record<string, unknown>;
+				};
+			};
+			const last = { type: "message", message_id: -1 };
+			expect(api.getMvuData().stat_data).toEqual({ hp: 7 });
+			expect(api.getMvuData(last).stat_data).toEqual({ hp: 7 });
+			expect(helper.getVariables(last)).toEqual({ stat_data: { hp: 7 } });
+			expect(helper.getVariable("stat_data.hp", last)).toBe(7);
+			api.getMvuData(last).stat_data.hp = 99;
+			expect(api.getMvuData(last).stat_data.hp).toBe(7);
+			for (const other of [
+				{ message_id: 0 },
+				{ swipe_id: 1 },
+				{ node_id: "n2" },
+				{ message_id: 999 },
+			]) {
+				expect(api.getMvuData({ ...last, ...other }).stat_data).toEqual({});
+			}
+			expect(stateWrites).toEqual([]);
+			helper.replaceVariables({ stat_data: { hp: 2 } }, last);
+			expect(api.getMvuData(last).stat_data).toEqual({ hp: 2 });
+			expect(api.getMvuData().stat_data).toEqual({ hp: 7 });
+		}
+	});
+
 	it("完整注入 4 个核心 bootstrap 字段，且四层变量（global/character/chat/message+swipe/branch）严格隔离", () => {
 		const script = buildStCardUiScript({
 			storyId: "story-scope-1",

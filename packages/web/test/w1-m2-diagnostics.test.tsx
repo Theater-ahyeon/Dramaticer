@@ -20,6 +20,7 @@ import { NextWorkbenchRunLog } from "../src/shell/NextWorkbenchRunLog";
 import { NextWorkbenchDiagnosticsSlot } from "../src/shell/NextWorkbenchSlots";
 import { NextShellProvider } from "../src/shell/next-context";
 import { NEXT_TESTIDS } from "../src/shell/testids";
+import { hostBootstrapFor } from "./helpers/card-host";
 
 const SAMPLE_SETTINGS: StorySettings = {
 	...DEFAULT_STORY_SETTINGS_VALUES,
@@ -427,6 +428,9 @@ describe("W1-M2 检视器导入体检与 Cordis 模式热切换 UI", () => {
 			switches: {},
 		} as never);
 
+		vi.spyOn(api, "getStorySandboxHost").mockResolvedValue(
+			hostBootstrapFor("s-diag-hot", "full"),
+		);
 		const getSandboxSpy = vi
 			.spyOn(api, "getStorySandbox")
 			.mockResolvedValue(SAMPLE_SANDBOX_VIEW);

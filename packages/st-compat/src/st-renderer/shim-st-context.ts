@@ -12,16 +12,14 @@ export function buildShimStContextRuntime(): string {
 	};
 	var mvuGlobal = {
 		events: mvuEvents,
-		getMvuData: function (option) {
-			return { stat_data: getVariables(option), initialized_lorebooks: {} };
-		},
+		getMvuData: getMvuSnapshot,
 		replaceMvuData: function (data, option) {
 			if (isObject(data) && isObject(data.stat_data)) replaceVariables(data.stat_data, option);
 			else if (isObject(data)) replaceVariables(data, option);
 			return Promise.resolve();
 		},
 		getMvuVariable: function (mvuData, path, options) {
-			var root = isObject(mvuData) && isObject(mvuData.stat_data) ? mvuData.stat_data : scopedVars.chat;
+			var root = isObject(mvuData) && isObject(mvuData.stat_data) ? mvuData.stat_data : mvuStatData(scopedVars.chat);
 			var val = readPath(root, splitPath(path));
 			return val === undefined && isObject(options) ? options.default_value : clone(val);
 		},
@@ -44,7 +42,7 @@ export function buildShimStContextRuntime(): string {
 		parseMessage: function (message, oldData, option) {
 			var text = typeof message === "string" ? message : "";
 			var match = /<JSONPatch>([\s\S]*?)<\/JSONPatch>/i.exec(text);
-			var base = isObject(oldData) && isObject(oldData.stat_data) ? clone(oldData.stat_data) : getVariables(option);
+			var base = isObject(oldData) && isObject(oldData.stat_data) ? clone(oldData.stat_data) : getMvuSnapshot(option).stat_data;
 			if (!match) return Promise.resolve({ stat_data: base, initialized_lorebooks: {} });
 			try {
 				var ops = JSON.parse(match[1].trim().replace(/^\x60{3}[a-zA-Z0-9_-]*\s*\n/, "").replace(/\n\x60{3}$/, ""));

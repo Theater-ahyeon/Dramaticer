@@ -197,12 +197,12 @@ export function buildShimHostMessageListenerRuntime(): string {
 			if (evtName === "state:changed" && isObject(payload)) {
 				var mvuUpdated = false;
 				if (isObject(payload.mvu)) {
-					syncChatScopeFromMvu(payload.mvu);
+					syncChatScopeFromMvu(payload.mvu, payload.nodeId);
 					mvuUpdated = true;
 				}
 				if (isObject(payload.nativeState)) nativeView = deepFreeze(clone(payload.nativeState));
 				if (mvuUpdated) {
-					var mvuSnapshot = { stat_data: getVariables(), initialized_lorebooks: {} };
+					var mvuSnapshot = getMvuSnapshot();
 					eventEmit("mag_variable_update_ended", mvuSnapshot);
 					eventEmit("VARIABLE_UPDATE_ENDED", mvuSnapshot);
 				}
