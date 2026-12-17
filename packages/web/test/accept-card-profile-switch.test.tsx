@@ -169,6 +169,11 @@ function diagnosticsFor(
 	scopeRevision: number,
 ): StoryCompatDiagnosticView {
 	const full = profile === "full";
+	const resolvedPlugins = [
+		{ id: "compat.st-card-sandbox", enabled: full },
+		{ id: "compat.st-helper-host", enabled: full },
+		{ id: "compat.st-mvu", enabled: full },
+	];
 	return {
 		storyId,
 		tier: full ? "tier1_ok" : "tier2_limited",
@@ -193,7 +198,8 @@ function diagnosticsFor(
 		missingCapabilities: [],
 		channelsConfigured: true,
 		updatedAt: "2026-12-13T00:00:00.000Z",
-	};
+		resolvedPlugins,
+	} as unknown as StoryCompatDiagnosticView;
 }
 
 function sandboxView(storyId: string, profile: ProfileKind): StorySandboxView {
@@ -473,6 +479,20 @@ describe("档位热切换后原卡入口与宿主", () => {
 		expect(heavyCardEntry()).toBeNull();
 		expect(hostFrame()).toBeNull();
 		expect(harness.getStorySandboxHostSpy).not.toHaveBeenCalled();
+		const composer = await screen.findByTestId(
+			NEXT_TESTIDS.composerTextarea,
+			{},
+			{ timeout: 4000 },
+		);
+		fireEvent.change(composer, { target: { value: "切档保留草稿" } });
+		await waitFor(
+			() => {
+				expect(
+					screen.getByTestId(`${NEXT_TESTIDS.floorItemPrefix}n-1`),
+				).toBeTruthy();
+			},
+			{ timeout: 4000 },
+		);
 
 		fireEvent.click(await findProfileButton(PROFILE_LABEL_FULL));
 
@@ -512,6 +532,13 @@ describe("档位热切换后原卡入口与宿主", () => {
 		});
 		expect(frame.getAttribute("srcdoc") ?? "").toContain('"permissions":[]');
 		expect(harness.updateCapabilitySpy).not.toHaveBeenCalled();
+		expect(
+			(screen.getByTestId(NEXT_TESTIDS.composerTextarea) as HTMLTextAreaElement)
+				.value,
+		).toBe("切档保留草稿");
+		expect(
+			screen.getByTestId(`${NEXT_TESTIDS.floorItemPrefix}n-1`),
+		).toBeTruthy();
 	});
 
 	it("酒馆全兼容切回原生档位后，入口与宿主都消失", async () => {
@@ -520,6 +547,12 @@ describe("档位热切换后原卡入口与宿主", () => {
 		await findHostFrame();
 		expect(heavyCardEntry()).not.toBeNull();
 		expect(hostFrame()).not.toBeNull();
+		const composer = await screen.findByTestId(
+			NEXT_TESTIDS.composerTextarea,
+			{},
+			{ timeout: 4000 },
+		);
+		fireEvent.change(composer, { target: { value: "切回原生保留草稿" } });
 
 		fireEvent.click(await findProfileButton(PROFILE_LABEL_NATIVE));
 
@@ -535,6 +568,13 @@ describe("档位热切换后原卡入口与宿主", () => {
 			{ timeout: 4000 },
 		);
 		expect(harness.getStorySandboxHostSpy).toHaveBeenCalledWith(STORY_A);
+		expect(
+			(screen.getByTestId(NEXT_TESTIDS.composerTextarea) as HTMLTextAreaElement)
+				.value,
+		).toBe("切回原生保留草稿");
+		expect(
+			screen.getByTestId(`${NEXT_TESTIDS.floorItemPrefix}n-1`),
+		).toBeTruthy();
 	});
 
 	it("切换失败时保留切换前的入口与宿主，显示失败反馈且不翻转当前档位", async () => {

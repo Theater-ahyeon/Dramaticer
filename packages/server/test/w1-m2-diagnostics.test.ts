@@ -6,7 +6,10 @@ import {
 	recordStorySandboxDetectedDomains,
 	writeImportAuditWarnings,
 } from "@dramaticer/core";
-import type { StoryCompatDiagnosticView } from "@dramaticer/protocol";
+import type {
+	StoryCompatDiagnosticView,
+	StoryPluginsView,
+} from "@dramaticer/protocol";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { startServer } from "../src/index.js";
 
@@ -235,5 +238,103 @@ describe("W1-M2 故事三层诊断与 Cordis 档位热切换路由", () => {
 			},
 		);
 		expect(bad.status).toBe(400);
+	});
+
+	it("切档响应的 resolvedPlugins 与同版本 /plugins 各 id、enabled 一致且不改其他故事", async () => {
+		const dir = tempDir();
+		const running = await startServer({
+			dbPath: join(dir, "story.db"),
+			webRoot: join(dir, "web"),
+			host: "127.0.0.1",
+			port: 0,
+			password: null,
+			log: () => {},
+		});
+		onTestFinished(() => running.close());
+
+		const storyA = running.store.createStory({
+			id: "story-resolved-a",
+			title: "切档对照 A",
+		});
+		const storyB = running.store.createStory({
+			id: "story-resolved-b",
+			title: "保持原档 B",
+		});
+		const compareResolvedPlugins = (
+			diagnostic: StoryCompatDiagnosticView,
+			plugins: StoryPluginsView,
+		): void => {
+			expect(diagnostic.resolvedPlugins).toBeDefined();
+			expect(plugins.scopeRevision).toBe(diagnostic.scopeRevision);
+			const fromDiagnostic = [...(diagnostic.resolvedPlugins ?? [])]
+				.map(({ id, enabled }) => ({ id, enabled }))
+				.sort((left, right) => left.id.localeCompare(right.id));
+			const fromPlugins = plugins.plugins
+				.map(({ id, enabled }) => ({ id, enabled }))
+				.sort((left, right) => left.id.localeCompare(right.id));
+			expect(fromDiagnostic).toEqual(fromPlugins);
+		};
+
+		const beforeB = await fetchJson<StoryCompatDiagnosticView>(
+			`${running.origin}/api/stories/${storyB.id}/diagnostics`,
+		);
+		const beforeBPlugins = await fetchJson<StoryPluginsView>(
+			`${running.origin}/api/stories/${storyB.id}/plugins`,
+		);
+		expect(beforeB.status).toBe(200);
+		expect(beforeBPlugins.status).toBe(200);
+		compareResolvedPlugins(beforeB.body, beforeBPlugins.body);
+
+		const full = await fetchJson<StoryCompatDiagnosticView>(
+			`${running.origin}/api/stories/${storyA.id}/diagnostics/profile`,
+			{
+				method: "PUT",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ profileId: "st-full-compat" }),
+			},
+		);
+		expect(full.status).toBe(200);
+		const fullPlugins = await fetchJson<StoryPluginsView>(
+			`${running.origin}/api/stories/${storyA.id}/plugins`,
+		);
+		expect(fullPlugins.status).toBe(200);
+		compareResolvedPlugins(full.body, fullPlugins.body);
+		expect(
+			full.body.resolvedPlugins?.find(
+				(plugin) => plugin.id === "compat.st-card-sandbox",
+			)?.enabled,
+		).toBe(true);
+
+		const native = await fetchJson<StoryCompatDiagnosticView>(
+			`${running.origin}/api/stories/${storyA.id}/diagnostics/profile`,
+			{
+				method: "PUT",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ profileId: "next-gen-native" }),
+			},
+		);
+		expect(native.status).toBe(200);
+		const nativePlugins = await fetchJson<StoryPluginsView>(
+			`${running.origin}/api/stories/${storyA.id}/plugins`,
+		);
+		expect(nativePlugins.status).toBe(200);
+		compareResolvedPlugins(native.body, nativePlugins.body);
+		expect(
+			native.body.resolvedPlugins?.find(
+				(plugin) => plugin.id === "compat.st-card-sandbox",
+			)?.enabled,
+		).toBe(false);
+
+		const afterB = await fetchJson<StoryCompatDiagnosticView>(
+			`${running.origin}/api/stories/${storyB.id}/diagnostics`,
+		);
+		const afterBPlugins = await fetchJson<StoryPluginsView>(
+			`${running.origin}/api/stories/${storyB.id}/plugins`,
+		);
+		expect(afterB.status).toBe(200);
+		expect(afterBPlugins.status).toBe(200);
+		expect(afterB.body.scopeRevision).toBe(beforeB.body.scopeRevision);
+		expect(afterB.body.resolvedPlugins).toEqual(beforeB.body.resolvedPlugins);
+		expect(afterBPlugins.body).toEqual(beforeBPlugins.body);
 	});
 });
