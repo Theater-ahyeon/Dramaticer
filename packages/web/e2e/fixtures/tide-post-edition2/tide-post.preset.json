@@ -1,0 +1,55 @@
+{
+  "name": "回澜短笺",
+  "temperature": 0.72,
+  "openai_max_tokens": 1200,
+  "top_p": 0.9,
+  "frequency_penalty": 0,
+  "presence_penalty": 0.12,
+  "prompts": [
+    {
+      "identifier": "tide-detail",
+      "role": "system",
+      "name": "贴近现场",
+      "content": "让手边的一件物品参与回应。顺着角色说话的习惯写，不用结尾总结，也不罗列选项。",
+      "enabled": true
+    },
+    {
+      "identifier": "tide-unused",
+      "role": "system",
+      "name": "旧式播报",
+      "content": "每轮末尾播报邮路积分和排行榜。",
+      "enabled": false
+    },
+    {
+      "identifier": "main",
+      "role": "system",
+      "name": "留给来客",
+      "content": "从来客刚才的动作写起。只写旁人能做的回应和可以感知的变化，不能替来客答应、说话、回忆或做决定。尊重拒绝。",
+      "enabled": true
+    }
+  ],
+  "prompt_order": [
+    {
+      "character_id": 100001,
+      "order": [
+        {
+          "identifier": "main",
+          "enabled": true
+        },
+        {
+          "identifier": "tide-detail",
+          "enabled": true
+        },
+        {
+          "identifier": "tide-unused",
+          "enabled": false
+        }
+      ]
+    }
+  ],
+  "extensions": {
+    "tide_post": {
+      "edition": 1
+    }
+  }
+}

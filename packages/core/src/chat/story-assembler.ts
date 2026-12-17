@@ -21,6 +21,7 @@ import {
 	createCompiledTurnIR,
 } from "../domain/compiled-turn.js";
 import type { ContextSlotName } from "../domain/context.js";
+import { CORDIS_PLUGIN_CATALOG } from "../domain/cordis-plugins.js";
 import {
 	CORE_BUS_SERVICES,
 	type CordisPluginDescriptor,
@@ -195,6 +196,11 @@ const MEMORY_SCENE_SLOTS: ReadonlySet<string> = new Set([
 	SCENE_SLOT_PLUGIN,
 ]);
 
+const STATE_EXTENSION_PLUGIN_IDS: readonly string[] =
+	CORDIS_PLUGIN_CATALOG.filter(
+		(plugin) => plugin.capabilityGroup === "state-extension",
+	).map((plugin) => plugin.id);
+
 const LIVING_WORLD_SLOTS: ReadonlySet<string> = new Set([
 	SCENE_CARD_SLOT_PLUGIN,
 	BLUEPRINT_SLOT_PLUGIN,
@@ -280,7 +286,11 @@ function isSlotPluginActive(
 		return enabled.has("compat.st-worldbook");
 	}
 	if (MEMORY_SCENE_SLOTS.has(slotPluginName)) {
-		return enabled.has("native.memory-scene");
+		if (enabled.has("native.memory-scene")) return true;
+		return (
+			slotPluginName === SITUATION_SLOT_PLUGIN &&
+			STATE_EXTENSION_PLUGIN_IDS.some((pluginId) => enabled.has(pluginId))
+		);
 	}
 	if (LIVING_WORLD_SLOTS.has(slotPluginName)) {
 		return enabled.has("native.living-world");

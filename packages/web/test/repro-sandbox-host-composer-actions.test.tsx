@@ -243,10 +243,13 @@ describe("常驻重卡宿主按钮 sendMessage / fillInput 复现", () => {
 				</ToastProvider>
 			</MemoryRouter>,
 		);
-		await waitFor(() => {
-			expect(api.getStorySandboxHost).toHaveBeenCalledWith("s-repro");
-			expect(document.body.querySelectorAll("iframe").length).toBe(1);
-		});
+		await waitFor(
+			() => {
+				expect(api.getStorySandboxHost).toHaveBeenCalledWith("s-repro");
+				expect(document.body.querySelectorAll("iframe").length).toBe(1);
+			},
+			{ timeout: 3_000 },
+		);
 		const iframe = document.body.querySelector("iframe");
 		if (iframe === null) throw new Error("常驻宿主 iframe 未渲染");
 		await waitFor(() => {

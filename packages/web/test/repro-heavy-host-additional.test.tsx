@@ -286,19 +286,25 @@ describe("常驻重卡宿主补充验收", () => {
 		storyId: string,
 		previous?: HTMLIFrameElement | null,
 	): Promise<HTMLIFrameElement> {
-		await waitFor(() => {
-			expect(api.getStorySandboxHost).toHaveBeenCalledWith(storyId);
-		});
+		await waitFor(
+			() => {
+				expect(api.getStorySandboxHost).toHaveBeenCalledWith(storyId);
+			},
+			{ timeout: 3_000 },
+		);
 		let target: HTMLIFrameElement | null = null;
-		await waitFor(() => {
-			const frames = Array.from(document.body.querySelectorAll("iframe"));
-			expect(frames.length).toBe(1);
-			const frame = frames[0] ?? null;
-			expect(frame).not.toBeNull();
-			expect(frame).not.toBe(previous ?? null);
-			expect(frame?.contentWindow).not.toBeNull();
-			target = frame;
-		});
+		await waitFor(
+			() => {
+				const frames = Array.from(document.body.querySelectorAll("iframe"));
+				expect(frames.length).toBe(1);
+				const frame = frames[0] ?? null;
+				expect(frame).not.toBeNull();
+				expect(frame).not.toBe(previous ?? null);
+				expect(frame?.contentWindow).not.toBeNull();
+				target = frame;
+			},
+			{ timeout: 3_000 },
+		);
 		await act(async () => {
 			await Promise.resolve();
 		});

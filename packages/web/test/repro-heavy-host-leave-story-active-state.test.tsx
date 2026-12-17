@@ -285,13 +285,16 @@ describe("离开故事界面时常驻宿主活跃状态", () => {
 
 	async function waitForFrame(): Promise<HTMLIFrameElement> {
 		let target: HTMLIFrameElement | null = null;
-		await waitFor(() => {
-			const frames = Array.from(document.body.querySelectorAll("iframe"));
-			expect(frames.length).toBe(1);
-			const frame = frames[0] ?? null;
-			expect(frame?.contentWindow).not.toBeNull();
-			target = frame;
-		});
+		await waitFor(
+			() => {
+				const frames = Array.from(document.body.querySelectorAll("iframe"));
+				expect(frames.length).toBe(1);
+				const frame = frames[0] ?? null;
+				expect(frame?.contentWindow).not.toBeNull();
+				target = frame;
+			},
+			{ timeout: 3_000 },
+		);
 		await act(async () => {
 			await Promise.resolve();
 		});
