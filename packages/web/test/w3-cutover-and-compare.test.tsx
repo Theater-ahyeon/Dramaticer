@@ -327,6 +327,28 @@ describe("W3-A 单壳切流、零旧壳残余与 P2 分支并排对比", () => {
 		expect(mobileTopbarHtml).toContain(
 			`data-testid="${NEXT_TESTIDS.topbarMoreBtn}"`,
 		);
+		const desktopTopbarHtml = renderToStaticMarkup(
+			<NextPlayTopbar
+				title="雾港"
+				canonInfo={null}
+				stageMode="book"
+				zenMode={false}
+				undoCount={0}
+				alertMessage={null}
+				isMobile={false}
+				active={false}
+				onToggleBranch={noop}
+				onSetStageMode={noop}
+				onToggleZen={noop}
+				onToggleTypo={noop}
+				onUndo={noop}
+				onToggleWorkbench={noop}
+				onOpenInspector={noop}
+			/>,
+		);
+		expect(desktopTopbarHtml).toContain(
+			`data-testid="${NEXT_TESTIDS.topbarMoreBtn}"`,
+		);
 
 		const playViewSrc = readFileSync(
 			resolve(import.meta.dirname, "../src/shell/NextPlayView.tsx"),

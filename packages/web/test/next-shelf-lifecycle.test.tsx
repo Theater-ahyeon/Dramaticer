@@ -15,6 +15,7 @@ import {
 	render,
 	screen,
 	waitFor,
+	within,
 } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -137,6 +138,18 @@ describe("W0-M2 书架拖拽导入、floorZero 持久化与故事卡生命周期
 				</ToastProvider>
 			</MemoryRouter>,
 		);
+
+		const previewDetails = await screen.findByTestId(
+			NEXT_TESTIDS.onboardingPreviewCard,
+		);
+		expect(previewDetails.tagName).toBe("DETAILS");
+		expect(previewDetails.hasAttribute("open")).toBe(false);
+		const summary = within(previewDetails).getByText("新建故事", {
+			exact: true,
+		});
+		expect(summary.tagName).toBe("SUMMARY");
+		fireEvent.click(summary);
+		expect(previewDetails.hasAttribute("open")).toBe(true);
 
 		const presetBtn = await screen.findByTestId(
 			`${NEXT_TESTIDS.onboardingPresetPrefix}frontier-relay`,
@@ -565,7 +578,18 @@ describe("W0-M2 书架拖拽导入、floorZero 持久化与故事卡生命周期
 		expect(coverFallback.tagName).toBe("DIV");
 		expect(coverFallback.textContent).toBe("雨");
 
-		// 内联重命名
+		// 内联重命名（位于故事卡原生 details 的「管理」summary 内）
+		const cardBeforeRename = screen.getByTestId(
+			`${NEXT_TESTIDS.shelfStoryCardPrefix}s-1`,
+		);
+		const manageSummary = within(cardBeforeRename).getByText("管理", {
+			exact: true,
+		});
+		expect(manageSummary.tagName).toBe("SUMMARY");
+		const manageDetails = manageSummary.closest("details");
+		expect(manageDetails?.hasAttribute("open")).toBe(false);
+		fireEvent.click(manageSummary);
+		expect(manageDetails?.hasAttribute("open")).toBe(true);
 		fireEvent.click(
 			screen.getByTestId(`${NEXT_TESTIDS.shelfStoryRenameBtnPrefix}s-1`),
 		);
@@ -599,6 +623,17 @@ describe("W0-M2 书架拖拽导入、floorZero 持久化与故事卡生命周期
 		);
 
 		// 归档 s-1
+		const cardBeforeArchive = screen.getByTestId(
+			`${NEXT_TESTIDS.shelfStoryCardPrefix}s-1`,
+		);
+		const archiveManageSummary = within(cardBeforeArchive).getByText("管理", {
+			exact: true,
+		});
+		const archiveManageDetails = archiveManageSummary.closest("details");
+		if (!archiveManageDetails?.hasAttribute("open")) {
+			fireEvent.click(archiveManageSummary);
+		}
+		expect(archiveManageDetails?.hasAttribute("open")).toBe(true);
 		fireEvent.click(
 			screen.getByTestId(`${NEXT_TESTIDS.shelfStoryArchiveBtnPrefix}s-1`),
 		);

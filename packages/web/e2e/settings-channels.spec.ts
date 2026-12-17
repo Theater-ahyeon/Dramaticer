@@ -113,6 +113,27 @@ test("故事设置保存失败时不显示已保存，并保留校验提示", as
 	await expect(page.getByText("已保存", { exact: true })).toHaveCount(0);
 });
 
+test("渠道读取完成前不展示可编辑的重排序配置", async ({ page }) => {
+	const gate = Promise.withResolvers<void>();
+	await page.route("**/api/channels", async (route) => {
+		await gate.promise;
+		await route.continue();
+	});
+	const form = page.getByTestId(NEXT_TESTIDS.rerankerForm);
+	try {
+		await page.goto("/settings");
+		await expect(page.getByTestId(NEXT_TESTIDS.channelsAdvanced)).toContainText(
+			"正在读取模型渠道配置",
+		);
+		await expect(form).toHaveCount(0);
+	} finally {
+		gate.resolve();
+	}
+	await expect(
+		form.getByRole("button", { name: "保存重排序配置" }),
+	).toBeEnabled();
+});
+
 test("重排序配置可保存、刷新读回并测通，且不回显密钥", async ({ page }) => {
 	const snapshot = await readChannelsSnapshot(page);
 	try {

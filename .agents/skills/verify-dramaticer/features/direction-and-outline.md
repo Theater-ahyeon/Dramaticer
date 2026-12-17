@@ -11,7 +11,7 @@ Direction & outline lets a user inspect a story's planned plot beats (`剧情走
 
 ## How to get to it (user POV)
 
-- On `/stories/<storyId>/play`, open `工作台` (`next-workbench-toggle`), `世界` (`next-composer-world-btn`), or `Ctrl+K` (`next-palette-item-wb-director`), and choose `导演` (`next-workbench-tab-director`, `Alt+2`), or visit `/stories/<storyId>/outline`.
+- On `/stories/<storyId>/play`, open `工作台` (`next-workbench-toggle`), or `Ctrl+K` (`next-palette-item-wb-director`), and choose `导演` (`next-workbench-tab-director`, `Alt+2`), or visit `/stories/<storyId>/outline`.
 - Click a `next-push-direction-<idx>` card below the floor stream to send it as a turn, or press bare keys `1` / `2` / `3` outside inputs to fill `next-composer-textarea` without sending (I9).
 - To use Living World & Group Chat, enable `native.living-world` in `/settings` (`next-settings-module-toggle-native.living-world`, which updates the plugin scope; the server plugin manifest must report the module enabled), then click `next-workbench-living-world-toggle` inside `导演`.
 

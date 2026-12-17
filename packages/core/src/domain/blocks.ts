@@ -214,15 +214,16 @@ export interface ExternalBlockAliasRegistration {
 	readonly aliases: readonly string[];
 	/** 自包含占位符标签（可省略闭合标签）；未闭合时仅剥离该开标签本身。 */
 	readonly placeholderAliases?: readonly string[];
+	/** 输出被截断时，明确隐藏到原文末尾的协议块。 */
+	readonly stripUnclosedAliases?: readonly string[];
 	/** 可选动态标签名匹配器（用于复合前后缀类非正文标签）。 */
 	readonly matchers?: readonly ((tagName: string) => boolean)[];
 }
 
 interface NormalizedExternalAliasEntry {
-	readonly sourceId: string;
-	readonly aliases: readonly string[];
-	readonly lowerAliases: ReadonlySet<string>;
+	readonly aliases: ReadonlyMap<string, string>;
 	readonly lowerPlaceholders: ReadonlySet<string>;
+	readonly stripUnclosed: ReadonlySet<string>;
 	readonly matchers: readonly ((tagName: string) => boolean)[];
 }
 
@@ -248,30 +249,26 @@ export function registerExternalBlockAliases(
 	if (sourceId.length === 0) {
 		throw new Error("外部块别名的 sourceId 必须是非空字符串");
 	}
-	const deduped: string[] = [];
-	const lowerAliases = new Set<string>();
-	const lowerPlaceholders = new Set<string>();
-	for (const alias of registration.aliases) {
+	const aliases = new Map<string, string>();
+	const placeholders = registration.placeholderAliases ?? [];
+	for (const alias of [...registration.aliases, ...placeholders]) {
 		assertExternalAliasName(alias);
 		const lower = alias.toLowerCase();
-		if (!lowerAliases.has(lower)) {
-			lowerAliases.add(lower);
-			deduped.push(alias);
-		}
+		if (!aliases.has(lower)) aliases.set(lower, alias);
 	}
-	for (const placeholder of registration.placeholderAliases ?? []) {
-		assertExternalAliasName(placeholder);
-		const lower = placeholder.toLowerCase();
-		lowerPlaceholders.add(lower);
-		if (!lowerAliases.has(lower)) {
-			lowerAliases.add(lower);
-			deduped.push(placeholder);
-		}
+	const lowerPlaceholders = new Set(
+		placeholders.map((alias) => alias.toLowerCase()),
+	);
+	const stripUnclosed = new Set<string>();
+	for (const alias of registration.stripUnclosedAliases ?? []) {
+		const lower = alias.toLowerCase();
+		if (!aliases.has(lower) || lowerPlaceholders.has(lower))
+			throw new Error("截断策略仅适用于已注册的非占位块");
+		stripUnclosed.add(lower);
 	}
 	externalBlockAliasRegistry.set(sourceId, {
-		sourceId,
-		aliases: Object.freeze(deduped),
-		lowerAliases,
+		stripUnclosed,
+		aliases,
 		lowerPlaceholders,
 		matchers: Object.freeze([...(registration.matchers ?? [])]),
 	});
@@ -287,24 +284,20 @@ export function unregisterExternalBlockAliases(sourceId: string): boolean {
 
 /** 列出当前全部已注册的外部非正文块别名（按字典序稳定返回）。 */
 export function listRegisteredExternalBlockAliases(): readonly string[] {
-	const seen = new Set<string>();
-	const names: string[] = [];
-	for (const entry of externalBlockAliasRegistry.values()) {
-		for (const alias of entry.aliases) {
-			const lower = alias.toLowerCase();
-			if (seen.has(lower)) continue;
-			seen.add(lower);
-			names.push(alias);
+	const names = new Map<string, string>();
+	for (const { aliases } of externalBlockAliasRegistry.values()) {
+		for (const [key, alias] of aliases) {
+			if (!names.has(key)) names.set(key, alias);
 		}
 	}
-	return names.sort((left, right) => left.localeCompare(right));
+	return [...names.values()].sort((left, right) => left.localeCompare(right));
 }
 
 /** 判断标签名是否命中任意已注册的外部块别名或匹配器。 */
 export function isRegisteredExternalBlockTag(tagName: string): boolean {
 	const lower = tagName.toLowerCase();
 	for (const entry of externalBlockAliasRegistry.values()) {
-		if (entry.lowerAliases.has(lower)) return true;
+		if (entry.aliases.has(lower)) return true;
 		if (entry.matchers.some((fn) => fn(tagName))) return true;
 	}
 	return false;
@@ -327,6 +320,7 @@ export interface CanonicalProseViewOptions {
 interface ProseTagClassifier {
 	readonly isProseWrapper: (lowerName: string) => boolean;
 	readonly isNonProseTag: (tagName: string, lowerName: string) => boolean;
+	readonly stripUnclosed: (lowerName: string) => boolean;
 	readonly isPlaceholderTag: (lowerName: string) => boolean;
 }
 
@@ -341,6 +335,7 @@ function buildProseTagClassifier(
 		...GENERIC_NON_PROSE_TAG_NAMES.map((n) => n.toLowerCase()),
 	]);
 	const placeholders = new Set<string>();
+	const stripUnclosed = new Set<string>();
 	const matchers: ((tagName: string) => boolean)[] = [];
 	for (const name of [
 		...(options.registry?.names ?? []),
@@ -351,9 +346,10 @@ function buildProseTagClassifier(
 	}
 	if (options.includeRegisteredAliases !== false) {
 		for (const entry of externalBlockAliasRegistry.values()) {
-			for (const lower of entry.lowerAliases) {
+			for (const lower of entry.aliases.keys()) {
 				if (!proseWrappers.has(lower)) nonProse.add(lower);
 			}
+			for (const lower of entry.stripUnclosed) stripUnclosed.add(lower);
 			for (const lower of entry.lowerPlaceholders) placeholders.add(lower);
 			matchers.push(...entry.matchers);
 		}
@@ -365,6 +361,8 @@ function buildProseTagClassifier(
 			EMBEDDED_HTML_NON_PROSE_TAG_RE.test(lowerName) ||
 			matchers.some((fn) => fn(tagName)),
 		isPlaceholderTag: (lowerName) => placeholders.has(lowerName),
+		stripUnclosed: (lowerName) =>
+			stripUnclosed.has(lowerName) || UNCLOSED_STRIP_TO_EOF_RE.test(lowerName),
 	};
 }
 
@@ -566,7 +564,7 @@ function stripNonProseMarkup(
 			cursor =
 				!isStatusHtml &&
 				!classifier.isPlaceholderTag(token.lowerName) &&
-				UNCLOSED_STRIP_TO_EOF_RE.test(token.lowerName)
+				classifier.stripUnclosed(token.lowerName)
 					? len
 					: token.end;
 			continue;

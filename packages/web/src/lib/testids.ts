@@ -182,7 +182,6 @@ export const NEXT_TESTIDS = Object.freeze({
 
 	// 写作台（U4 / U10 / D4）
 	composer: "next-composer",
-	composerWorldBtn: "next-composer-world-btn",
 	composerTextarea: "next-composer-textarea",
 	composerSendBtn: "next-composer-send-btn",
 	composerStopBtn: "next-composer-stop-btn",
@@ -504,6 +503,7 @@ export const NEXT_TESTIDS = Object.freeze({
 	wbInspectorRunSection: "next-wb-inspector-run",
 	wbInspectorRunStatus: "next-wb-inspector-run-status",
 	wbInspectorRunEventPrefix: "next-wb-inspector-run-event-",
+	wbLoreImportInput: "next-wb-lore-import-input",
 	wbLoreToggleConstPrefix: "next-wb-lore-toggle-const-",
 	wbLoreEditBtnPrefix: "next-wb-lore-edit-btn-",
 	wbLoreEditInputPrefix: "next-wb-lore-edit-input-",

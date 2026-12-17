@@ -25,7 +25,7 @@ html[data-has-wallpaper="1"] .next-shell {
 	grid-template-columns: repeat(4, minmax(0, 1fr));
 	gap: var(--s-1);
 	padding: var(--s-1) var(--s-2) calc(var(--s-1) + env(safe-area-inset-bottom));
-	background: var(--sheet);
+	background: var(--bg2);
 	border-top: 1px solid var(--line);
 }
 
@@ -62,7 +62,7 @@ html.kbd-open .next-nav {
 }
 
 .next-nav-item[aria-current="page"] {
-	background: var(--cinnabar-wash);
+	background: transparent;
 	color: var(--cinnabar-ink);
 	font-weight: 600;
 }
@@ -86,6 +86,7 @@ html.kbd-open .next-nav {
 		position: sticky;
 		top: 0;
 		height: 100dvh;
+		box-sizing: border-box;
 		display: flex;
 		flex-direction: column;
 		align-items: stretch;
@@ -99,14 +100,17 @@ html.kbd-open .next-nav {
 		display: flex;
 		align-items: center;
 		justify-content: center;
-		height: 36px;
-		font-weight: 700;
+		height: 54px;
+		gap: 8px;
+		font: 700 var(--t-xl) / 1.4 Georgia, serif;
 		color: var(--cinnabar);
 		letter-spacing: 0.04em;
 	}
 
-	.next-nav-footer {
+	.next-nav-item:last-of-type {
 		margin-top: auto;
+	}
+	.next-nav-footer {
 		display: flex;
 		flex-direction: column;
 		gap: var(--s-1);
@@ -119,7 +123,7 @@ html.kbd-open .next-nav {
 
 @media (min-width: 1200px) {
 	.next-shell {
-		grid-template-columns: 184px minmax(0, 1fr);
+		grid-template-columns: 212px minmax(0, 1fr);
 	}
 
 	.next-nav-item {
@@ -146,6 +150,65 @@ html.kbd-open .next-nav {
 	display: none;
 }
 
+.next-nav-brand svg {
+	fill: var(--cinnabar);
+	width: 25px;
+	height: 25px;
+}
+.next-nav-brand span {
+	color: var(--ink);
+}
+@media (min-width: 720px) and (max-width: 1199px) {
+	.next-nav-brand span {
+		display: none;
+	}
+}
+@media (min-width: 1200px) {
+	.next-nav-item {
+		font-size: var(--t-md);
+		gap: 14px;
+		padding: 10px 20px;
+	}
+	.next-nav-item[aria-current="page"] {
+		box-shadow: inset 3px 0 var(--cinnabar);
+		border-radius: 0;
+	}
+}
+.next-action-disclosure {
+	position: relative;
+	font-family: var(--f-ui);
+}
+.next-action-disclosure > summary {
+	list-style: none;
+	cursor: pointer;
+	color: var(--muted);
+	font-size: var(--t-sm);
+	padding: 8px;
+	white-space: nowrap;
+}
+.next-action-disclosure > summary::after {
+	content: " ···";
+	letter-spacing: 1px;
+}
+.next-action-disclosure[open] > .next-stack {
+	position: absolute;
+	bottom: 100%;
+	right: 0;
+	z-index: 12;
+	min-width: 9rem;
+	gap: 2px;
+	padding: 6px;
+	box-shadow: var(--lift);
+	border-radius: var(--r-md);
+	border: 1px solid var(--line);
+	background: var(--sheet);
+}
+.next-action-disclosure .next-btn {
+	background: transparent;
+	color: var(--ink);
+	border-color: transparent;
+	justify-content: flex-start;
+}
 /* 通用按钮与表单控件 */
 .next-btn {
 	display: inline-flex;
@@ -292,106 +355,6 @@ html.kbd-open .next-nav {
 	font-weight: 600;
 }
 
-.next-shelf-grid {
-	display: grid;
-	grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-	gap: var(--s-3);
-}
-
-.next-story-card {
-	display: flex;
-	flex-direction: column;
-	gap: var(--s-2);
-	background: var(--sheet);
-	border: 1px solid var(--line);
-	border-radius: var(--r-md);
-	padding: var(--s-3);
-	box-shadow: var(--shadow);
-	min-width: 0;
-}
-
-.next-story-card-main {
-	display: flex;
-	gap: var(--s-3);
-	align-items: flex-start;
-	min-width: 0;
-}
-
-.next-story-cover {
-	width: 72px;
-	height: 108px;
-	flex-shrink: 0;
-	border-radius: var(--r-sm);
-	border: 1px solid var(--line);
-	object-fit: cover;
-	background: var(--raise);
-	display: block;
-}
-
-.next-story-cover-fallback {
-	width: 72px;
-	height: 108px;
-	flex-shrink: 0;
-	border-radius: var(--r-sm);
-	border: 1px solid var(--line);
-	background: var(--cinnabar-wash);
-	color: var(--cinnabar-ink);
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	font-size: var(--t-xl);
-	font-weight: 700;
-}
-
-.next-story-card-info {
-	flex: 1 1 0;
-	min-width: 0;
-	display: flex;
-	flex-direction: column;
-	gap: var(--s-1);
-}
-
-.next-story-card-title {
-	word-break: break-word;
-}
-
-.next-shelf-dropzone {
-	border: 1px dashed var(--line-strong);
-	border-radius: var(--r-md);
-	background: var(--sheet);
-	padding: var(--s-3) var(--s-4);
-	display: flex;
-	flex-direction: column;
-	gap: var(--s-2);
-	transition: border-color var(--dur) var(--ease), background var(--dur)
-		var(--ease);
-}
-
-.next-shelf-dropzone[data-dragging="true"] {
-	border-color: var(--cinnabar);
-	background: var(--cinnabar-wash);
-}
-
-.next-archive-preview {
-	border-left: 3px solid var(--cinnabar);
-	background: var(--raise);
-	border-radius: var(--r-sm);
-	padding: var(--s-3);
-	display: flex;
-	flex-direction: column;
-	gap: var(--s-2);
-}
-
-.next-onboarding-preview {
-	border-left: 3px solid var(--cinnabar);
-	background: var(--raise);
-	padding: var(--s-3) var(--s-4);
-	border-radius: var(--r-sm);
-	font-family: var(--f-prose);
-	font-size: var(--read-size);
-	line-height: var(--read-lh);
-}
-
 /* 故事主干舞台（U6 / U7 / U9） */
 .next-play-layout {
 	display: grid;
@@ -410,92 +373,6 @@ html.kbd-open .next-nav {
 	flex-direction: column;
 	min-width: 0;
 	min-height: 100dvh;
-}
-
-.next-play-topbar {
-	position: sticky;
-	top: 0;
-	z-index: 20;
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	justify-content: space-between;
-	gap: var(--s-2);
-	padding: var(--s-2) var(--s-4);
-	background: var(--bg);
-	border-bottom: 1px solid var(--line);
-}
-
-.next-play-topbar-group {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: var(--s-2);
-	min-width: 0;
-}
-
-.next-play-topbar-title {
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-
-@media (max-width: 720px) {
-	.next-play-topbar {
-		flex-wrap: nowrap;
-		gap: var(--s-1);
-		padding: var(--s-2);
-		max-width: 100%;
-		box-sizing: border-box;
-	}
-
-	.next-play-topbar-group {
-		flex-wrap: nowrap;
-		gap: var(--s-1);
-	}
-
-	.next-play-topbar-group:first-child {
-		flex: 1 1 0;
-		min-width: 0;
-		overflow: hidden;
-	}
-
-	.next-play-topbar-group:last-child {
-		flex-shrink: 0;
-	}
-
-	.next-play-topbar-title {
-		max-width: 68px;
-		flex: 0 1 auto;
-		font-size: var(--t-sm);
-	}
-
-	.next-play-topbar .next-badge {
-		font-size: var(--t-xs);
-		padding: 1px var(--s-1);
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		min-width: 0;
-		flex: 0 1 auto;
-	}
-
-	.next-play-topbar .next-btn {
-		min-height: 36px;
-		min-width: 32px;
-		padding: 0 6px;
-		font-size: var(--t-xs);
-		white-space: nowrap;
-		flex-shrink: 0;
-	}
-}
-
-.next-topbar-more-popover {
-	top: 52px;
-	right: 12px;
-	left: auto;
-	min-width: 176px;
 }
 
 .next-health-alert {
@@ -547,6 +424,11 @@ html.kbd-open .next-nav {
 	padding: var(--s-3) 0;
 	content-visibility: auto;
 	contain-intrinsic-size: auto 180px;
+}
+
+/* 新回合的两楼在首帧就要有真实高度，否则推进方向会被占位高度推到错误位置。 */
+.next-floor:nth-last-of-type(-n + 2) {
+	content-visibility: visible;
 }
 
 .next-floor[data-role="user"] {
@@ -868,61 +750,6 @@ html.kbd-open .next-nav {
 }
 
 /* 写作台（U4 / U10） */
-.next-composer-wrap {
-	position: sticky;
-	bottom: 0;
-	z-index: 20;
-	background: var(--bg);
-	border-top: 1px solid var(--line);
-	padding: var(--s-2) var(--s-4) var(--s-3);
-}
-
-@media (max-width: 719px) {
-	.next-composer-wrap {
-		bottom: calc(64px + env(safe-area-inset-bottom));
-	}
-}
-
-.next-composer-inner {
-	max-width: var(--read-w);
-	margin: 0 auto;
-	display: flex;
-	flex-direction: column;
-	gap: var(--s-2);
-}
-
-.next-composer-row {
-	display: flex;
-	align-items: flex-end;
-	gap: var(--s-2);
-}
-
-.next-composer-row > .next-textarea {
-	flex: 1 1 0;
-	min-width: 0;
-	width: auto;
-}
-
-.next-composer-row > .next-btn {
-	flex-shrink: 0;
-	min-width: 56px;
-}
-
-.next-composer-bar {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	justify-content: space-between;
-	gap: var(--s-2);
-}
-
-.next-composer-tools {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: var(--s-1);
-}
-
 .next-queue-chip {
 	display: inline-flex;
 	align-items: center;
@@ -1429,20 +1256,8 @@ html.kbd-open .next-nav {
 	font-size: var(--t-sm);
 }
 
-/*
- * 顶栏 KV-Cache 徽章：数值随回合变化会让两个文本单元格改宽，把右侧徽章推移，
- * 触发 CLS 门禁（w2-next-shell 要求 0）。按桌面实际文案的最宽值预留固定宽度，
- * 超出部分省略，完整文案仍在 title 与无障碍文本里。
- */
-.next-cache-savings {
-	display: inline-block;
-	width: 11.5em;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-	flex: 0 0 auto;
-}
-
+/* 固定缓存统计宽度，避免数字更新推动邻近按钮。 */
+.next-cache-savings,
 .next-cache-summary {
 	display: inline-block;
 	width: 8.5em;
@@ -1450,6 +1265,9 @@ html.kbd-open .next-nav {
 	text-overflow: ellipsis;
 	white-space: nowrap;
 	flex: 0 0 auto;
+}
+.next-cache-savings {
+	width: 11.5em;
 }
 
 /*

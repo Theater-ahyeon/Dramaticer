@@ -1,4 +1,5 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import {
 	DEFAULT_DIRECTOR_CONFIG,
@@ -40,8 +41,11 @@ const USAGE: LlmUsage = {
 };
 
 const createdDirs: string[] = [];
+const stores = new Set<StoryStore>();
 
 afterEach(() => {
+	for (const store of stores) store.close();
+	stores.clear();
 	for (const dir of createdDirs.splice(0)) {
 		rmSync(dir, {
 			recursive: true,
@@ -53,7 +57,7 @@ afterEach(() => {
 });
 
 function makeDir(): string {
-	const dir = mkdtempSync(path.join(import.meta.dirname, ".tmp-playtest-"));
+	const dir = mkdtempSync(path.join(tmpdir(), "dramaticer-playtest-"));
 	createdDirs.push(dir);
 	return dir;
 }
@@ -192,6 +196,7 @@ async function playtestOptions(
 
 function openStore(dir: string): StoryStore {
 	const store = StoryStore.open(path.join(dir, "story.db"));
+	stores.add(store);
 	seedStory(store);
 	return store;
 }
@@ -234,7 +239,7 @@ describe("自动试玩", () => {
 			expect(record.fulfilledClues).toBe(0);
 			expect(record.usage.totalTokens).toBe(30);
 			expect(record.truncated).toBe(false);
-			expect(record.director).not.toBeNull();
+			expect(record.director).toBeNull();
 			expect(record.trace.model).toBe("fake-model");
 			expect(record.trace.profile).toBe("native");
 			expect(record.trace.tools.transport).toBe("native");
@@ -261,7 +266,6 @@ describe("自动试玩", () => {
 		const jsonl = records.map(serializePlaytestRecord).join("");
 		const parsed = parsePlaytestJsonl(jsonl);
 		expect(parsed).toHaveLength(5);
-		store.close();
 	}, 30_000);
 
 	it("模拟用户非法 JSON 重试 3 次后终止", async () => {
@@ -277,7 +281,6 @@ describe("自动试玩", () => {
 		await expect(runPlaytest(options)).rejects.toThrow("连续 3 次");
 		expect(user.requests).toHaveLength(3);
 		expect(writer.requests).toHaveLength(0);
-		store.close();
 	});
 
 	it("模拟用户前两次非法、第三次合法时继续", async () => {
@@ -309,7 +312,6 @@ describe("自动试玩", () => {
 		expect(user.requests[2]?.messages.at(-1)?.content).not.toBe(
 			user.requests[1]?.messages.at(-1)?.content,
 		);
-		store.close();
 	});
 
 	it("严格解析模拟用户输出", () => {
@@ -367,7 +369,6 @@ describe("自动试玩", () => {
 		expect(
 			swipeFrom === undefined ? null : store.getNode(swipeFrom),
 		).not.toBeNull();
-		store.close();
 	}, 30_000);
 
 	it("朴素档位不带工具、不写台账、不跑后台任务", async () => {
@@ -417,7 +418,6 @@ describe("自动试玩", () => {
 				),
 			).toBe(false);
 		}
-		store.close();
 	}, 30_000);
 
 	it("每轮裁判记录重 roll 与指令遵循，且不改 head", async () => {
@@ -467,7 +467,6 @@ describe("自动试玩", () => {
 		expect(judge.requests).toHaveLength(2);
 		expect(headBefore).not.toBeNull();
 		expect(store.getHead(STORY_ID)?.id).toBe(second.nodeId);
-		store.close();
 	}, 30_000);
 
 	it("裁判连续非法时记录失败但试玩继续", async () => {
@@ -499,7 +498,6 @@ describe("自动试玩", () => {
 			});
 		}
 		expect(judge.requests).toHaveLength(6);
-		store.close();
 	}, 30_000);
 
 	it("严格解析每轮裁判输出", () => {
@@ -529,6 +527,7 @@ describe("自动试玩", () => {
 		const dir = makeDir();
 		const store = openStore(dir);
 		store.close();
+		stores.delete(store);
 		const dbPath = path.join(dir, "story.db");
 		const outPath = path.join(dir, "playtest.jsonl");
 		const writer = createWriter();

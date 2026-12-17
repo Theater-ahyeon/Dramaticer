@@ -22,7 +22,14 @@ test.describe("新界面设置页", () => {
 		const storyId = await createImportedStory(page, `设置页 ${stamp}`);
 		const otherId = await createImportedStory(page, `设置页对照 ${stamp}`);
 
-		await page.goto(`/stories/${storyId}/prefs`);
+		await page.goto(`/stories/${storyId}/lore`);
+		const settingsLink = page.getByRole("link", {
+			name: "故事设置",
+			exact: true,
+		});
+		await expect(settingsLink).toBeVisible({ timeout: 5000 });
+		await settingsLink.click();
+		await expect(page).toHaveURL(`/stories/${storyId}/prefs`);
 		const prefs = page.getByTestId(NEXT_TESTIDS.storyPrefsView);
 		await expect(prefs).toBeVisible();
 		const budget = page.getByTestId(NEXT_TESTIDS.storyPrefsBudgetInput);
@@ -61,6 +68,8 @@ test.describe("新界面设置页", () => {
 			await page.request.get(`/api/stories/${otherId}/settings`)
 		).json()) as { budgetTokens: number };
 		expect(otherSettings.budgetTokens).not.toBe(450);
+		await page.getByRole("link", { name: "返回故事", exact: true }).click();
+		await expect(page).toHaveURL(`/stories/${storyId}/play`);
 
 		// 全局设置页：模块分组存在且开关可持久化，主题档位与主题包切换后刷新保持。
 		await page.goto("/settings");

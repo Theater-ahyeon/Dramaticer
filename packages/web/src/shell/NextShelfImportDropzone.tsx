@@ -284,7 +284,7 @@ export function NextShelfImportDropzone({
 			className="next-shelf-dropzone"
 			data-dragging={dragging ? "true" : undefined}
 			data-testid={NEXT_TESTIDS.shelfDropzone}
-			aria-label="拖拽或选择文件导入"
+			aria-label="拖拽或选择文件"
 			onDragEnter={(event) => {
 				event.preventDefault();
 				event.stopPropagation();
@@ -306,11 +306,9 @@ export function NextShelfImportDropzone({
 		>
 			<div className="next-row" style={{ justifyContent: "space-between" }}>
 				<div className="next-stack" style={{ gap: "2px" }}>
-					<strong>拖拽或选择文件直接入架</strong>
+					<strong>导入角色卡或故事</strong>
 					<span className="next-muted">
-						支持角色卡（.png / .json /
-						.charx）、对话记录（.jsonl）、故事包（.dramaticer.zip）、完整备份（.zip
-						/ .tar.gz）与原著（.epub / .txt）
+						把角色卡、聊天记录、故事包、备份或原著拖到这里
 					</span>
 				</div>
 				<div className="next-row">

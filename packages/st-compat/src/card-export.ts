@@ -13,6 +13,7 @@ import {
 	readStyleExemplars,
 } from "@dramaticer/core";
 import { zipSync } from "fflate";
+import { readCharacterBookSources } from "./card-book.js";
 import {
 	buildDefaultCardPng,
 	injectPngCharacterCardChunks,
@@ -124,19 +125,6 @@ function collectStoryGreetings(store: StoryStore, storyId: string): string[] {
 	return out;
 }
 
-function readDisabledLoreIds(
-	store: StoryStore,
-	storyId: string,
-): ReadonlySet<string> {
-	const disabled = new Set<string>();
-	for (const edit of store.listPlayerEdits(storyId)) {
-		if (edit.kind !== "lore") continue;
-		if (edit.disabled) disabled.add(edit.target);
-		else disabled.delete(edit.target);
-	}
-	return disabled;
-}
-
 function readArchivedRegexScripts(
 	store: StoryStore,
 	storyId: string,
@@ -146,13 +134,17 @@ function readArchivedRegexScripts(
 	return raw.regexScripts;
 }
 
-function buildCharacterBookEntries(
+function buildCharacterBook(
 	store: StoryStore,
 	storyId: string,
 	entities: readonly Entity[],
 	profilesByEntity: ReadonlyMap<string, EntityProfile>,
-): JsonObject[] {
-	const entries: JsonObject[] = [];
+	name: string,
+): JsonObject | undefined {
+	const { embedded, additionalLore, migratedAxioms, migratedEntities } =
+		readCharacterBookSources(store, storyId, profilesByEntity);
+	const entries = embedded?.entries ?? [];
+	let nextId = entries.length;
 	const seenSignatures = new Set<string>();
 
 	const appendEntry = (input: {
@@ -166,17 +158,23 @@ function buildCharacterBookEntries(
 		const title = input.title.trim();
 		const content = input.content.trim();
 		if (title.length === 0 || content.length === 0) return;
-		const sig = `${title.toLowerCase()}\0${content}`;
-		if (seenSignatures.has(sig)) return;
-		seenSignatures.add(sig);
 		const normalizedKeys = [
 			...new Set(input.keys.map((k) => k.trim()).filter((k) => k.length > 0)),
 		];
 		const keys =
 			normalizedKeys.length > 0 || input.constant ? normalizedKeys : [title];
-		const id = entries.length;
+		const signature = JSON.stringify([
+			title.toLowerCase(),
+			content,
+			keys,
+			input.constant,
+			input.enabled,
+		]);
+		if (seenSignatures.has(signature)) return;
+		seenSignatures.add(signature);
+		while (embedded?.usedIds.has(String(nextId))) nextId++;
 		entries.push({
-			id,
+			id: nextId++,
 			keys,
 			secondary_keys: [],
 			comment: title,
@@ -198,6 +196,9 @@ function buildCharacterBookEntries(
 
 	const axioms = store.listWorldAxioms(storyId, { enabledOnly: true });
 	for (const [index, axiom] of axioms.entries()) {
+		const original = migratedAxioms.get(axiom.id);
+		if (original?.name === axiom.title && original.content === axiom.content)
+			continue;
 		appendEntry({
 			title: axiom.title,
 			content: axiom.content,
@@ -209,6 +210,7 @@ function buildCharacterBookEntries(
 	}
 
 	for (const [index, entity] of entities.entries()) {
+		if (migratedEntities.has(entity.id)) continue;
 		const profile = profilesByEntity.get(entity.id);
 		if (profile === undefined) continue;
 		const content = formatProfileContent(entity, profile);
@@ -224,20 +226,19 @@ function buildCharacterBookEntries(
 		});
 	}
 
-	const disabledLoreIds = readDisabledLoreIds(store, storyId);
-	const loreEntries = store.listLoreEntries(storyId);
-	for (const [index, entry] of loreEntries.entries()) {
+	for (const [index, { entry, disabled }] of additionalLore.entries()) {
 		appendEntry({
 			title: entry.name,
 			content: entry.content,
 			keys: entry.keywords,
 			constant: entry.constant,
-			enabled: !disabledLoreIds.has(entry.id),
+			enabled: !disabled,
 			insertionOrder: 100 + index,
 		});
 	}
 
-	return entries;
+	if (embedded === undefined && entries.length === 0) return undefined;
+	return { ...(embedded?.book ?? { name }), entries };
 }
 
 export interface BuiltCharacterCardPayloads {
@@ -322,19 +323,13 @@ export function buildStoryCharacterCardPayloads(
 	});
 	const systemPrompt = rules.join("\n");
 
-	const bookEntries = buildCharacterBookEntries(
+	const characterBook = buildCharacterBook(
 		store,
 		storyId,
 		entities,
 		profilesByEntity,
+		story.title || cardName,
 	);
-	const characterBook: JsonObject | undefined =
-		bookEntries.length > 0
-			? {
-					name: story.title || cardName,
-					entries: bookEntries,
-				}
-			: undefined;
 
 	const regexScripts = readArchivedRegexScripts(store, storyId);
 	const extensions: JsonObject =

@@ -1,3 +1,5 @@
+import { ActionDisclosure } from "./ActionDisclosure";
+import "./library.css";
 import type {
 	GlobalSearchHitView,
 	StoryMetaView,
@@ -10,6 +12,7 @@ import {
 	useCallback,
 	useEffect,
 	useMemo,
+	useRef,
 	useState,
 } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
@@ -89,12 +92,20 @@ export function NextShelfView() {
 		[],
 	);
 	const [searching, setSearching] = useState(false);
+	const [searched, setSearched] = useState("");
+	const shelfRequest = useRef(0);
+	const [loadedFilter, setLoadedFilter] = useState<ShelfArchiveFilter | null>(
+		null,
+	);
+	const currentFilter = useRef(archiveFilter);
+	currentFilter.current = archiveFilter;
 	const [selectedPresetId, setSelectedPresetId] = useState(
 		ONBOARDING_PRESETS[0]?.id ?? "rainy-teahouse",
 	);
 
 	const loadShelf = useCallback(
 		async (filter: ShelfArchiveFilter = archiveFilter) => {
+			const request = ++shelfRequest.current;
 			setLoading(true);
 			setError(null);
 			try {
@@ -103,11 +114,17 @@ export function NextShelfView() {
 					() => api.listStories({ archived: filter }),
 					{ force: true },
 				);
-				setStories(list);
+				if (request === shelfRequest.current) {
+					setStories(list);
+					setLoadedFilter(filter);
+				}
 			} catch (err) {
-				setError(err);
+				if (request === shelfRequest.current) {
+					setLoadedFilter(null);
+					setError(err);
+				}
 			} finally {
-				setLoading(false);
+				if (request === shelfRequest.current) setLoading(false);
 			}
 		},
 		[archiveFilter, resourceStore],
@@ -168,33 +185,21 @@ export function NextShelfView() {
 		navigate(`/stories/${encodeURIComponent(storyId)}/play`);
 	};
 
-	const handleCreateStory = async (event: FormEvent) => {
-		event.preventDefault();
+	const createStory = async (openingText?: string) => {
 		if (!effectiveNewStoryTitle || creating) return;
-		setCreating(true);
-		setError(null);
-		try {
-			const story = await api.createStory({ title: effectiveNewStoryTitle });
-			setNewTitle("");
-			toast(`已新建故事「${story.title}」`);
-			openStory(story.id);
-		} catch (err) {
-			setError(err);
-		} finally {
-			setCreating(false);
-		}
-	};
-
-	const handleStartOnboardingStory = async () => {
-		if (creating || !selectedPreset || !effectiveNewStoryTitle) return;
 		setCreating(true);
 		setError(null);
 		try {
 			const story = await api.createStory({
 				title: effectiveNewStoryTitle,
-				openingText: selectedPreset.floorZero,
+				...(openingText ? { openingText } : {}),
 			});
-			toast(`已创建「${story.title}」，进入第 0 楼舞台`);
+			setNewTitle("");
+			toast(
+				openingText
+					? `已创建「${story.title}」，进入第 0 楼舞台`
+					: `已新建故事「${story.title}」`,
+			);
 			openStory(story.id);
 		} catch (err) {
 			setError(err);
@@ -226,9 +231,12 @@ export function NextShelfView() {
 			return;
 		}
 		setSearching(true);
+		setSearched("");
+		setError(null);
 		try {
 			const res = await api.globalSearch(q, { limit: 12 });
 			setSearchHits(res.groups.flatMap((group) => group.hits));
+			setSearched(q);
 		} catch (err) {
 			setError(err);
 		} finally {
@@ -253,11 +261,28 @@ export function NextShelfView() {
 	};
 
 	const handleArchived = (storyId: string) => {
-		setStories((prev) => prev.filter((item) => item.id !== storyId));
+		const story = stories.find((item) => item.id === storyId);
+		if (currentFilter.current === "archived") void loadShelf("archived");
+		else handlePurged(storyId);
+		if (!story) return;
+		toast(`已归档「${story.title}」`, () => {
+			void api
+				.restoreStory(storyId)
+				.then(() => {
+					toast(`已恢复「${story.title}」`);
+					return loadShelf(currentFilter.current);
+				})
+				.catch((err: unknown) =>
+					toast(
+						err instanceof Error ? err.message : "恢复失败，可在已归档中重试",
+					),
+				);
+		});
 	};
 
 	const handleRestored = (restored: StoryView) => {
-		setStories((prev) => prev.filter((item) => item.id !== restored.id));
+		if (currentFilter.current === "active") void loadShelf("active");
+		else handlePurged(restored.id);
 	};
 
 	const handlePurged = (storyId: string) => {
@@ -265,27 +290,31 @@ export function NextShelfView() {
 	};
 
 	return (
-		<main className="next-page" data-testid={NEXT_TESTIDS.shelfView}>
+		<main
+			className="next-page next-library"
+			data-testid={NEXT_TESTIDS.shelfView}
+		>
 			<header className="next-page-head">
-				<div>
-					<h1 className="next-page-title">书架</h1>
-					<p className="next-muted">
-						程序管事实与调度，模型管文笔与意图；记忆管过去，导演管未来
-					</p>
-				</div>
+				<h1 className="next-page-title">书架</h1>
 				<div className="next-row">
 					<button
 						type="button"
-						className="next-btn next-btn-primary"
+						className="next-btn next-btn-ghost"
 						data-testid={NEXT_TESTIDS.shelfDemoBtn}
 						disabled={demoPending}
 						onClick={() => void handleCreateDemo()}
 					>
-						{demoPending ? "准备示例故事…" : "一键体验示例故事"}
+						{demoPending ? "准备示例故事…" : "体验示例故事"}
 					</button>
+					<Link
+						to="/worldsmith"
+						className="next-btn next-btn-ghost"
+						data-testid={NEXT_TESTIDS.shelfWorldsmithLink}
+					>
+						创世工坊
+					</Link>
 				</div>
 			</header>
-
 			<ErrorNotice error={error} />
 
 			<NextShelfImportDropzone
@@ -308,14 +337,16 @@ export function NextShelfView() {
 			/>
 
 			{/* R4 首 3 分钟开局流：纯本地第 0 楼实时预览，零 LLM 调用 */}
-			<section
-				className="next-card next-stack"
-				aria-label="开局预览"
-				data-testid={NEXT_TESTIDS.onboardingPreviewCard}
+			<ActionDisclosure
+				label="新建故事"
+				preview={{
+					title: "开局预览",
+					testId: NEXT_TESTIDS.onboardingPreviewCard,
+				}}
 			>
 				<div className="next-row" style={{ justifyContent: "space-between" }}>
-					<strong>3 分钟开局 · 第 0 楼本地预览</strong>
-					<span className="next-badge next-badge-accent">零模型调用</span>
+					<strong>选择开场，或从空白开始</strong>
+					<span className="next-badge next-badge-accent">预览不消耗额度</span>
 				</div>
 				<div className="next-row">
 					{ONBOARDING_PRESETS.map((preset) => (
@@ -347,7 +378,10 @@ export function NextShelfView() {
 				) : null}
 				<div className="next-row">
 					<form
-						onSubmit={(event) => void handleCreateStory(event)}
+						onSubmit={(event) => {
+							event.preventDefault();
+							void createStory();
+						}}
 						className="next-row"
 						style={{ flex: 1 }}
 					>
@@ -374,41 +408,26 @@ export function NextShelfView() {
 						className="next-btn next-btn-primary"
 						disabled={creating}
 						data-testid={NEXT_TESTIDS.onboardingStartBtn}
-						onClick={() => void handleStartOnboardingStory()}
+						onClick={() => void createStory(selectedPreset.floorZero)}
 					>
 						开始这个故事
 					</button>
 				</div>
-			</section>
+			</ActionDisclosure>
 
 			<div className="next-row" style={{ justifyContent: "space-between" }}>
-				<div className="next-row">
-					<Link
-						to="/worldsmith"
-						className="next-btn next-btn-primary"
-						data-testid={NEXT_TESTIDS.shelfWorldsmithLink}
-					>
-						创世工坊
-					</Link>
-					<span className="next-muted">
-						从一个想法共创世界法则、角色与技能，再定稿开玩
-					</span>
-				</div>
-			</div>
-
-			<div className="next-row" style={{ justifyContent: "space-between" }}>
-				<div className="next-tabs" role="tablist" aria-label="书架分类">
-					<button
-						type="button"
-						role="tab"
-						className="next-tab"
-						aria-selected={activeTab === "stories"}
-						data-testid={NEXT_TESTIDS.shelfTabStories}
-						onClick={() => setTab("stories")}
-					>
-						故事 ({stories.length})
-					</button>
-					{canonEnabled ? (
+				{canonEnabled ? (
+					<div className="next-tabs" role="tablist" aria-label="书架分类">
+						<button
+							type="button"
+							role="tab"
+							className="next-tab"
+							aria-selected={activeTab === "stories"}
+							data-testid={NEXT_TESTIDS.shelfTabStories}
+							onClick={() => setTab("stories")}
+						>
+							故事 ({stories.length})
+						</button>
 						<button
 							type="button"
 							role="tab"
@@ -419,65 +438,10 @@ export function NextShelfView() {
 						>
 							原著库
 						</button>
-					) : null}
-				</div>
-
-				<form
-					onSubmit={(event) => void handleSearch(event)}
-					className="next-row"
-				>
-					<input
-						type="search"
-						className="next-input"
-						style={{ flex: "1 1 180px", maxWidth: "240px" }}
-						placeholder="跨故事检索正文、人物或设定"
-						value={searchQuery}
-						onChange={(event) => setSearchQuery(event.target.value)}
-						data-testid={NEXT_TESTIDS.shelfSearchInput}
-					/>
-					<button type="submit" className="next-btn" disabled={searching}>
-						{searching ? "检索中…" : "检索"}
-					</button>
-				</form>
-			</div>
-
-			{searchHits.length > 0 ? (
-				<section
-					className="next-card next-stack"
-					aria-label="跨故事检索结果"
-					data-testid={NEXT_TESTIDS.shelfSearchResults}
-				>
-					<div className="next-row" style={{ justifyContent: "space-between" }}>
-						<strong>检索命中（{searchHits.length}）</strong>
-						<button
-							type="button"
-							className="next-btn next-btn-ghost"
-							onClick={() => setSearchHits([])}
-						>
-							收起
-						</button>
 					</div>
-					{searchHits.map((hit, idx) => (
-						<button
-							key={`${hit.storyId}-${hit.nodeId ?? hit.entryId ?? idx}`}
-							type="button"
-							className="next-push-item"
-							onClick={() => {
-								const rawPath = resolveGlobalSearchHitPath(hit);
-								setActiveStoryId(hit.storyId);
-								navigate(rawPath);
-							}}
-						>
-							<span className="next-badge">{hit.storyTitle}</span>
-							<span>{hit.snippet}</span>
-						</button>
-					))}
-				</section>
-			) : null}
-
-			{activeTab === "stories" ? (
-				<section className="next-stack" aria-label="故事书架列表">
-					<div className="next-row">
+				) : null}
+				{activeTab === "stories" ? (
+					<div className="next-row next-shelf-filters">
 						<button
 							type="button"
 							className={
@@ -503,14 +467,89 @@ export function NextShelfView() {
 							已归档
 						</button>
 					</div>
+				) : null}
+				<form
+					onSubmit={(event) => void handleSearch(event)}
+					className="next-row"
+				>
+					<input
+						type="search"
+						className="next-input"
+						style={{ flex: "1 1 180px", maxWidth: "240px" }}
+						placeholder="搜索正文、人物或设定"
+						value={searchQuery}
+						aria-label="跨故事检索正文、人物或设定"
+						onChange={(event) => setSearchQuery(event.target.value)}
+						data-testid={NEXT_TESTIDS.shelfSearchInput}
+					/>
+					<button
+						type="submit"
+						className="next-btn"
+						disabled={searching || !searchQuery.trim()}
+					>
+						{searching ? "检索中…" : "检索"}
+					</button>
+				</form>
+			</div>
 
+			{searched && searched === searchQuery.trim() ? (
+				<section
+					className="next-card next-stack"
+					aria-label="跨故事检索结果"
+					data-testid={NEXT_TESTIDS.shelfSearchResults}
+				>
+					<div className="next-row" style={{ justifyContent: "space-between" }}>
+						<strong>
+							{searchHits.length
+								? `检索命中（${searchHits.length}）`
+								: "没有找到匹配的内容，试试更短的关键词。"}
+						</strong>
+						<button
+							type="button"
+							className="next-btn next-btn-ghost"
+							onClick={() => {
+								setSearched("");
+								setSearchQuery("");
+							}}
+						>
+							收起
+						</button>
+					</div>
+					{searchHits.map((hit, idx) => (
+						<button
+							key={`${hit.storyId}-${hit.nodeId ?? hit.entryId ?? idx}`}
+							type="button"
+							className="next-push-item"
+							onClick={() => {
+								const rawPath = resolveGlobalSearchHitPath(hit);
+								setActiveStoryId(hit.storyId);
+								navigate(rawPath);
+							}}
+						>
+							<span className="next-badge">{hit.storyTitle}</span>
+							<span>{hit.snippet}</span>
+						</button>
+					))}
+				</section>
+			) : null}
+
+			{activeTab === "stories" ? (
+				<section className="next-stack" aria-label="故事书架列表">
 					{loading ? (
 						<p className="next-muted">正在翻阅书架…</p>
+					) : loadedFilter !== archiveFilter ? (
+						<button
+							type="button"
+							className="next-btn"
+							onClick={() => void loadShelf()}
+						>
+							重新加载书架
+						</button>
 					) : sortedStories.length === 0 ? (
 						<p className="next-muted">
 							{archiveFilter === "archived"
 								? "当前没有已归档的故事。"
-								: "书架还没有故事，可以从上方本地预览开一局，拖拽导入角色卡，或一键体验示例故事。"}
+								: "还没有故事。导入一张角色卡，或点「新建故事」选择开场。"}
 						</p>
 					) : (
 						<div className="next-shelf-grid">

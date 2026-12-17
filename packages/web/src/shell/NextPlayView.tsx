@@ -29,6 +29,7 @@ import {
 	useStoryFloorRenders,
 	useVisualStageRuntime,
 } from "./NextPlayStageExtras";
+import "./reading.css";
 import { NextPlayTopbar } from "./NextPlayTopbar";
 import { NextStreamingSection } from "./NextStreamingSection";
 import { useNextShell, useShellSnapshot } from "./next-context";
@@ -368,7 +369,11 @@ export function NextPlayView({
 						active={active}
 					/>
 
-					<main className="next-prose-stage" data-stage={shell.stageMode}>
+					<main
+						ref={session.stageRef}
+						className="next-prose-stage"
+						data-stage={shell.stageMode}
+					>
 						<NextCompanionStageSlot
 							open={cockpit.companionOpen && visualStage.hasVisualStage}
 							visualStageEnabled={visualStageEnabled}
@@ -489,6 +494,7 @@ export function NextPlayView({
 					) : null}
 
 					<NextPlayComposer
+						key={storyId}
 						storyId={storyId}
 						cardId={session.cardId}
 						active={active}
@@ -509,7 +515,6 @@ export function NextPlayView({
 						onStop={session.handleStop}
 						onPush={handlePush}
 						onChangeMode={handleChangeMode}
-						onOpenWorkbench={toggleWorkbench}
 						onOpenAssistant={openAssistant}
 					/>
 				</div>

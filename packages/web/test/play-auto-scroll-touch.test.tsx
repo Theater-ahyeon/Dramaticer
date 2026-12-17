@@ -1,6 +1,7 @@
 import { act, fireEvent, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "../src/api";
+import { createAutoScrollTracker } from "../src/lib/play-auto-scroll";
 import type { PlayTurnStreaming } from "../src/lib/streaming-store";
 import { usePlaySession } from "../src/shell/usePlaySession";
 
@@ -48,6 +49,44 @@ function installScrollMetrics() {
 }
 
 describe("移动端流式输出贴底锁", () => {
+	it("流式增高时按键或拖动滚动条向上阅读也能解除跟随", () => {
+		const tracker = createAutoScrollTracker();
+		tracker.onScroll({
+			scrollHeight: 3000,
+			scrollY: 2400,
+			viewportHeight: 600,
+		});
+		expect(
+			tracker.onScroll({
+				scrollHeight: 3150,
+				scrollY: 1900,
+				viewportHeight: 600,
+			}),
+		).toEqual({ pinned: false, showJumpBottom: true });
+	});
+
+	it("沙箱替换长开场时浏览器自动调整滚动锚点，用户未上滑则保持跟随", () => {
+		const tracker = createAutoScrollTracker();
+		for (const [scrollY, scrollHeight] of [
+			[22134, 22978],
+			[152, 996],
+			[1324, 2883],
+			[1269, 2827],
+		] as const) {
+			expect(
+				tracker.onScroll({ scrollY, scrollHeight, viewportHeight: 844 }).pinned,
+			).toBe(true);
+		}
+		tracker.onWheel(-50);
+		expect(
+			tracker.onScroll({
+				scrollY: 1100,
+				scrollHeight: 3100,
+				viewportHeight: 844,
+			}).pinned,
+		).toBe(false);
+	});
+
 	afterEach(() => {
 		vi.restoreAllMocks();
 	});

@@ -2,7 +2,15 @@ import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { expect, test } from "@playwright/test";
 import { NEXT_TESTIDS } from "../src/shell/testids";
-import { DB_PATH, login, pathNodeCount } from "./helpers";
+import {
+	DB_PATH,
+	clickTopbarMoreAction,
+	login,
+	openLastFloorMore,
+	openStoryCardManagement,
+	openTopbarMore,
+	pathNodeCount,
+} from "./helpers";
 
 test.describe("Wave 1 产品化全链路验收（M1–M4）", () => {
 	test("W1-M1/M2/M3: 顶栏胶囊、快捷指令、助手抽屉、5签工作台、Cordis三层诊断热切换、可写台账锁+HUD+Codex悬浮卡+Prompt检视补注", async ({
@@ -73,7 +81,11 @@ test.describe("Wave 1 产品化全链路验收（M1–M4）", () => {
 		await page.getByTestId(NEXT_TESTIDS.stagePanelHudToggle).click();
 
 		// 3. W1-M1 顶栏聚合胶囊（模型 / 采样 / 人设切换并持久化）
-		await page.getByTestId(NEXT_TESTIDS.topbarCapsuleBtn).click();
+		const capsuleBtn = page.getByTestId(NEXT_TESTIDS.topbarCapsuleBtn);
+		await expect(capsuleBtn).toBeVisible();
+		await expect(capsuleBtn).toContainText("模型与预设");
+		await expect(capsuleBtn).toHaveAttribute("title", /温度 .*人设/);
+		await capsuleBtn.click();
 		const capsulePopover = page.getByTestId(NEXT_TESTIDS.topbarCapsulePopover);
 		await expect(capsulePopover).toBeVisible();
 		await page
@@ -120,7 +132,7 @@ test.describe("Wave 1 产品化全链路验收（M1–M4）", () => {
 		await expect(assistantDialog).toBeHidden();
 
 		// 6. W1-M3 Ace 2：开启实体下划线后悬停触发 Codex 认知悬浮卡（档案、关系网、秘密、错误认知）
-		await page.getByTestId(NEXT_TESTIDS.typographyBtn).click();
+		await clickTopbarMoreAction(page, NEXT_TESTIDS.typographyBtn);
 		await expect(
 			page.getByTestId(NEXT_TESTIDS.typographyPopover),
 		).toBeVisible();
@@ -150,9 +162,10 @@ test.describe("Wave 1 产品化全链路验收（M1–M4）", () => {
 		await expect(quickCard).toHaveCount(0);
 
 		// 7. W1-M3 Ace 3a：顶栏缓存微徽标直达工作台「检视器」+ 5 签严格巡检
-		const cacheSlot = page.getByTestId(NEXT_TESTIDS.topbarCacheSlot);
+		const moreForCache = await openTopbarMore(page);
+		const cacheSlot = moreForCache.getByTestId(NEXT_TESTIDS.topbarCacheSlot);
 		await expect(cacheSlot).toContainText("缓存");
-		await page.getByTestId(NEXT_TESTIDS.topbarCacheOpenBtn).click();
+		await clickTopbarMoreAction(page, NEXT_TESTIDS.topbarCacheOpenBtn);
 
 		const workbench = page.getByTestId(NEXT_TESTIDS.workbench);
 		await expect(workbench).toBeVisible();
@@ -370,6 +383,7 @@ test.describe("Wave 1 产品化全链路验收（M1–M4）", () => {
 		expect(staleRetractRes.status()).toBe(409);
 
 		// UI 点击「撤回本楼」
+		await openLastFloorMore(page);
 		await page.getByTestId(NEXT_TESTIDS.floorRetractBtn).click();
 		await expect
 			.poll(() => pathNodeCount(page, storyId), { timeout: 15_000 })
@@ -392,6 +406,7 @@ test.describe("Wave 1 产品化全链路验收（M1–M4）", () => {
 		// 2. 归档并彻底物理删除该故事，并验证 I4 单楼 DELETE 保护依然有效
 		await page.getByTestId(NEXT_TESTIDS.navShelf).click();
 		await expect(page.getByTestId(NEXT_TESTIDS.shelfView)).toBeVisible();
+		await openStoryCardManagement(page, storyId);
 		await page
 			.getByTestId(`${NEXT_TESTIDS.shelfStoryArchiveBtnPrefix}${storyId}`)
 			.click();

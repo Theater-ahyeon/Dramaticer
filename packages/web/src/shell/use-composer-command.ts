@@ -26,6 +26,7 @@ interface ComposerCommandOptions {
 		readonly attachments: ComposerCommandOptions["attachments"];
 	}) => void;
 	readonly onQueue: (payload: {
+		readonly attachments: ComposerCommandOptions["attachments"];
 		readonly id: string;
 		readonly text: string;
 		readonly sendKind: ComposerSendKind;
@@ -57,6 +58,7 @@ export function useComposerCommand(options: ComposerCommandOptions) {
 					sendOrQueueText: (body) => {
 						if (options.generating) {
 							options.onQueue({
+								attachments: options.attachments,
 								id: `q-${Date.now()}`,
 								text: body,
 								sendKind: options.sendKind,
@@ -117,6 +119,7 @@ export function useComposerCommand(options: ComposerCommandOptions) {
 			if (pendingRef.current || (await routeCommand(text))) return;
 			if (options.generating) {
 				options.onQueue({
+					attachments: options.attachments,
 					id: `q-${Date.now()}`,
 					text,
 					sendKind: options.sendKind,

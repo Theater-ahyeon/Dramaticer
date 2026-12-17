@@ -1,9 +1,11 @@
 import {
+	registerConditionalLoreRule,
 	registerExternalBlockAliases,
 	registerLedgerPathGuideSnippet,
 	unregisterExternalBlockAliases,
 	unregisterLedgerPathGuideSnippet,
 } from "@dramaticer/core";
+import { isLegacyCardClue } from "./import-audit.js";
 
 export const ST_BLOCK_ALIAS_SOURCE_ID = "compat.st-blocks";
 export const ST_MVU_PATH_GUIDE_SNIPPET_ID = "compat.st-mvu";
@@ -37,6 +39,7 @@ export function registerStCompatBlockAliases(): () => void {
 	return registerExternalBlockAliases({
 		sourceId: ST_BLOCK_ALIAS_SOURCE_ID,
 		aliases: ST_EXTERNAL_BLOCK_ALIASES,
+		stripUnclosedAliases: ["UpdateVariable", "JSONPatch"],
 		placeholderAliases: ST_PLACEHOLDER_BLOCK_ALIASES,
 		matchers: [(tagName) => ST_PLANNING_TAG_RE.test(tagName)],
 	});
@@ -50,11 +53,14 @@ export function registerStCompatLedgerPathGuide(): () => void {
 	});
 }
 
-/** 一次性幂等挂接 ST 兼容块别名与 `mvu.*` 路径指南片段，返回注销函数。 */
+let disposeClueRule: (() => void) | undefined;
+
 export function registerStCompatCoreHooks(): () => void {
+	disposeClueRule = registerConditionalLoreRule(isLegacyCardClue);
 	const disposeAliases = registerStCompatBlockAliases();
 	const disposeGuide = registerStCompatLedgerPathGuide();
 	return () => {
+		disposeClueRule?.();
 		disposeAliases();
 		disposeGuide();
 	};
@@ -62,6 +68,7 @@ export function registerStCompatCoreHooks(): () => void {
 
 /** 注销由 st-compat 挂接的核心块别名与路径指南片段。 */
 export function unregisterStCompatCoreHooks(): void {
+	disposeClueRule?.();
 	unregisterExternalBlockAliases(ST_BLOCK_ALIAS_SOURCE_ID);
 	unregisterLedgerPathGuideSnippet(ST_MVU_PATH_GUIDE_SNIPPET_ID);
 }

@@ -100,9 +100,10 @@ export async function generateOpeningCandidates(
 		{
 			messages: [
 				{ role: "system", content: systemPrompt(count) },
-				{ role: "user", content: buildOpeningUserContent(input) },
+				{ role: "user", content: buildOpeningUserContent(input, count) },
 			],
 			model: options.model,
+			responseFormat: "json_object",
 			temperature: 0.9,
 			signal: options.signal,
 		},

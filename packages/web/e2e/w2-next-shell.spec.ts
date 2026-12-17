@@ -1,6 +1,13 @@
 import { expect, test } from "@playwright/test";
 import { NEXT_TESTIDS } from "../src/shell/testids";
-import { expectNoHorizontalOverflow, login } from "./helpers";
+import {
+	clickTopbarMoreAction,
+	expectNoHorizontalOverflow,
+	login,
+	openNewStoryPreview,
+	openStoryCardManagement,
+	openTopbarMore,
+} from "./helpers";
 
 declare global {
 	interface Window {
@@ -8,6 +15,23 @@ declare global {
 		__dramaticerClsSources?: string[];
 		__resetDramaticerCls?: () => void;
 	}
+}
+
+type Box = {
+	readonly x: number;
+	readonly y: number;
+	readonly width: number;
+	readonly height: number;
+};
+
+function expectBoxStable(before: Box | null, after: Box | null): void {
+	expect(before).not.toBeNull();
+	expect(after).not.toBeNull();
+	if (!before || !after) return;
+	expect(Math.abs(after.x - before.x)).toBeLessThanOrEqual(1);
+	expect(Math.abs(after.y - before.y)).toBeLessThanOrEqual(1);
+	expect(Math.abs(after.width - before.width)).toBeLessThanOrEqual(1);
+	expect(Math.abs(after.height - before.height)).toBeLessThanOrEqual(1);
 }
 
 test.describe("W3-A 默认新壳端到端闭环与性能门禁", () => {
@@ -95,9 +119,12 @@ test.describe("W3-A 默认新壳端到端闭环与性能门禁", () => {
 		await expect(page.getByTestId(NEXT_TESTIDS.shellRoot)).toBeVisible();
 		await expect(page.getByTestId(NEXT_TESTIDS.navBar)).toBeVisible();
 		await expect(page.getByTestId(NEXT_TESTIDS.shelfView)).toBeVisible();
-		await expect(
-			page.getByTestId(NEXT_TESTIDS.onboardingPreviewCard),
-		).toBeVisible();
+		const initialPreviewCard = page.getByTestId(
+			NEXT_TESTIDS.onboardingPreviewCard,
+		);
+		await expect(initialPreviewCard).toBeVisible();
+		await expect(initialPreviewCard).not.toHaveAttribute("open", "");
+		await openNewStoryPreview(page);
 		await expect(
 			page.getByTestId(NEXT_TESTIDS.onboardingFloorZero),
 		).toContainText("第 0 楼");
@@ -124,21 +151,77 @@ test.describe("W3-A 默认新壳端到端闭环与性能门禁", () => {
 		expect(initialFloorCount).toBeGreaterThan(0);
 		expect(treeRequestsBeforeInspect).toBe(0);
 
+		const moreButton = page.getByTestId(NEXT_TESTIDS.topbarMoreBtn);
+		await expect(moreButton).toBeVisible();
+		await expect(moreButton).toHaveText("更多 ▾");
 		if (isMobileProject) {
 			const topbarButtons = page
 				.getByTestId(NEXT_TESTIDS.playTopbar)
 				.locator("button:visible");
 			expect(await topbarButtons.count()).toBeLessThanOrEqual(4);
 			await expectNoHorizontalOverflow(page);
-
-			await page.getByTestId(NEXT_TESTIDS.topbarMoreBtn).click();
-			const morePopover = page.getByTestId(NEXT_TESTIDS.topbarMorePopover);
-			await expect(morePopover).toBeVisible();
-			await expect(morePopover).toHaveAttribute("data-overlay-open", "1");
-			await expectNoHorizontalOverflow(page);
-			await page.keyboard.press("Escape");
-			await expect(morePopover).toHaveCount(0);
+		} else {
+			const capsule = page.getByTestId(NEXT_TESTIDS.topbarCapsuleBtn);
+			await expect(capsule).toContainText("模型与预设");
+			await expect(capsule).toHaveAttribute("title", /温度 .*人设/);
+			await expect(
+				page.getByTestId(NEXT_TESTIDS.topbarAssistantBtn),
+			).toBeVisible();
 		}
+
+		const topbar = page.getByTestId(NEXT_TESTIDS.playTopbar);
+		const firstFloor = floorsLocator.first();
+		const topbarBeforeMore = await topbar.boundingBox();
+		const firstFloorBeforeMore = await firstFloor.boundingBox();
+		const morePopover = await openTopbarMore(page);
+		await expect(morePopover).toHaveAttribute("data-overlay-open", "1");
+		await expect(
+			morePopover.getByTestId(NEXT_TESTIDS.stageToggleBook),
+		).toHaveText("书卷");
+		await expect(
+			morePopover.getByTestId(NEXT_TESTIDS.stageToggleTheater),
+		).toHaveText("剧场排版");
+		await expect(
+			morePopover.getByTestId(NEXT_TESTIDS.stageToggleZen),
+		).toHaveText("专注阅读");
+		await expect(
+			morePopover.getByTestId(NEXT_TESTIDS.typographyBtn),
+		).toBeVisible();
+		if (isMobileProject) {
+			await expect(
+				morePopover.getByTestId(NEXT_TESTIDS.topbarCapsuleBtn),
+			).toContainText("模型与预设");
+			await expect(
+				morePopover.getByTestId(NEXT_TESTIDS.topbarAssistantBtn),
+			).toBeVisible();
+		} else {
+			await expect(
+				morePopover.getByTestId(NEXT_TESTIDS.topbarCapsuleBtn),
+			).toHaveCount(0);
+			await expect(
+				morePopover.getByTestId(NEXT_TESTIDS.topbarAssistantBtn),
+			).toHaveCount(0);
+		}
+		expectBoxStable(topbarBeforeMore, await topbar.boundingBox());
+		expectBoxStable(firstFloorBeforeMore, await firstFloor.boundingBox());
+		await expectNoHorizontalOverflow(page);
+
+		await morePopover.getByTestId(NEXT_TESTIDS.typographyBtn).click();
+		await expect(page.getByTestId(NEXT_TESTIDS.topbarMorePopover)).toHaveCount(
+			0,
+		);
+		await expect(
+			page.getByTestId(NEXT_TESTIDS.typographyPopover),
+		).toBeVisible();
+		await page.keyboard.press("Escape");
+		await expect(page.getByTestId(NEXT_TESTIDS.typographyPopover)).toHaveCount(
+			0,
+		);
+		await openTopbarMore(page);
+		await page.keyboard.press("Escape");
+		await expect(page.getByTestId(NEXT_TESTIDS.topbarMorePopover)).toHaveCount(
+			0,
+		);
 
 		// 3. 发送一轮实时对话：断言单轮 HTTP ≤ 3、/tree 请求 = 0、CLS = 0
 		// 首屏舞台 HUD 可能晚于楼层首帧挂载；等它完成首次渲染并消费完首屏布局位移，再清零测量窗口。
@@ -146,9 +229,18 @@ test.describe("W3-A 默认新壳端到端闭环与性能门禁", () => {
 		await page.waitForTimeout(100);
 		await page.evaluate(() => window.__resetDramaticerCls?.());
 		trackTurnWindow = true;
-		await page
-			.getByTestId(NEXT_TESTIDS.composerTextarea)
-			.fill("我推开茶馆木门，询问青铜徽记的下落。");
+		const composer = page.getByTestId(NEXT_TESTIDS.composerTextarea);
+		if (isMobileProject) {
+			await expect(composer).not.toHaveAttribute("title", /Enter/);
+		} else {
+			await expect(composer).toHaveAttribute(
+				"title",
+				"Enter 发送，Shift+Enter 换行",
+			);
+		}
+		await expect(composer).toHaveAttribute("placeholder", /行动或对白…/);
+		await expect(composer).not.toHaveAttribute("placeholder", /Enter|发送/);
+		await composer.fill("我推开茶馆木门，询问青铜徽记的下落。");
 		await page.getByTestId(NEXT_TESTIDS.composerSendBtn).click();
 
 		await expect(floorsLocator).toHaveCount(initialFloorCount + 2, {
@@ -186,11 +278,7 @@ test.describe("W3-A 默认新壳端到端闭环与性能门禁", () => {
 		);
 
 		// 5. 统一工作台（桌面右栏 / 手机底屉）5 签巡检
-		if (isMobileProject) {
-			await page.getByTestId(NEXT_TESTIDS.composerWorldBtn).click();
-		} else {
-			await page.getByTestId(NEXT_TESTIDS.workbenchToggleBtn).click();
-		}
+		await page.getByTestId(NEXT_TESTIDS.workbenchToggleBtn).click();
 		const workbench = page.getByTestId(NEXT_TESTIDS.workbench);
 		await expect(workbench).toBeVisible();
 		await expect(workbench).toHaveAttribute(
@@ -233,5 +321,133 @@ test.describe("W3-A 默认新壳端到端闭环与性能门禁", () => {
 
 		expect(consoleErrors).toEqual([]);
 		expect(pageErrors).toEqual([]);
+	});
+
+	test("顶栏更多与书架新建故事 details 默认收起，展开不挤占顶栏与书架", async ({
+		page,
+	}, testInfo) => {
+		const isMobileProject = testInfo.project.name === "mobile";
+		await login(page);
+		await page.goto("/");
+		await expect(page.getByTestId(NEXT_TESTIDS.shelfView)).toBeVisible();
+
+		const initialDetails = page.getByTestId(NEXT_TESTIDS.onboardingPreviewCard);
+		await expect(initialDetails).toBeVisible();
+		await expect(initialDetails).not.toHaveAttribute("open", "");
+		await openNewStoryPreview(page);
+		await expect(
+			page.getByTestId(NEXT_TESTIDS.onboardingFloorZero),
+		).toBeVisible();
+		await expect(
+			page.getByTestId(NEXT_TESTIDS.shelfWorldsmithLink),
+		).toBeVisible();
+		await expect(page.getByTestId(NEXT_TESTIDS.shelfDropzone)).toBeVisible();
+		await expect(page.getByTestId(NEXT_TESTIDS.shelfDemoBtn)).toBeVisible();
+
+		await page.getByTestId(NEXT_TESTIDS.shelfDemoBtn).click();
+		await page.waitForURL(/\/stories\/([^/]+)\/play/);
+		const storyId = /\/stories\/([^/]+)\/play/.exec(page.url())?.[1] ?? "";
+		expect(storyId).not.toBe("");
+		await expect(page.getByTestId(NEXT_TESTIDS.playView)).toBeVisible();
+
+		const topbar = page.getByTestId(NEXT_TESTIDS.playTopbar);
+		const firstFloor = page
+			.locator(`[data-testid^="${NEXT_TESTIDS.floorItemPrefix}"]`)
+			.first();
+		await expect(firstFloor).toBeVisible();
+		const topbarBefore = await topbar.boundingBox();
+		const floorBefore = await firstFloor.boundingBox();
+		const more = await openTopbarMore(page);
+		await expect(more.getByTestId(NEXT_TESTIDS.stageToggleBook)).toBeVisible();
+		await expect(
+			more.getByTestId(NEXT_TESTIDS.stageToggleTheater),
+		).toBeVisible();
+		await expect(more.getByTestId(NEXT_TESTIDS.stageToggleZen)).toHaveText(
+			"专注阅读",
+		);
+		await expect(more.getByTestId(NEXT_TESTIDS.typographyBtn)).toBeVisible();
+		if (isMobileProject) {
+			await expect(
+				more.getByTestId(NEXT_TESTIDS.topbarCapsuleBtn),
+			).toContainText("模型与预设");
+			await expect(
+				more.getByTestId(NEXT_TESTIDS.topbarAssistantBtn),
+			).toBeVisible();
+		} else {
+			await expect(
+				page.getByTestId(NEXT_TESTIDS.topbarCapsuleBtn),
+			).toBeVisible();
+			await expect(
+				page.getByTestId(NEXT_TESTIDS.topbarAssistantBtn),
+			).toBeVisible();
+			await expect(more.getByTestId(NEXT_TESTIDS.topbarCapsuleBtn)).toHaveCount(
+				0,
+			);
+		}
+		expectBoxStable(topbarBefore, await topbar.boundingBox());
+		expectBoxStable(floorBefore, await firstFloor.boundingBox());
+		await clickTopbarMoreAction(page, NEXT_TESTIDS.stageToggleBook);
+		await expect(page.getByTestId(NEXT_TESTIDS.topbarMorePopover)).toHaveCount(
+			0,
+		);
+
+		await page.getByTestId(NEXT_TESTIDS.navShelf).click();
+		await expect(page.getByTestId(NEXT_TESTIDS.shelfView)).toBeVisible();
+		const populatedDetails = page.getByTestId(
+			NEXT_TESTIDS.onboardingPreviewCard,
+		);
+		await expect(populatedDetails).not.toHaveAttribute("open", "");
+
+		const shelfList = page.locator('[aria-label="故事书架列表"]');
+		const firstCard = page.getByTestId(
+			`${NEXT_TESTIDS.shelfStoryCardPrefix}${storyId}`,
+		);
+		await expect(firstCard).toBeVisible();
+		const shelfBefore = await shelfList.boundingBox();
+		const cardBefore = await firstCard.boundingBox();
+		await openNewStoryPreview(page);
+		await expect(
+			page.getByTestId(NEXT_TESTIDS.shelfNewStoryTitle),
+		).toBeVisible();
+		await expect(
+			page.getByTestId(NEXT_TESTIDS.onboardingFloorZero),
+		).toBeVisible();
+		expectBoxStable(shelfBefore, await shelfList.boundingBox());
+		expectBoxStable(cardBefore, await firstCard.boundingBox());
+
+		await expect(
+			page.getByTestId(NEXT_TESTIDS.shelfWorldsmithLink),
+		).toBeVisible();
+		await expect(page.getByTestId(NEXT_TESTIDS.shelfDropzone)).toBeVisible();
+		await expect(page.getByTestId(NEXT_TESTIDS.shelfDemoBtn)).toBeVisible();
+		await populatedDetails.locator(":scope > summary").click();
+		await expect(populatedDetails).not.toHaveAttribute("open", "");
+
+		const renameButtonId = `${NEXT_TESTIDS.shelfStoryRenameBtnPrefix}${storyId}`;
+		const manageDetails = firstCard.locator("details", {
+			has: page.getByTestId(renameButtonId),
+		});
+		await expect(manageDetails).toHaveCount(1);
+		await expect(manageDetails).not.toHaveAttribute("open", "");
+		await expect(manageDetails.locator(":scope > summary")).toHaveText("管理");
+		await expect(
+			firstCard.getByTestId(`${NEXT_TESTIDS.shelfStoryOpenPrefix}${storyId}`),
+		).toBeVisible();
+		await expect(
+			firstCard.getByTestId(`${NEXT_TESTIDS.shelfStoryPinBtnPrefix}${storyId}`),
+		).toBeVisible();
+		await expect(
+			firstCard.getByTestId(
+				`${NEXT_TESTIDS.shelfStoryExportBtnPrefix}${storyId}`,
+			),
+		).toBeVisible();
+		await openStoryCardManagement(page, storyId);
+		await expect(
+			page.getByTestId(`${NEXT_TESTIDS.shelfStoryRenameBtnPrefix}${storyId}`),
+		).toBeVisible();
+		await expect(
+			page.getByTestId(`${NEXT_TESTIDS.shelfStoryArchiveBtnPrefix}${storyId}`),
+		).toBeVisible();
+		await expectNoHorizontalOverflow(page);
 	});
 });

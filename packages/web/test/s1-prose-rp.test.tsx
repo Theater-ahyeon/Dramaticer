@@ -530,7 +530,6 @@ describe("Stage 1 · Stream B: 标准富文本、千楼虚拟滚动、高频 RP 
 							onStop={noop}
 							onPush={noop}
 							onChangeMode={noop}
-							onOpenWorkbench={noop}
 							impersonateFetch={fetchMock}
 						/>
 					</ToastProvider>,
@@ -669,7 +668,6 @@ describe("Stage 1 · Stream B: 标准富文本、千楼虚拟滚动、高频 RP 
 							onStop={noop}
 							onPush={noop}
 							onChangeMode={noop}
-							onOpenWorkbench={noop}
 						/>
 					</ToastProvider>,
 				);
@@ -730,7 +728,6 @@ describe("Stage 1 · Stream B: 标准富文本、千楼虚拟滚动、高频 RP 
 							onStop={noop}
 							onPush={noop}
 							onChangeMode={noop}
-							onOpenWorkbench={noop}
 						/>
 					</ToastProvider>,
 				);
@@ -773,7 +770,6 @@ describe("Stage 1 · Stream B: 标准富文本、千楼虚拟滚动、高频 RP 
 							onStop={noop}
 							onPush={noop}
 							onChangeMode={noop}
-							onOpenWorkbench={noop}
 						/>
 					</ToastProvider>,
 				);

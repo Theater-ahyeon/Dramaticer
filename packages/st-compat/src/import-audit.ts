@@ -1,4 +1,4 @@
-import type { NewImportAuditEntry } from "@dramaticer/core";
+import type { ImportAuditEntry, NewImportAuditEntry } from "@dramaticer/core";
 import type { StWorldInfo } from "./world-info.js";
 import { classifyWorldbookEntry } from "./worldbook-classify.js";
 
@@ -7,6 +7,24 @@ export interface WorldbookAuditOptions {
 	readonly source?: string;
 	/** 世界书名称；没有时用 `StWorldInfo.name`，再没有时用 `world`。 */
 	readonly worldName?: string;
+}
+
+function isKeywordClue(title: string, rules: readonly string[]): boolean {
+	return (
+		rules.includes("structure:keyed") ||
+		rules.includes("structure:keyword-trigger") ||
+		(rules.includes("content:name-list") && !/名册|名单|名录|清单/.test(title))
+	);
+}
+
+export function isLegacyCardClue(record: ImportAuditEntry): boolean {
+	const rules = record.matches[0]?.rules;
+	return (
+		record.source.startsWith("character-book:") &&
+		record.matches.length === 1 &&
+		rules?.length === 1 &&
+		isKeywordClue(record.title, rules)
+	);
 }
 
 /**
@@ -28,9 +46,7 @@ export function buildWorldbookAuditEntries(
 			!entry.constant &&
 			entry.keys.some((key) => key.trim().length > 0) &&
 			(classified.primaryKind === "unknown" ||
-				rules.includes("structure:keyed") ||
-				(rules.includes("content:name-list") &&
-					!/名册|名单|名录|清单/.test(classified.title)));
+				isKeywordClue(classified.title, rules));
 		return {
 			source: `${sourcePrefix}:${worldName}:${classified.sourceKey}`,
 			title: classified.title,

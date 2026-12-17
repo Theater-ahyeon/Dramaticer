@@ -5,6 +5,7 @@ import {
 	type LlmResult,
 	type LlmStreamingClient,
 	SETTLE_JOB_KIND,
+	StoryPluginAssembler,
 	type StoryStore,
 	assertChatProfile,
 	createDefaultContextTemplate,
@@ -16,6 +17,7 @@ import {
 	createStaticSlotProvider,
 	isChatProfile,
 	runChatTurn,
+	updateStoryPluginScope,
 } from "../src/index.js";
 import { openTempStore } from "./temp-store.js";
 
@@ -98,6 +100,82 @@ async function naiveInputs(store: StoryStore, storyId: string) {
 }
 
 describe("对话档位", () => {
+	it.each([true, false])(
+		"酒馆全兼容的写作请求只带本故事卡变量（有变量 %s）",
+		async (withCardState) => {
+			const { store } = openTempStore();
+			for (const storyId of ["s1", "s2"]) {
+				seedStory(store, storyId);
+				const nodeId = `${storyId}-greeting`;
+				store.appendStateDiffs([
+					{
+						storyId,
+						nodeId,
+						path: ["time", "current"],
+						op: "set",
+						value: "原生场景-霜降夜",
+						source: "model",
+					},
+					{
+						storyId,
+						nodeId,
+						path: ["线索", "印记"],
+						op: "set",
+						value: "原生线索-旧石印",
+						source: "model",
+					},
+				]);
+				if (storyId === "s2" || withCardState) {
+					store.appendStateDiffs([
+						{
+							storyId,
+							nodeId,
+							path: ["mvu", "回澜邮局", "书签"],
+							op: "set",
+							value: storyId === "s1" ? "听潮钟" : "验水印",
+							source: "settler",
+						},
+					]);
+				}
+				updateStoryPluginScope(store, storyId, {
+					profileId: "full-st-verbatim",
+				});
+			}
+			const scope = await new StoryPluginAssembler().assemble({
+				store,
+				storyId: "s1",
+				characterPrompt: "你是邮局掌柜。",
+			});
+			try {
+				expect(scope.isPluginEnabled("native.memory-scene")).toBe(false);
+				const fake = createFakeClient("风停了。");
+				await runChatTurn({
+					store,
+					client: fake.client,
+					storyId: "s1",
+					userText: "我推开门。",
+					template: createDefaultContextTemplate({
+						structuredOutput: "text-tags",
+					}),
+					providers: scope.providers,
+					budgetTokens: 4000,
+					structuredOutput: "text-tags",
+				});
+				expect(fake.requests).toHaveLength(1);
+				const text = fake.requests[0]?.messages
+					.map((m) => m.content)
+					.join("\n");
+				expect(text).toContain("我推开门。");
+				if (withCardState) expect(text).toContain("听潮钟");
+				else expect(text).not.toContain("卡的变量");
+				expect(text).not.toContain("验水印");
+				expect(text).not.toMatch(/原生场景-霜降夜|原生线索-旧石印/);
+			} finally {
+				await scope.dispose();
+			}
+		},
+	);
+
 	it("只接受 native 与 naive，默认档位是 native", () => {
 		expect(isChatProfile("native")).toBe(true);
 		expect(isChatProfile("naive")).toBe(true);

@@ -10,7 +10,13 @@ import {
 	type StoryStagePanelsResponse,
 	type WorldCodexView,
 } from "@dramaticer/protocol";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+	within,
+} from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError, api } from "../src/api";
@@ -689,7 +695,12 @@ describe("W1-M3 三大原生王牌（可写台账锁 + HUD / Codex 认知悬浮�
 				?.match(/<button\b/g) ?? []
 		).length;
 		expect(mobileButtonCount).toBeLessThanOrEqual(4);
-		expect(mobileTopbarHtml).toContain("缓存 80% · 4k/5k");
+		expect(mobileTopbarHtml).toContain(
+			`data-testid="${NEXT_TESTIDS.topbarMoreBtn}"`,
+		);
+		expect(mobileTopbarHtml).not.toContain(
+			`data-testid="${NEXT_TESTIDS.topbarCacheSlot}"`,
+		);
 
 		const desktopTopbarHtml = renderToStaticMarkup(
 			<OverlayStackProvider>
@@ -713,8 +724,52 @@ describe("W1-M3 三大原生王牌（可写台账锁 + HUD / Codex 认知悬浮�
 				/>
 			</OverlayStackProvider>,
 		);
-		expect(desktopTopbarHtml).toContain("缓存 80% · 4k/5k");
-		expect(desktopTopbarHtml).toContain("看原文");
+		expect(desktopTopbarHtml).toContain(
+			`data-testid="${NEXT_TESTIDS.topbarMoreBtn}"`,
+		);
+		expect(desktopTopbarHtml).not.toContain(
+			`data-testid="${NEXT_TESTIDS.topbarCacheSlot}"`,
+		);
+
+		for (const isMobile of [false, true]) {
+			const topbarView = render(
+				<ToastProvider>
+					<OverlayStackProvider active>
+						<NextPlayTopbar
+							storyId="s-1"
+							title="雾港"
+							canonInfo={null}
+							stageMode="book"
+							zenMode={false}
+							undoCount={0}
+							alertMessage={null}
+							isMobile={isMobile}
+							active
+							cacheStats={stats}
+							onToggleBranch={() => {}}
+							onSetStageMode={() => {}}
+							onToggleZen={() => {}}
+							onToggleTypo={() => {}}
+							onUndo={() => {}}
+							onToggleWorkbench={() => {}}
+							onOpenInspector={openInspectorSpy}
+						/>
+					</OverlayStackProvider>
+				</ToastProvider>,
+			);
+			fireEvent.click(screen.getByTestId(NEXT_TESTIDS.topbarMoreBtn));
+			const more = screen.getByTestId(NEXT_TESTIDS.topbarMorePopover);
+			expect(
+				within(more).getByTestId(NEXT_TESTIDS.topbarCacheSlot).textContent,
+			).toContain("缓存 80% · 4k/5k");
+			fireEvent.click(
+				within(more).getByTestId(NEXT_TESTIDS.topbarCacheOpenBtn),
+			);
+			expect(screen.queryByTestId(NEXT_TESTIDS.topbarMorePopover)).toBeNull();
+			topbarView.unmount();
+		}
+		expect(openInspectorSpy).toHaveBeenCalledTimes(2);
+		openInspectorSpy.mockClear();
 
 		vi.spyOn(api, "getNodeContextDetail").mockResolvedValue(
 			SAMPLE_CONTEXT_DETAIL,

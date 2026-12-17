@@ -324,7 +324,7 @@ describe("场记对照批次", () => {
 		expect(new Set(targets).size).toBe(2);
 	});
 
-	it("单条引文对不上只拒绝该条，并留下拒绝原因", async () => {
+	it("知情引文缺少得知经过时只拒绝该条，并留下拒绝原因", async () => {
 		const dir = tempDir();
 		const sourceDb = join(dir, "source.db");
 		const story: SeededStory = { story: "s1", first: "s0a2", second: "s0a4" };
@@ -365,11 +365,11 @@ describe("场记对照批次", () => {
 						sourceQuote: "把书合上",
 					},
 					{
-						path: SECOND_PATH,
+						path: ["knowledge", "老师", "信的内容"],
 						op: "set",
-						value: "傍晚",
+						value: { factId: "旧信", text: "信里写着凛的秘密" },
 						confidence: 0.8,
-						sourceQuote: "她走出教学楼",
+						sourceQuote: "老师读完了信",
 					},
 				],
 				present: ["凛"],
@@ -395,7 +395,9 @@ describe("场记对照批次", () => {
 		expect(result.agreement.pathUnion).toBe(2);
 		const floor = result.perFloor[0];
 		expect(floor?.quotes.rejected).toBe(1);
-		expect(floor?.mergedRepairs.length).toBeGreaterThanOrEqual(1);
+		expect(floor?.mergedRepairs).toEqual([
+			expect.stringContaining("让未知情者知道了秘密"),
+		]);
 		const report = formatSceneLogCompareBatchReport(result);
 		expect(report).toContain("## 拒绝原因");
 		expect(report).toContain(story.first);

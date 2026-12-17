@@ -2,7 +2,12 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Page, expect, test } from "@playwright/test";
 import { NEXT_TESTIDS } from "../src/lib/testids";
-import { expectNoHorizontalOverflow, login, pathNodeCount } from "./helpers";
+import {
+	expectNoHorizontalOverflow,
+	login,
+	openTopbarMore,
+	pathNodeCount,
+} from "./helpers";
 import { openWorkbenchTab } from "./workbench-helpers";
 
 const CARD_PATH = join(
@@ -423,12 +428,19 @@ test("回澜邮局第二版：书架导入、预设应用、原卡权限与常�
 
 	// 2. 通过顶栏运行配置应用预设。
 	if (isMobile) {
-		await page.getByTestId(NEXT_TESTIDS.topbarMoreBtn).click();
-		const more = page.getByTestId(NEXT_TESTIDS.topbarMorePopover);
-		await expect(more).toBeVisible();
-		await more.getByTestId(NEXT_TESTIDS.topbarCapsuleBtn).click();
+		const more = await openTopbarMore(page);
+		const capsuleBtn = more.getByTestId(NEXT_TESTIDS.topbarCapsuleBtn);
+		await expect(capsuleBtn).toContainText("模型与预设");
+		await expect(capsuleBtn).toHaveAttribute("title", /温度 .*人设/);
+		await capsuleBtn.click();
+		await expect(page.getByTestId(NEXT_TESTIDS.topbarMorePopover)).toHaveCount(
+			0,
+		);
 	} else {
-		await page.getByTestId(NEXT_TESTIDS.topbarCapsuleBtn).click();
+		const capsuleBtn = page.getByTestId(NEXT_TESTIDS.topbarCapsuleBtn);
+		await expect(capsuleBtn).toContainText("模型与预设");
+		await expect(capsuleBtn).toHaveAttribute("title", /温度 .*人设/);
+		await capsuleBtn.click();
 	}
 	await expect(
 		page.getByTestId(NEXT_TESTIDS.topbarCapsulePopover),

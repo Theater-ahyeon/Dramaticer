@@ -1,7 +1,11 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 import { NEXT_TESTIDS } from "../src/lib/testids";
-import { expectNoHorizontalOverflow, login } from "./helpers";
+import {
+	expectNoHorizontalOverflow,
+	login,
+	openNewStoryPreview,
+} from "./helpers";
 import { createWorldsmithDiagProbe } from "./worldsmith-diag";
 
 let diagDump: ((testName: string) => Promise<string | null>) | null = null;
@@ -281,6 +285,7 @@ test("创世工坊入口可达，返回书架后仍能看到已生成的故事",
 	await expect(page.getByTestId(NEXT_TESTIDS.worldsmithView)).toBeVisible();
 	await page.getByRole("link", { name: "返回书架" }).click();
 	await expect(page.getByTestId(NEXT_TESTIDS.shelfView)).toBeVisible();
+	await openNewStoryPreview(page);
 	await expect(page.getByTestId(NEXT_TESTIDS.shelfNewStoryTitle)).toBeVisible();
 	await expectNoHorizontalOverflow(page);
 });

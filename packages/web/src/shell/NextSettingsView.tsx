@@ -223,16 +223,18 @@ export function NextSettingsView() {
 				{channels === null ? (
 					<p className="next-muted">正在读取模型渠道配置…</p>
 				) : (
-					<NextSettingsChannelsSection
-						channels={channels}
-						onChannelsChange={setChannels}
-						onOpenWizard={() => setWizardOpen(true)}
-					/>
+					<>
+						<NextSettingsChannelsSection
+							channels={channels}
+							onChannelsChange={setChannels}
+							onOpenWizard={() => setWizardOpen(true)}
+						/>
+						<NextSettingsRerankerSection
+							channels={channels}
+							onChannelsChange={setChannels}
+						/>
+					</>
 				)}
-				<NextSettingsRerankerSection
-					channels={channels}
-					onChannelsChange={setChannels}
-				/>
 			</section>
 
 			{/* 第 2 组：创作资产库 */}

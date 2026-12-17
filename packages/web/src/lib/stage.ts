@@ -439,7 +439,7 @@ export interface ReadingPrefs {
 }
 
 export const DEFAULT_READING_PREFS: ReadingPrefs = {
-	font: "sans",
+	font: "serif",
 	size: "md",
 	leading: "normal",
 	width: "standard",
@@ -462,9 +462,12 @@ const READING_INDENTS: readonly ReadingIndent[] = ["none", "indent"];
 
 export function storedProseFont(): ProseFont {
 	try {
-		return localStorage.getItem(PROSE_FONT_KEY) === "serif" ? "serif" : "sans";
+		const saved = localStorage.getItem(PROSE_FONT_KEY);
+		return saved === "serif" || saved === "sans"
+			? saved
+			: DEFAULT_READING_PREFS.font;
 	} catch {
-		return "sans";
+		return DEFAULT_READING_PREFS.font;
 	}
 }
 

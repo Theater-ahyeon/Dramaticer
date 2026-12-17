@@ -45,6 +45,7 @@ export function createAutoScrollTracker(
 	let pinned = true;
 	let userUnpinned = false;
 	let lastScrollY = initialScrollY;
+	let lastScrollHeight: number | undefined;
 	let lastViewportHeight = initialViewportHeight;
 	let touchLastY: number | null = null;
 	let keyboardGraceUntil = 0;
@@ -138,12 +139,23 @@ export function createAutoScrollTracker(
 			);
 			const movedUp = metrics.scrollY < lastScrollY - 2;
 			const movedDown = metrics.scrollY > lastScrollY + 2;
+			const previousHeight = lastScrollHeight ?? metrics.scrollHeight;
+			lastScrollHeight = metrics.scrollHeight;
 			lastScrollY = metrics.scrollY;
 			if (metrics.viewportHeight > 0) {
 				lastViewportHeight = metrics.viewportHeight;
 			}
 
-			if (movedUp) {
+			// 沙箱收缩可使锚点上移，内容增高时的上移则来自键盘或滚动条。
+			if (
+				pinned &&
+				!userUnpinned &&
+				previousHeight !== metrics.scrollHeight &&
+				(!movedUp || metrics.scrollHeight < previousHeight)
+			) {
+				return { pinned: true, showJumpBottom: false };
+			}
+			if (movedUp && dist > REPIN_ABSOLUTE_BOTTOM_PX) {
 				pinned = false;
 				userUnpinned = true;
 			} else if (nowMs <= keyboardGraceUntil && pinned && !userUnpinned) {
@@ -177,6 +189,7 @@ export function createAutoScrollTracker(
 			pinned = true;
 			userUnpinned = false;
 			lastScrollY = scrollY;
+			lastScrollHeight = undefined;
 			if (viewportHeight > 0) {
 				lastViewportHeight = viewportHeight;
 			}

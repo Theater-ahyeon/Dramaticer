@@ -364,8 +364,7 @@ function isMvuJsonPatchArray(rawJson: string): boolean {
 function stripResidualMvuTags(text: string): string {
 	return transformOutsideRawHtmlBlocks(text, (chunk) =>
 		chunk
-			.replace(/<UpdateVariable>[\s\S]*?<\/UpdateVariable>/gi, "")
-			.replace(/<JSONPatch>[\s\S]*?<\/JSONPatch>/gi, "")
+			.replace(/<(UpdateVariable|JSONPatch)\s*>[\s\S]*?(?:<\/\1\s*>|$)/gi, "")
 			.replace(/<StatusPlaceHolderImpl\s*\/?>/gi, "")
 			.replace(
 				/```(?:json|jsonpatch)?[ \t]*\r?\n([\s\S]*?)\r?\n```/gi,

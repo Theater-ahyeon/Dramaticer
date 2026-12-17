@@ -44,8 +44,12 @@ test("故事页向上加载更早楼层，最早楼层可以看到", async ({ pa
 			.not.toBe("loading");
 	}
 
-	// 最终状态：按钮消失、最早一楼在页面上。
+	// 前插历史会保持阅读位置，虚拟窗口只挂载附近的楼层。先核对完整路径，再跳到首楼。
 	await expect(older).toHaveCount(0, { timeout: 20_000 });
+	await expect(
+		page.getByTestId(NEXT_TESTIDS.floorWindowViewport),
+	).toHaveAttribute("data-total-floors", "130");
+	await page.getByTestId(NEXT_TESTIDS.floorWindowJumpTop).click();
 	await expect(page.getByText("楼层-1-user").first()).toBeVisible({
 		timeout: 20_000,
 	});

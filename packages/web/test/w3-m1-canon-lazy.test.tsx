@@ -252,7 +252,6 @@ describe("W3-M1 按需原著同人引擎（零首屏开销、懒加载、切入�
 						onStop={noop}
 						onPush={noop}
 						onChangeMode={noop}
-						onOpenWorkbench={noop}
 					/>
 				</ToastProvider>,
 			);
@@ -769,7 +768,6 @@ describe("W3-M1 按需原著同人引擎（零首屏开销、懒加载、切入�
 						onStop={noop}
 						onPush={noop}
 						onChangeMode={noop}
-						onOpenWorkbench={noop}
 					/>
 				</ToastProvider>,
 			);

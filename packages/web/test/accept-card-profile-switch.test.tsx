@@ -50,7 +50,7 @@ const FULL_COMPAT = "st-full-compat" as const;
 const NATIVE = "next-gen-native" as const;
 const PROFILE_LABEL_FULL = /酒馆全兼容/;
 const PROFILE_LABEL_NATIVE = /^原生模式/;
-const HEAVY_CARD_ENTRY = "原卡交互面板";
+const HEAVY_CARD_ENTRY = "原卡面板";
 const HOST_IFRAME_TITLE = "故事级原卡交互沙箱";
 
 type ProfileKind = "native" | "full";

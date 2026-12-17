@@ -96,6 +96,50 @@ test.describe("设定签：本故事设定副本", () => {
 		await login(page);
 	});
 
+	test("从当前故事附加两份同编号设定，重复导入和刷新后各保留一条", async ({
+		page,
+	}) => {
+		const storyId = await createLoreStory(page, "附加设定");
+		await openLoreTab(page, storyId);
+		const input = page.getByTestId(NEXT_TESTIDS.wbLoreImportInput);
+		await expect(input).toBeAttached();
+		const files = ["钟楼", "渡口"].map((name) => ({
+			name: `${name}.json`,
+			mimeType: "application/json",
+			buffer: Buffer.from(
+				JSON.stringify({
+					entries: {
+						"1": {
+							uid: 1,
+							key: [name],
+							comment: name,
+							content: `${name}的石板上有一把钥匙。`,
+						},
+					},
+				}),
+			),
+		}));
+		for (const inserted of [2, 0]) {
+			const saved = page.waitForResponse(
+				(r) =>
+					r.url().endsWith(`/api/stories/${storyId}/import`) &&
+					r.request().method() === "POST",
+			);
+			await input.setInputFiles(files);
+			const res = await saved;
+			expect(res.ok()).toBe(true);
+			expect((await res.json()).imported.lore.inserted).toBe(inserted);
+			await expect(page.getByText("本故事设定（4）")).toBeVisible();
+		}
+		await page.reload();
+		await expect(page.getByText("本故事设定（4）")).toBeVisible();
+		const copy = await loreCopy(page, storyId);
+		expect(copy.entries.map((e) => e.name)).toEqual(
+			expect.arrayContaining(["钟楼", "渡口"]),
+		);
+		await expectNoHorizontalOverflow(page);
+	});
+
 	test("改设定只影响这个故事，常驻切换可保存并在刷新后保持", async ({
 		page,
 	}) => {

@@ -80,6 +80,7 @@ function candidatesJson(label: string): string {
 
 /** 按系统提示词区分开局包与开场候选，忽略其余请求；发请求前等待闸门。 */
 class OpeningClient implements LlmStreamingClient {
+	invalidBatch = false;
 	readonly requests: LlmRequest[] = [];
 	readonly #gate: Promise<void>;
 
@@ -93,6 +94,7 @@ class OpeningClient implements LlmStreamingClient {
 		const system = request.messages[0]?.content ?? "";
 		if (system.includes("开局导演")) return llmResult(OPENING_PACK);
 		if (system.includes("开场作者")) {
+			if (this.invalidBatch) return llmResult('{"candidates":[]}');
 			const label = `第${this.requests.length}批·`;
 			return llmResult(candidatesJson(label));
 		}
@@ -171,6 +173,7 @@ const cardData = {
 };
 
 interface TestServer {
+	readonly client: OpeningClient;
 	readonly running: RunningServer;
 	readonly gate: () => void;
 }
@@ -200,7 +203,7 @@ async function startTestServer(): Promise<TestServer> {
 	});
 	onTestFinished(() => running.close());
 	onTestFinished(() => paused.resolve());
-	return { running, gate: () => paused.resolve() };
+	return { running, client, gate: () => paused.resolve() };
 }
 
 function post(origin: string, path: string, body: unknown): Promise<Response> {
@@ -216,6 +219,38 @@ async function errorBody(response: Response): Promise<ApiErrorResponse> {
 }
 
 describe("开局任务入队", () => {
+	it("候选生成出错等待下次调度时，玩家可以手动重新生成", async () => {
+		const { running, client, gate } = await startTestServer();
+		client.invalidBatch = true;
+		const base = "/api/stories/retry";
+		const view = async (): Promise<StoryOpeningsView> =>
+			(
+				await fetch(new URL("/api/stories/retry/openings", running.origin))
+			).json();
+		await post(running.origin, "/api/stories", { id: "retry", title: "山门" });
+		await post(running.origin, `${base}/import`, {
+			card: { format: "json", data: JSON.stringify(cardData) },
+		});
+		expect((await view()).generating).toBe(true);
+		gate();
+		await vi.waitFor(() =>
+			expect(
+				running.store.listBackgroundJobs({
+					storyId: "retry",
+					kinds: [OPENING_CANDIDATES_JOB_KIND],
+				})[0]?.lastError,
+			).toContain("实际 0 条"),
+		);
+		expect(await view()).toMatchObject({ generating: false, candidates: [] });
+		client.invalidBatch = false;
+		expect(
+			(await post(running.origin, `${base}/openings/generate`, {})).status,
+		).toBe(202);
+		await vi.waitFor(async () =>
+			expect((await view()).candidates).toHaveLength(3),
+		);
+	});
+
 	it("导入卡后开场白成为开场楼层并入队两条任务；开玩之前可换开场白、选候选，开玩后生成接口返回 409", async () => {
 		const { running, gate } = await startTestServer();
 		const store = running.store;

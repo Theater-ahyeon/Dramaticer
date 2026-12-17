@@ -225,8 +225,9 @@ test.describe("剧情走向", () => {
 			data: { switches: { "native.plan-mode": true } },
 		});
 		expect(enabled.ok()).toBe(true);
+		await expect(page).toHaveURL(`/stories/${storyId}/lore`);
 		await page.reload();
-		await openWorkbenchTab(page, "lore");
+		await expect(lorePanel).toBeVisible();
 		const modesAgain = page.getByTestId(
 			`${NEXT_TESTIDS.workbenchPanelPrefix}lore`,
 		);

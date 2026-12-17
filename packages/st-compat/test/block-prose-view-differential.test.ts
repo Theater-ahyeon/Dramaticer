@@ -99,6 +99,26 @@ describe("W1-B 差分契约测试：ST 协议块别名注册与五消费方唯�
 		"她压低声音说道：“子夜敲钟之前，千万不要拆开它。”",
 	].join("\n");
 
+	it("输出被截断时，变量与补丁残片不进入显示、检索、记忆和导出", () => {
+		for (const tail of [
+			"<UpdateVariable><Analysis>内部推演",
+			"<JSONPatch>[{",
+			"<updatevariable>残片",
+		]) {
+			const raw = `灯还亮着。<StatusPlaceHolderImpl>雨停了。${tail}`;
+			for (const view of [
+				deriveDisplayProseView,
+				deriveGlobalSearchProseView,
+				readSceneLogFloorProse,
+				readSettlementFloorProse,
+				readCorrectionProseView,
+				deriveExportProseView,
+			]) {
+				expect(view(raw)).toBe("灯还亮着。雨停了。");
+			}
+		}
+	});
+
 	const EXPECTED_PROSE = [
 		"潮水拍打着木桩，林雪收拢黑伞，将火漆封口的信封递到你的掌心。",
 		"",

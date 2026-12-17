@@ -20,6 +20,7 @@ import {
 	createStandardChatSlots,
 	parseDramaticerCardExtension,
 } from "@dramaticer/core";
+import { archiveEmbeddedBook } from "../card-book.js";
 import type { StCharacterCard } from "../character-card.js";
 import { importDramaticerExtension } from "../dramaticer-extension.js";
 import {
@@ -158,6 +159,7 @@ export function importCardContent(
 	}
 	const extension = importDramaticerExtension(store, storyId, card);
 	archiveCardPromptFields(store, storyId, card);
+	archiveEmbeddedBook(store, storyId, card);
 	const cardExtension = parseDramaticerCardExtension(
 		card.extensions.dramaticer,
 	);

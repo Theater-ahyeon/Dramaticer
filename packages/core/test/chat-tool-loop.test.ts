@@ -24,6 +24,7 @@ const USAGE = {
 
 interface Round {
 	readonly text: string;
+	readonly truncated?: boolean;
 	readonly toolCalls?: readonly LlmToolCall[];
 }
 
@@ -32,8 +33,16 @@ function resultOf(round: Round): LlmResult {
 		text: round.text,
 		reasoning: "",
 		toolCalls: round.toolCalls ?? [],
-		finishReason: (round.toolCalls ?? []).length > 0 ? "tool_calls" : "stop",
-		stopReason: (round.toolCalls ?? []).length > 0 ? "toolUse" : "stop",
+		finishReason: round.truncated
+			? "length"
+			: (round.toolCalls ?? []).length > 0
+				? "tool_calls"
+				: "stop",
+		stopReason: round.truncated
+			? "length"
+			: (round.toolCalls ?? []).length > 0
+				? "toolUse"
+				: "stop",
 		model: "fake-model",
 		channel: "fake-channel",
 		usage: USAGE,
@@ -126,6 +135,45 @@ const template = () =>
 	createDefaultContextTemplate({ structuredOutput: "function-call" });
 
 describe("单轮执行器的读取工具循环", () => {
+	it.each([true, false])(
+		"工具返回后正文为空时保留玩家输入并报告失败（截断 %s）",
+		async (truncated) => {
+			const { store } = openTempStore();
+			seedStory(store);
+			const { client, requests } = createScriptedClient([
+				{
+					text: "",
+					toolCalls: [
+						{
+							id: "search",
+							name: "memory_search",
+							arguments: { query: "匕首" },
+						},
+					],
+				},
+				{ text: truncated ? "" : "  ", truncated },
+			]);
+			await expect(
+				runChatTurn({
+					store,
+					client,
+					storyId: "s1",
+					userText: "我看向井底。",
+					template: template(),
+					providers: providers(store),
+					budgetTokens: 4_000,
+					structuredOutput: "function-call",
+					model: "fake",
+				}),
+			).rejects.toThrow(truncated ? "输出上限" : "没有生成正文");
+			expect(requests).toHaveLength(2);
+			expect(store.getPathToHead("s1").map((n) => n.role)).toEqual([
+				"assistant",
+				"user",
+			]);
+		},
+	);
+
 	it("第一轮调用 memory_search，检索结果进入第二轮请求", async () => {
 		const { store } = openTempStore();
 		seedStory(store);

@@ -1,5 +1,11 @@
 import type { StoryMetaView, StoryView } from "@dramaticer/protocol";
-import { type FormEvent, useCallback, useEffect, useState } from "react";
+import {
+	type FormEvent,
+	useCallback,
+	useEffect,
+	useRef,
+	useState,
+} from "react";
 import { api } from "../api";
 import { useOverlay } from "../lib/overlay-stack";
 import {
@@ -13,6 +19,7 @@ import {
 	exportStoryWikiZipFile,
 } from "../lib/story-export";
 import { useToast } from "../lib/toast";
+import { ActionDisclosure } from "./ActionDisclosure";
 import { NEXT_TESTIDS } from "./testids";
 
 type ShelfExportKind =
@@ -129,6 +136,13 @@ export function NextShelfStoryCard({
 	const [editing, setEditing] = useState(false);
 	const [titleDraft, setTitleDraft] = useState(story.title);
 	const [busy, setBusy] = useState(false);
+	const mounted = useRef(false);
+	useEffect(() => {
+		mounted.current = true;
+		return () => {
+			mounted.current = false;
+		};
+	}, []);
 	const [exportMenuOpen, setExportMenuOpen] = useState(false);
 	const [confirmPurgeOpen, setConfirmPurgeOpen] = useState(false);
 
@@ -181,8 +195,23 @@ export function NextShelfStoryCard({
 	const handleTogglePin = () =>
 		void runAction(async () => {
 			const nextPinned = !story.pinned;
-			const meta = await api.updateStoryMeta(story.id, { pinned: nextPinned });
-			onMetaUpdated(story.id, meta);
+			const previous = {
+				storyId: story.id,
+				pinned: Boolean(story.pinned),
+				tags: story.tags ?? [],
+			};
+			onMetaUpdated(story.id, { ...previous, pinned: nextPinned });
+			try {
+				const meta = await api.updateStoryMeta(story.id, {
+					pinned: nextPinned,
+				});
+				if (!mounted.current) return;
+				onMetaUpdated(story.id, meta);
+			} catch (error) {
+				if (!mounted.current) return;
+				onMetaUpdated(story.id, previous);
+				throw error;
+			}
 			toast(
 				nextPinned
 					? `已置顶「${story.title}」`
@@ -194,7 +223,6 @@ export function NextShelfStoryCard({
 		void runAction(async () => {
 			await api.deleteStory(story.id);
 			onArchived(story.id);
-			toast(`已归档「${story.title}」`);
 		});
 
 	const handleRestore = () =>
@@ -319,7 +347,17 @@ export function NextShelfStoryCard({
 								alignItems: "flex-start",
 							}}
 						>
-							<strong className="next-story-card-title">{story.title}</strong>
+							{isArchived ? (
+								<strong className="next-story-card-title">{story.title}</strong>
+							) : (
+								<button
+									type="button"
+									className="next-story-card-title"
+									onClick={() => onOpen(story.id)}
+								>
+									{story.title}
+								</button>
+							)}
 							<div className="next-row" style={{ gap: "4px" }}>
 								{story.pinned ? (
 									<span className="next-badge next-badge-accent">置顶</span>
@@ -330,8 +368,9 @@ export function NextShelfStoryCard({
 					)}
 
 					<div className="next-muted">
-						{story.floors ?? 0} 楼 · {story.lines ?? 0} 条剧情线 ·{" "}
-						{story.openPromises ?? 0} 未收的线
+						{story.floors ?? 0} 楼
+						{story.lines ? ` · ${story.lines} 条剧情线` : null}
+						{story.openPromises ? ` · ${story.openPromises} 未收的线` : null}
 					</div>
 
 					{story.recap ? (
@@ -342,7 +381,7 @@ export function NextShelfStoryCard({
 				</div>
 			</div>
 
-			<div className="next-row" style={{ marginTop: "auto" }}>
+			<div className="next-row next-story-actions">
 				{isArchived ? (
 					<>
 						<button
@@ -376,15 +415,7 @@ export function NextShelfStoryCard({
 						>
 							继续
 						</button>
-						<button
-							type="button"
-							className="next-btn"
-							disabled={busy}
-							data-testid={`${NEXT_TESTIDS.shelfStoryRenameBtnPrefix}${story.id}`}
-							onClick={() => setEditing(true)}
-						>
-							重命名
-						</button>
+
 						<button
 							type="button"
 							className="next-btn"
@@ -431,15 +462,26 @@ export function NextShelfStoryCard({
 								</div>
 							) : null}
 						</div>
-						<button
-							type="button"
-							className="next-btn next-btn-ghost"
-							disabled={busy}
-							data-testid={`${NEXT_TESTIDS.shelfStoryArchiveBtnPrefix}${story.id}`}
-							onClick={() => void handleArchive()}
-						>
-							归档
-						</button>
+						<ActionDisclosure label="管理">
+							<button
+								type="button"
+								className="next-btn"
+								disabled={busy}
+								data-testid={`${NEXT_TESTIDS.shelfStoryRenameBtnPrefix}${story.id}`}
+								onClick={() => setEditing(true)}
+							>
+								重命名
+							</button>
+							<button
+								type="button"
+								className="next-btn next-btn-ghost"
+								disabled={busy}
+								data-testid={`${NEXT_TESTIDS.shelfStoryArchiveBtnPrefix}${story.id}`}
+								onClick={() => void handleArchive()}
+							>
+								归档
+							</button>
+						</ActionDisclosure>
 					</>
 				)}
 			</div>

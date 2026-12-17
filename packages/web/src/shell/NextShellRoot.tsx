@@ -284,13 +284,17 @@ function NextShellFrame({ active = true }: { readonly active?: boolean }) {
 						aria-label="主导航"
 						data-testid={NEXT_TESTIDS.navBar}
 					>
-						<div className="next-nav-brand">Dramaticer</div>
+						<div className="next-nav-brand">
+							<NavGlyph name="story" />
+							<span>Dramaticer</span>
+						</div>
 						<Link
 							to="/"
 							className="next-nav-item"
 							aria-current={isShelf ? "page" : undefined}
 							data-testid={NEXT_TESTIDS.navShelf}
 						>
+							<NavGlyph name="shelf" />
 							<span>书架</span>
 						</Link>
 						<Link
@@ -299,6 +303,7 @@ function NextShellFrame({ active = true }: { readonly active?: boolean }) {
 							aria-current={isStory ? "page" : undefined}
 							data-testid={NEXT_TESTIDS.navStory}
 						>
+							<NavGlyph name="story" />
 							<span>故事</span>
 						</Link>
 						<Link
@@ -307,6 +312,7 @@ function NextShellFrame({ active = true }: { readonly active?: boolean }) {
 							aria-current={isAssets ? "page" : undefined}
 							data-testid={NEXT_TESTIDS.navAssets}
 						>
+							<NavGlyph name="assets" />
 							<span>资产库</span>
 						</Link>
 						<Link
@@ -315,6 +321,7 @@ function NextShellFrame({ active = true }: { readonly active?: boolean }) {
 							aria-current={isSettings ? "page" : undefined}
 							data-testid={NEXT_TESTIDS.navSettings}
 						>
+							<NavGlyph name="settings" />
 							<span>设置</span>
 						</Link>
 						<div className="next-nav-footer">
@@ -447,5 +454,30 @@ export function NextShellRoot() {
 				<NextShellFrame active={active} />
 			</NextShellProvider>
 		</ToastProvider>
+	);
+}
+
+const NAV_PATHS = {
+	shelf: "M4 4v16M9 4v16M14 5l6 14",
+	story: "M12 6C9 4 6 4 2 4v15c4 0 7 0 10 2 3-2 6-2 10-2V4c-4 0-7 0-10 2v15",
+	assets: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
+	settings:
+		"M3 7h3m4 0h11M3 17h11m4 0h3M6 7a2 2 0 1 0 4 0 2 2 0 1 0-4 0m8 10a2 2 0 1 0 4 0 2 2 0 1 0-4 0",
+};
+function NavGlyph({ name }: { readonly name: keyof typeof NAV_PATHS }) {
+	return (
+		<svg
+			aria-hidden="true"
+			width="20"
+			height="20"
+			viewBox="0 0 24 24"
+			stroke="currentColor"
+			strokeWidth="1.65"
+			fill="none"
+			strokeLinecap="round"
+			strokeLinejoin="round"
+		>
+			<path d={NAV_PATHS[name]} />
+		</svg>
 	);
 }

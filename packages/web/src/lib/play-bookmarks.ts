@@ -14,8 +14,8 @@ export interface FloorBookmark {
 const BOOKMARK_PREFIX = "dramaticer.bookmarks.";
 const MAX_BOOKMARKS_PER_STORY = 100;
 
-const META_BLOCK_RE =
-	/<(UpdateVariable|JSONPatch|analysis|progress|tucao|advice|thinking|think|reasoning|thought|bbs_end|current_event|status_block|options|选择|[\w-]*planning[\w~-]*)[^>]*>[\s\S]*?<\/\1>|<StatusPlaceHolderImpl\s*\/?>/gi;
+export const META_BLOCK_RE =
+	/<(UpdateVariable|JSONPatch)\s*>[\s\S]*?(?:<\/\1\s*>|$)|<(analysis|progress|tucao|advice|thinking|think|reasoning|thought|bbs_end|current_event|status_block|options|选择|[\w-]*planning[\w~-]*)[^>]*>[\s\S]*?<\/\2>|<StatusPlaceHolderImpl\s*\/?>/gi;
 const LONE_META_TAG_RE =
 	/^\s*<\/?(?:UpdateVariable|JSONPatch|analysis|progress|tucao|advice|thinking|think|reasoning|thought|bbs_end|current_event|status_block|StatusPlaceHolderImpl|options|选择|[\w-]*planning[\w~-]*)\s*\/?>\s*$/gim;
 
@@ -27,7 +27,7 @@ export function extractCleanProse(raw: string): string {
 		.replace(/\r\n/g, "\n")
 		.replace(/\n{3,}/g, "\n\n")
 		.trim();
-	return cleaned.length > 0 ? cleaned : raw.trim();
+	return cleaned;
 }
 
 export function buildBookmarkExcerpt(raw: string, maxLen = 72): string {

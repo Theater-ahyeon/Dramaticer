@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
 	type CardAfterImportOutcome,
 	type CardContentCodec,
@@ -47,6 +48,7 @@ import {
 	writeWritingEntries,
 	writingPresetSourceDigest,
 } from "@dramaticer/core";
+import { archiveEmbeddedBook } from "../card-book.js";
 import { exportStoryCharacterCard } from "../card-export.js";
 import {
 	type StCharacterCard,
@@ -216,6 +218,27 @@ export function readArchivedWorldBooks(
 	return worlds;
 }
 
+/** 文本导入没有文件名。旧库首本匿名书的来源是 world，按内容复用它，后续书独立编号。 */
+function resolveAttachedBooks(
+	store: StoryStore,
+	storyId: string,
+	handles: readonly ParsedWorldHandle[],
+): StWorldInfo[] {
+	if (!handles.length) return [];
+	const legacy = readArchivedWorldBooks(store, storyId).find(
+		(book) => book.name === null,
+	);
+	const legacyJson = legacy && JSON.stringify(legacy.raw);
+	return handles.map((handle) => {
+		const book = requireParsedWorld(handle);
+		if (book.name !== null) return book;
+		const json = JSON.stringify(book.raw);
+		if (json === legacyJson) return book;
+		const digest = createHash("sha256").update(json).digest("hex");
+		return { ...book, name: `world-${digest}` };
+	});
+}
+
 function archiveCardWorldBooks(
 	store: StoryStore,
 	storyId: string,
@@ -233,11 +256,9 @@ function archiveCardWorldBooks(
 
 	const existing = readArchivedWorldBooks(store, storyId);
 	const byName = new Map<string, StWorldInfo>();
-	for (const book of existing) {
-		byName.set(book.name ?? `world-${byName.size}`, book);
-	}
-	for (const book of incoming) {
-		byName.set(book.name ?? `world-${byName.size}`, book);
+	for (const book of [...existing, ...incoming]) {
+		const key = book.name ?? JSON.stringify(book.raw);
+		byName.set(key, book);
 	}
 	store.setStoryValue(
 		storyId,
@@ -445,6 +466,7 @@ export function createStCardContentCodec(): CardContentCodec<StoryStore> {
 					entitiesMode: "classified",
 				});
 				archiveCardWorldBooks(store, storyId, card, []);
+				archiveEmbeddedBook(store, storyId, card);
 				migrateLoreEntriesToNative(store, storyId);
 			}
 		},
@@ -455,7 +477,7 @@ export function createStCardContentCodec(): CardContentCodec<StoryStore> {
 			input: CardContentImportInput,
 		): CardContentImportResult {
 			assertGlobalImporterEnabled(store);
-			const worlds = (input.worlds ?? []).map(requireParsedWorld);
+			const worlds = resolveAttachedBooks(store, storyId, input.worlds ?? []);
 			if (input.card === undefined) {
 				if (worlds.length === 0) {
 					throw new Error("需要提供角色卡或至少一本世界书");

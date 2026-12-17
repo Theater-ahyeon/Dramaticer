@@ -1,6 +1,11 @@
 import { type Page, expect, test } from "@playwright/test";
 import { NEXT_TESTIDS } from "../src/lib/testids";
-import { expectNoHorizontalOverflow, login } from "./helpers";
+import {
+	clickTopbarMoreAction,
+	expectNoHorizontalOverflow,
+	login,
+	openTopbarMore,
+} from "./helpers";
 
 async function createDemoStory(page: Page): Promise<string> {
 	const res = await page.request.post("/api/stories/demo", { data: {} });
@@ -16,18 +21,9 @@ async function cleanupStory(page: Page, storyId: string | null): Promise<void> {
 	await page.request.delete(`/api/stories/${storyId}`).catch(() => {});
 }
 
-/** 排版按钮在桌面顶栏直出、手机端收在「更多」菜单里；两处都先确保菜单已开。 */
+/** 排版按钮统一收在顶栏「更多 ▾」菜单里。 */
 async function openTypographyPopover(page: Page): Promise<void> {
-	const typo = page.getByTestId(NEXT_TESTIDS.typographyBtn);
-	if (!(await typo.isVisible())) {
-		// 手机端顶栏放不下时收进「更多」弹层；弹层里的按钮才可点。
-		await page.getByTestId(NEXT_TESTIDS.topbarMoreBtn).click();
-		await expect(
-			page.getByTestId(NEXT_TESTIDS.topbarMorePopover),
-		).toBeVisible();
-	}
-	await expect(typo).toBeVisible();
-	await typo.click();
+	await clickTopbarMoreAction(page, NEXT_TESTIDS.typographyBtn);
 	await expect(page.getByTestId(NEXT_TESTIDS.typographyPopover)).toBeVisible();
 }
 
@@ -269,21 +265,19 @@ test.describe("Wave B 直接操纵、导览与顶栏回归", () => {
 				await page.evaluate(() => document.documentElement.dataset.zen),
 			).toBeUndefined();
 
-			// 顶栏「禅模式」独立控制外壳容器的 data-zen。
+			// 顶栏「专注阅读」独立控制外壳容器的 data-zen。
 			const shell = page.getByTestId(NEXT_TESTIDS.shellRoot);
 			await expect(shell).not.toHaveAttribute("data-zen", "1");
-			// 禅模式按钮在桌面顶栏直出、手机端收在「更多」弹层里。
-			const zenBtn = page.getByTestId(NEXT_TESTIDS.stageToggleZen);
-			if (!(await zenBtn.isVisible())) {
-				await page.getByTestId(NEXT_TESTIDS.topbarMoreBtn).click();
-				await expect(
-					page.getByTestId(NEXT_TESTIDS.topbarMorePopover),
-				).toBeVisible();
-			}
-			await expect(zenBtn).toBeVisible();
+			// 专注阅读按钮在桌面和手机都收在「更多 ▾」菜单里。
+			const more = await openTopbarMore(page);
+			const zenBtn = more.getByTestId(NEXT_TESTIDS.stageToggleZen);
+			await expect(zenBtn).toHaveText("专注阅读");
 			await zenBtn.click();
+			await expect(
+				page.getByTestId(NEXT_TESTIDS.topbarMorePopover),
+			).toHaveCount(0);
 			await expect(shell).toHaveAttribute("data-zen", "1");
-			// 禅模式是会话内状态：刷新回默认（现行壳在禅模式下收起全部顶栏入口，
+			// 专注阅读是会话内状态：刷新回默认（现行壳在专注阅读模式下收起全部顶栏入口，
 			// 退出只能刷新页面，这一点记入缺口清单）。
 			await page.reload();
 			await expect(page.getByTestId(NEXT_TESTIDS.playView)).toBeVisible();

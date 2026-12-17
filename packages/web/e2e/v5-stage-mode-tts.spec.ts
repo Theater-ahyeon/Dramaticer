@@ -4,9 +4,11 @@ import { type Page, expect, test } from "@playwright/test";
 import { NEXT_TESTIDS } from "../src/lib/testids";
 import {
 	DB_PATH,
+	clickTopbarMoreAction,
 	createImportedStory,
 	expectNoHorizontalOverflow,
 	login,
+	openTopbarMore,
 } from "./helpers";
 
 function seedAssistantFloor(
@@ -55,7 +57,7 @@ async function enableVisualStage(page: Page, storyId: string): Promise<void> {
  * 舞台模式（`stage-mode-view`、`stage-compact-bar`、「收起舞台」）与逐段朗读
  * （`.tts-p-btn`、`tts-settings-section`、`.prose-tts-row`、`.sel-rewrite-pop`）
  * 在现行壳里都不存在：`packages/web/src` 搜不到这些类名与 testid。
- * 现行壳对应的是顶栏三档排版（书卷 / 剧场排版 / 禅模式，`next-stage-*`）
+ * 现行壳对应的是顶栏「更多 ▾」内三档排版（书卷 / 剧场排版 / 专注阅读，`next-stage-*`）
  * 与视觉工坊的「多角色配音」签（`visual-tts-*`），服务端 `/tts` 接口完整。
  * 因此这里按现行真实表面 + 接口层断言，UI 差异记入缺口清单。
  */
@@ -74,23 +76,27 @@ test.describe("排版模式与多角色配音", () => {
 		const stage = page.locator("main.next-prose-stage");
 		await expect(stage).toHaveAttribute("data-stage", "book");
 
-		const openMore = async () => {
-			const more = page.getByTestId(NEXT_TESTIDS.topbarMoreBtn);
-			if (await more.isVisible()) await more.click();
-		};
-		await openMore();
-		await page.getByTestId(NEXT_TESTIDS.stageToggleTheater).click();
+		const more = await openTopbarMore(page);
+		await expect(more.getByTestId(NEXT_TESTIDS.stageToggleBook)).toHaveText(
+			"书卷",
+		);
+		await expect(more.getByTestId(NEXT_TESTIDS.stageToggleTheater)).toHaveText(
+			"剧场排版",
+		);
+		await expect(more.getByTestId(NEXT_TESTIDS.stageToggleZen)).toHaveText(
+			"专注阅读",
+		);
+		await clickTopbarMoreAction(page, NEXT_TESTIDS.stageToggleTheater);
 		await expect(stage).toHaveAttribute("data-stage", "theater");
 
-		// 禅模式是独立开关（`zenMode`），不改 `stageMode`：断言按钮进入选中态。
-		await openMore();
-		await page.getByTestId(NEXT_TESTIDS.stageToggleZen).click();
-		await openMore();
+		// 专注阅读是独立开关（`zenMode`），不改 `stageMode`：断言按钮进入选中态。
+		await clickTopbarMoreAction(page, NEXT_TESTIDS.stageToggleZen);
+		await openTopbarMore(page);
 		await expect(page.getByTestId(NEXT_TESTIDS.stageToggleZen)).toHaveClass(
 			/next-btn-primary/,
 		);
 
-		// 禅模式收起顶栏「更多」，刷新回到默认书卷再断言。
+		// 专注阅读收起顶栏「更多」，刷新回到默认书卷再断言。
 		await page.reload();
 		await expect(page.locator("main.next-prose-stage")).toHaveAttribute(
 			"data-stage",

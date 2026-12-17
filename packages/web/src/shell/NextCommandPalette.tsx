@@ -128,8 +128,18 @@ export function NextCommandPalette() {
 					id: "wb-settings",
 					label: "工作台：设定与写作",
 					hint: "Alt+4",
-					keywords: "lore 设定 写作",
+					keywords: "lore 设定 写作 导入世界书 附加世界书 绑定预设",
 					run: () => openWb("lore"),
+				},
+				{
+					id: "story-prefs",
+					label: "调整故事设置",
+					hint: "上下文预算 · 工具上限",
+					keywords: "上下文预算 深度工具调用上限 字量 记不住 预算",
+					run: () => {
+						navigate(`/stories/${encodeURIComponent(storyId)}/prefs`);
+						close();
+					},
 				},
 				{
 					id: "wb-inspector",
@@ -141,7 +151,7 @@ export function NextCommandPalette() {
 				{
 					id: "open-assistant",
 					label: "打开写作助手",
-					hint: "Ctrl+Shift+A",
+					hint: "当前故事",
 					keywords: "assistant 助手",
 					run: () => {
 						playActionsRef.current.openAssistant?.();
@@ -320,7 +330,11 @@ export function NextCommandPalette() {
 					type="search"
 					aria-label="搜索命令"
 					className="next-input"
-					placeholder="输入命令或搜索（例如：写法：深度、检视器、书架）"
+					placeholder={
+						storyId
+							? "查找操作，如切换写法、上下文预算"
+							: "前往书架、资产库或设置"
+					}
 					value={query}
 					onChange={(event) => {
 						setQuery(event.target.value);
@@ -329,6 +343,9 @@ export function NextCommandPalette() {
 					onKeyDown={handleInputKeyDown}
 					data-testid={NEXT_TESTIDS.paletteInput}
 				/>
+				<div className="next-muted next-command-hint">
+					↑ ↓ 选择　Enter 执行　Esc 关闭
+				</div>
 				<div className="next-stack">
 					{filtered.map((item, index) => (
 						<button
@@ -354,6 +371,19 @@ export function NextCommandPalette() {
 						? "没有匹配的命令"
 						: `当前命令：${activeItem.label}，共 ${filtered.length} 项`}
 				</output>
+				{!activeItem && (
+					<button
+						className="next-btn"
+						type="button"
+						onClick={() => {
+							setQuery("");
+							setActiveIndex(0);
+							inputRef.current?.focus();
+						}}
+					>
+						清空搜索
+					</button>
+				)}
 			</dialog>
 		</div>
 	);

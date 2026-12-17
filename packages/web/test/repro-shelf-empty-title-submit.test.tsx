@@ -5,6 +5,7 @@ import {
 	render,
 	screen,
 	waitFor,
+	within,
 } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -68,7 +69,17 @@ describe("书架新建故事留空书名", () => {
 				</ToastProvider>
 			</MemoryRouter>,
 		);
-		await screen.findByTestId(NEXT_TESTIDS.shelfNewStoryTitle);
+		const previewDetails = await screen.findByTestId(
+			NEXT_TESTIDS.onboardingPreviewCard,
+		);
+		expect(previewDetails.tagName).toBe("DETAILS");
+		expect(previewDetails.hasAttribute("open")).toBe(false);
+		const summary = within(previewDetails).getByText("新建故事", {
+			exact: true,
+		});
+		expect(summary.tagName).toBe("SUMMARY");
+		fireEvent.click(summary);
+		expect(previewDetails.hasAttribute("open")).toBe(true);
 		fireEvent.click(
 			screen.getByTestId(
 				`${NEXT_TESTIDS.onboardingPresetPrefix}frontier-relay`,

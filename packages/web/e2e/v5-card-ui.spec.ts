@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { type Page, expect, test } from "@playwright/test";
 import { NEXT_TESTIDS } from "../src/lib/testids";
 import { login, pathNodeCount } from "./helpers";
+import { openWorkbenchTab } from "./workbench-helpers";
 
 const CARD = {
 	spec: "chara_card_v2",
@@ -160,13 +161,6 @@ async function rejectionKinds(page: Page, storyId: string): Promise<string[]> {
 	return body.rejections.map((item) => `${item.kind}:${item.target}`);
 }
 
-/** 打开工作台的检视器签：沙箱拒绝与运行记录都在这一签里。 */
-async function openInspectorTab(page: Page): Promise<void> {
-	const toggle = page.getByTestId(NEXT_TESTIDS.workbenchToggleBtn);
-	if (await toggle.isVisible()) await toggle.click();
-	await page.getByTestId(`${NEXT_TESTIDS.workbenchTabPrefix}inspector`).click();
-}
-
 test("沙箱楼层按钮能发消息；未声明调用与被拦的联网都进检视器；域名可逐个允许", async ({
 	page,
 }) => {
@@ -242,7 +236,7 @@ test("沙箱楼层按钮能发消息；未声明调用与被拦的联网都进�
 		.toBeGreaterThan(before + 1);
 
 	// 检视器签里可见桥拒绝与联网拦截记录。
-	await openInspectorTab(page);
+	await openWorkbenchTab(page, "inspector");
 	const rejections = page.getByTestId(NEXT_TESTIDS.wbSandboxRejections);
 	await expect(rejections).toBeVisible();
 	// 桥拒绝记 `bridge`，联网拦截记 `network`；理由文案由服务端给出。

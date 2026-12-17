@@ -230,14 +230,18 @@ export const NextTopbarCapsule = memo(function NextTopbarCapsule({
 					className={open ? "next-btn next-btn-primary" : "next-btn"}
 					aria-haspopup="dialog"
 					aria-expanded={open}
+					title={[
+						modelSummary,
+						`温度 ${formatTemp(settings?.temperature)}`,
+						personaSummary,
+					].join(" · ")}
 					data-testid={NEXT_TESTIDS.topbarCapsuleBtn}
 					onClick={() => {
 						if (!open) onBeforeOpen?.();
 						setOpenState(!open);
 					}}
 				>
-					{modelSummary} · 温度 {formatTemp(settings?.temperature)} ·{" "}
-					{personaSummary} ▾
+					模型与预设 ▾
 				</button>
 			) : null}
 

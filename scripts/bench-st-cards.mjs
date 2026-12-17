@@ -11,7 +11,6 @@ import {
 	deriveCanonicalProseView,
 } from "../packages/core/dist/index.js";
 import {
-	extractStHelperHtmlFragments,
 	importCardContent,
 	parseCharacterCardFile,
 	registerStCompatCoreHooks,
@@ -75,6 +74,17 @@ function classifyError(error) {
 	return "other_import_error";
 }
 
+// 保持原基准的开场 HTML 统计口径。只识别文本特征，不执行卡片脚本。
+function hasOpeningHtml(raw) {
+	const text = raw.trim();
+	if (/<!doctype|<html|<script|<style/i.test(text)) return true;
+	if (text.startsWith("<") && text.endsWith(">")) return true;
+	for (const match of text.matchAll(/```[ \t]*html[ \t]*\r?\n([\s\S]*?)```/gi)) {
+		if (match[1].trim()) return true;
+	}
+	return false;
+}
+
 async function main() {
 	const { dir, minPassRate } = parseCliArgs(process.argv.slice(2));
 	if (!existsSync(dir)) {
@@ -119,11 +129,7 @@ async function main() {
 			if (typeof prose !== "string") {
 				throw new Error("deriveCanonicalProseView failed");
 			}
-			const fragments = extractStHelperHtmlFragments(firstMes);
-			if (
-				fragments.length > 0 ||
-				/<!doctype|<html|<script|<style/i.test(firstMes)
-			) {
+			if (hasOpeningHtml(firstMes)) {
 				heavyCardCount += 1;
 			}
 			if (card.characterBook !== null) {

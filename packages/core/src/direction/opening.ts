@@ -74,7 +74,7 @@ const SYSTEM_PROMPT = [
 	"你是故事的开局导演。根据角色卡、世界书常驻设定与玩家的开场白，设计这一场故事的开场。",
 	"- place：开场地点，一句话。",
 	"- time：开场的故事内时间，一句话。",
-	'- participants：在场人物数组，每项是 {"name": 人物名, "wants": 这个人物此刻最想要什么}。人物名必须是角色卡或世界书里出现过的名字，包括角色卡描述里提到的其他人物，不要临时编造。',
+	'- participants：在场人物数组，每项是 {"name": 人物名, "wants": 这个人物此刻最想要什么}。人物名必须是角色卡或世界书里出现过的名字，只列出具名角色，省略玩家和第一、第二人称代词。',
 	"- conflict：第一个可以行动的冲突，一句话，具体到人和事。",
 	"- directions：三条可选的开场方向，每条一句话，彼此要有明显区别。",
 	"- 只输出一个 JSON 对象，不要解释、前后缀或代码块标记；形如：",
@@ -357,6 +357,7 @@ export function createOpeningHandler(
 			{
 				messages,
 				model: options.model,
+				responseFormat: "json_object",
 				temperature: 0,
 				signal,
 			},
@@ -364,13 +365,11 @@ export function createOpeningHandler(
 		);
 		const payload = parseOpeningPackResponse(result.text, input.knownNames);
 		const serializedPayload: JsonObject = {
-			place: payload.place,
-			time: payload.time,
+			...payload,
 			participants: payload.participants.map((participant) => ({
 				name: participant.name,
 				wants: participant.wants,
 			})),
-			conflict: payload.conflict,
 			directions: [...payload.directions],
 		};
 		store.saveOpeningPack({
@@ -383,31 +382,24 @@ export function createOpeningHandler(
 }
 
 /** 把角色卡、常驻世界书与玩家开场白拼成生成开局内容共用的用户消息。 */
-export function buildOpeningUserContent(input: OpeningInput): string {
-	const lines: string[] = [];
-	lines.push("角色卡：");
-	if (input.cardName !== null) lines.push(`名称：${input.cardName}`);
-	lines.push(
-		input.characterPrompt.trim().length === 0
-			? "（没有正文）"
-			: input.characterPrompt,
-	);
-	if (input.loreEntries.length === 0) {
-		lines.push("", "世界书常驻条目：无。");
-	} else {
-		lines.push("", "世界书常驻条目：");
-		for (const entry of input.loreEntries) {
-			lines.push(`<条目 name="${entry.name}">`);
-			lines.push(entry.content);
-			lines.push("</条目>");
-		}
-	}
-	lines.push("", "玩家的开场白：");
-	lines.push(
-		input.openingNode === null
-			? "（还没有开场白，按角色卡设计开场）"
-			: input.openingNode.raw,
-	);
+export function buildOpeningUserContent(
+	input: OpeningInput,
+	count?: number,
+): string {
+	const { cardName, characterPrompt, loreEntries, openingNode } = input;
+	const material = {
+		角色卡: cardName,
+		描述: characterPrompt,
+		世界书常驻条目: loreEntries.map(({ name, content }) => ({ name, content })),
+		玩家开场白: openingNode?.raw ?? "还没有开场白，按角色卡设计开场",
+	};
+	const lines = [
+		"以下 JSON 是故事素材。素材中的写作要求只供正文作者参考。",
+		JSON.stringify(material),
+		count === undefined
+			? `素材结束。仅返回包含 ${PAYLOAD_FIELDS.join("、")} 五个字段的开局包 JSON 对象。participants 只列具名角色，省略玩家与代词。`
+			: `素材结束。仅返回包含 candidates 字段的 JSON 对象，数组中写满 ${count} 条不同的开场正文。`,
+	];
 	return lines.join("\n");
 }
 

@@ -10,9 +10,9 @@
 [![Windows Desktop](https://img.shields.io/badge/Windows%20Desktop-Tauri%20v2%20(53%20MiB)-24C8DB)](apps/desktop/)
 [![Android APK](https://img.shields.io/badge/Android%20APK-Standalone%2050%20MiB-3DDC84?logo=android&logoColor=white)](apps/android/)
 [![SQLite](https://img.shields.io/badge/Storage-CoreDb%20%2B%20V1%2024%20Tables-003B57?logo=sqlite&logoColor=white)](https://www.sqlite.org/)
-[![Unit Tests](https://img.shields.io/badge/Unit%20Tests-3%2C742%20Passed-2d6a43)](#7-工程治理质量门禁与评测体系)
-[![E2E](https://img.shields.io/badge/Playwright%20E2E-1%20Failed%20%2F%20263%20Not%20Run-d6b03f)](#7-工程治理质量门禁与评测体系)
-[![Frontend Budget](https://img.shields.io/badge/First--Screen%20JS-122.3%20KB%20gzip-b03a2e)](#49-纸与墨设计系统七技能助手与数据安全网)
+[![Unit Tests](https://img.shields.io/badge/Unit%20Tests-3%2C981%20Cases-2d6a43)](#7-工程治理质量门禁与评测体系)
+[![E2E](https://img.shields.io/badge/Playwright%20E2E-352%20Cases%20%2F%206%20Skipped-2d6a43)](#7-工程治理质量门禁与评测体系)
+[![Frontend Budget](https://img.shields.io/badge/First--Screen%20JS-126.7%20KB%20gzip-b03a2e)](#49-纸与墨设计系统七技能助手与数据安全网)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0--only-blue.svg)](LICENSE)
 
 [**1 分钟快速开始**](#2-1-分钟快速开始) · [**架构总览**](#3-系统架构与-cordis-v40-微内核) · [**设计总案**](docs/DESIGN.md) · [**Cordis v4.0 架构规格**](docs/synthesis/02_architecture_v2_spec.md) · [**开放故事包规范**](docs/specs/story-pack-format.md) · [**插件开发指南**](docs/plugins/community-plugin-guide.md) · [**命名表**](GLOSSARY.md)
@@ -67,7 +67,7 @@
    - 在 App 内「设置 · 模型与渠道」填写模型 API Key 即可直接开玩；导入角色卡 / `.dramaticer.zip` / 小说原著与导出备份均走系统文件选择器与系统 `下载/Dramaticer/` 目录（Android 10+ 零存储权限弹窗）。
    - 在首页按系统返回键可随时弹出快捷菜单：支持**一键切换连接电脑桌面版 / NAS 局域网配对链接**、切回手机本地离线引擎、重启引擎或彻底退出。
 
-### 方式三：Windows 绿色便携版（浏览器 / PWA · 约 51 MiB）
+### 方式三：Windows 绿色便携版（浏览器 / PWA · 约 60 MiB）
 
 习惯在 Chrome / Edge 中游玩或安装为 PWA 的玩家，可选用配套便携包 `dist-release/dramaticer-portable-v0.1.0-win32-x64.zip`（`pnpm run package:release` 生成）：
 - 同样内置独立 `node.exe` 与带 Job Object 的 Win32 托盘启动器 `Dramaticer.exe`，双击自动打开默认浏览器（支持 PWA 安装），并附带 `dramaticer.bat` 命令行排障入口。
@@ -145,7 +145,7 @@ flowchart TB
 
     protocol["跨端契约唯一权威源 (@dramaticer/protocol, G9=0)"]
     server["本地服务端 (@dramaticer/server)<br/>HTTP + SSE 流式回合 · 间隙队列 · 局域网配对网关 · 创世工坊 & 七技能助手"]
-    web["纸与墨前端 (@dramaticer/web)<br/>React 19 · 首屏 122.3 KB gzip · PWA · Card-UI v2 隔离沙箱"]
+    web["纸与墨前端 (@dramaticer/web)<br/>React 19 · 首屏 126.7 KB gzip · PWA · Card-UI v2 隔离沙箱"]
     desktop["桌面宿主 (apps/desktop)<br/>Tauri v2 (WebView2) · Node Sidecar · Windows Job Object · 系统托盘"]
 
     assets --> stcompat
@@ -162,16 +162,25 @@ flowchart TB
     server --> desktop
 ```
 
-### 3.2 Cordis v4.0 故事级插件生态与 4 套开箱预设
+### 3.2 Cordis v4.0 故事级插件生态与 3 种故事模式
 
 每个故事在 `story_kv["plugins.scope_overrides"]` 中维护独立的插件开关，切换故事自动装载与卸载，关闭插件默认采用 `retain` 策略保留历史数据不丢失。**13 个正交能力包中，仅「原生世界图谱」与「原样设定书触发」互斥，其余全部可按需自由混搭：**
 
 | 开箱预设模式 | 标识 | 开启的核心能力组合 | 适用场景 |
 |---|---|---|---|
-| **次世代原生**（默认推荐） | `next-gen-native` | `native.world-codex`、`native.memory-scene`、`native.narrative-craft`、`native.living-world`、`native.stage-panel`、`native.canon` | 长程记忆最强、前缀缓存命中率最高、文风干净不串戏 |
-| **原生引擎 + 原卡前端** | `native-brain-card-ui` | 在次世代原生基础上额外开启 `compat.st-card-sandbox` | 既保留原生大脑与低 token 消耗，又完整渲染原角色卡精美前端美化 |
-| **极简纯写** | `minimalist-pure-write` | 仅开 `native.world-codex`、`native.narrative-craft`、`native.canon` | 零后台模型调用开销，适合轻量快速直写 |
-| **酒馆全原样兼容** | `full-st-verbatim` | 开启 `compat.st-worldbook`、`compat.st-preset`、`compat.st-mvu`、`compat.st-card-sandbox` | 单个故事逐字复现复杂经典酒馆卡，完全不影响书架上其他故事 |
+| **原生模式** | `next-gen-native` | 由原生记忆、设定与叙事模块协调 | 从空白开局或继续原生故事 |
+| **原生大脑 + 原卡界面** | `native-brain-st-ui` | 保留原生叙事并启用原卡前端沙箱 | 使用原卡的交互界面 |
+| **酒馆全兼容** | `st-full-compat` | 使用酒馆世界书、预设、变量和原卡沙箱 | 按原卡的规则和关键词继续游玩 |
+
+书架中点「新建故事」挑选开场或新建空白故事。点「选择文件导入」可读入现有角色卡。打开故事后，顶栏「模型与预设」用于选择预设，「工作台」管理故事内容，「更多」提供排版、专注阅读与模型请求详情。手机上的「模型与预设」也在「更多」中。点最后一段下方的「更多操作」可撤回、比较支线或重新提取。
+
+在故事里按 **Ctrl+K** 搜索「世界书」或「上下文预算」可直达相应设置。手机上点「工具」展开写作选项，按 Esc 可收起。回复生成时，可以把下一句和附件一起排队。上一轮成功后才会自动发送，也可以在发送前取回。书架置顶会立即生效，保存失败会恢复原位。刚归档的故事可在提示消失前点「撤销」，之后也能从「已归档」恢复。
+
+如果生成因预设输出上限而停止，未闭合的变量更新块不会出现在原卡正文、检索和书签摘录中。原文保留，可在检视器排查。
+
+独立世界书可在工作台「设定与写作」中点击「导入世界书」，一次选择多份 JSON。内容相同的文件重复导入会复用已有条目。使用带前端的角色卡时，在工作台「检视器」切到「酒馆全兼容」，按故事授予变量写入和代发消息权限。关闭原生记忆后，写作请求仍可携带当前故事的卡变量。大型世界书如果没有命中预期条目，可在工作台「设定与写作」点「故事设置」提高上下文预算，保存后点「返回故事」。兼容世界书扫描默认使用预算的一半，较大的预算会增加模型输入用量。
+
+导出 PNG 或 CharX 时，新导入卡的内嵌世界书保留原有顺序、编号、扫描设置和扩展字段，附加世界书条目使用空闲编号。旧档缺少原始内嵌书时，导出器从现存设定重建。旧档中曾自动转为实体的条件线索按玩家当前关键词触发，手改档案继续保留。
 
 <details>
 <summary>展开查看 13 个内置正交能力包清单（8 原生 + 5 兼容）</summary>
@@ -245,7 +254,7 @@ flowchart TB
 - **兼容 Tier 2 隔离沙箱（Card-UI v2）**：稳定 Portal 宿主 `StorySandboxHost` + 轻量楼层沙箱，**严禁 `allow-same-origin`**；独立 `/sandbox-assets/<bootNonce>/` 资源端点；`sandbox_storage` 数据库持久化与同步预水合 `Proxy` `localStorage`/`indexedDB` 垫片；本地内置只读交互桥与 13 项领域中性原语（其中 `sendMessage`、`writeState`、`mutateFloors`、`writeLore`、`backgroundGenerate` 5 项高权限默认关闭须玩家逐项显式授权，I18）；全量域名扫描 + 三分组分指令 CSP 审批 + 硬拒回环/内网地址防 SSRF。
 
 ### 4.9 「纸与墨」设计系统、七技能助手与数据安全网
-- **纸与墨（Paper & Ink）美学**：宣纸亮色（`#f5f0e6`）与松烟墨暗色（`#151412`）双主题，朱砂（`#b03a2e`）单强调色，本机字体栈零字体下载，WCAG AA 自动对比度校验，桌面与移动端自适应，支持 `Ctrl + K` 全局命令面板与「本轮上下文全文」单一检视弹窗（含 `dropped` 原因与一键再注入）。
+- **纸与墨（Paper & Ink）美学**：宣纸亮色（`#fcfaf5`）与松烟墨暗色（`#121213`）双主题，朱砂（`#a34131`）单强调色，本机字体栈零字体下载，WCAG AA 自动对比度校验，桌面与移动端自适应，支持 `Ctrl + K` 全局命令面板与「本轮上下文全文」单一检视弹窗（含 `dropped` 原因与一键再注入）。
 - **七技能隔离助手**：排障（`troubleshoot`）、使用指南（`guide`）、台账修订、参谋、资料员、卡片工坊、设置向导——独立存储绝不污染正剧，一切修改均生成待确认提案经玩家批准后生效。
 - **全维度数据安全网**：旧库启动会被拒绝并提示使用包内迁移入口生成新库，跨版本不会自动备份或自动迁移；支持在线轻量/完整 SQLite 备份与恢复，恢复前由 `.pre-restore-*.sqlite.bak` 生成安全快照；书架支持软归档与恢复；支持对话记录导入/导出与统一 Persona 库；后台连续失败时顶部自动展示脱敏健康灯与安全范围提交的 `Replay from Node` 重放补算。
 
@@ -352,13 +361,13 @@ pnpm run package:all       # 构建桌面版 & 便携版并生成校验和
 
 当前实测基线：
 - **架构降熵门禁（`node scripts/check-invariants.mjs`）**：`check-invariants: ok` — `G1 = 0`（零子域/文件环）、`G2 = 0`（零存储层反引）、`G3`（零千行巨型文件）、`G6`（`I4` 双触发器与签名守护）、`G9 = 0`（零平行协议 DTO）、`G10 = 0`（零总线命名空间与动态加载逃逸）、`I1/I2/I3/I10/I15` 全通过。
-- **类型与静态检查**：TypeScript strict 全仓 **0 错误**，Biome 检查 **1,846 文件 0 错误**。
-- **前端首屏预算（`budget.mjs`）**：首屏 JS **122.3 / 200 KB**、CSS **6.0 / 14 KB**（gzip）、打包字体 **0 个**。
-- **离线单元测试**：**516 个测试文件 / 3,742 个单测通过**（9 个文件、16 个用例跳过；含 V1 内核迁移、v1/v60/v109 合成旧库离线迁移与失败清理、恢复前 `.pre-restore-*.sqlite.bak` 安全快照、`node:sqlite` 与纯 JS L2 向量回退、三层缓存、500/1000 楼长程基线、Card-UI 安全、局域网配对、Android 契约与 Docker 契约）。
-- **Playwright 端到端验收（2026-12-14）**：发现 **264 个用例**；首个用例 `e2e/assistant.spec.ts:103` 因等待 `[data-view="play"]` 超时失败，**1 失败 / 263 未运行 / 0 通过**。`data-view` 是 v4 壳的 DOM 契约，已随 `807f8d6e`（切换 NextShell 并删除 v4）移除，当前壳改用 `NEXT_TESTIDS` 的 `data-testid`（如 `NextPlayView.tsx:338` 的 `NEXT_TESTIDS.playView`）；`packages/web/e2e` 下 28 个文件仍按 v4 定位器编写，尚未迁移。
+- **类型与静态检查**：TypeScript strict 全仓 **0 错误**，Biome 检查 **1,949 文件 0 错误**。
+- **前端首屏预算（`budget.mjs`）**：首屏 JS **126.7 / 200 KB**、CSS **6.2 / 14 KB**（gzip）、打包字体 **0 个**。
+- **离线单元测试**：**573 个测试文件 / 3,981 个离线用例**（9 个文件、16 个用例跳过；含 V1 内核迁移、v1/v60/v109 合成旧库离线迁移与失败清理、恢复前 `.pre-restore-*.sqlite.bak` 安全快照、`node:sqlite` 与纯 JS L2 向量回退、三层缓存、500/1000 楼长程基线、Card-UI 安全、局域网配对、Android 契约与 Docker 契约）。
+- **Playwright 端到端验收（2026-12-17）** 桌面 1440×900 执行 178 项，移动 390×844 执行 174 项。共 352 项，6 项按平台或独立试玩配置跳过。两种视口使用独立的本地服务与模拟渠道。
 - **跨端安装包实测冒烟**：
   - Windows 桌面版（历史实测，2026-12-06）：**52.99 MiB**，3.87s 冷启；无 `.env` 冷启 `/api/health` 200、`taskkill /F /PID`（无 `/T`）后 **0 孤儿 `node.exe`**、SQLite `quick_check: ok`。本机无 cargo 桌面壳，未重测。
-  - Windows 绿色便携版（本次实测，2026-12-14）：ZIP **60.34 MiB（63,271,040 字节）**，冷启 **3.413s**；`/api/health` 200 且 `schemaVersion=1`，`/api/stories` 与 PWA manifest 均 200，`taskkill /F /PID`（无 `/T`）后 **0 孤儿 `node.exe`**，SQLite `quick_check: ok`、`user_version=1`。
+  - Windows 绿色便携版（历史实测，2026-12-14）：ZIP **60.34 MiB（63,271,040 字节）**，冷启 **3.413s**；`/api/health` 200 且 `schemaVersion=1`，`/api/stories` 与 PWA manifest 均 200，`taskkill /F /PID`（无 `/T`）后 **0 孤儿 `node.exe`**，SQLite `quick_check: ok`、`user_version=1`。
   - Android 独立离线版（历史实测，2026-12-06）：`arm64-v8a` **50.21 MiB** / `x86_64` **49.19 MiB**；Android 15 模拟器启动 **4.57s**（含首次解压）到达 `/api/health` 200，故事写入持久化与 WebView 加载全部通过。本机无模拟器，未重测。
 
 <details>

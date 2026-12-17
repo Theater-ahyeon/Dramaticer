@@ -5,6 +5,7 @@ import {
 	render,
 	screen,
 	waitFor,
+	within,
 } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -24,6 +25,17 @@ function renderShelf() {
 			</ToastProvider>
 		</MemoryRouter>,
 	);
+}
+
+async function openNewStoryPreview() {
+	const details = await screen.findByTestId(NEXT_TESTIDS.onboardingPreviewCard);
+	expect(details.tagName).toBe("DETAILS");
+	expect(details.hasAttribute("open")).toBe(false);
+	const summary = within(details).getByText("新建故事", { exact: true });
+	expect(summary.tagName).toBe("SUMMARY");
+	fireEvent.click(summary);
+	expect(details.hasAttribute("open")).toBe(true);
+	return details;
 }
 
 function stubShelfApis(createStory = vi.fn()) {
@@ -76,7 +88,7 @@ describe("书架书名的预览与手填优先级", () => {
 	it("手填书名优先于预览书名，并显示在预览行和新建空白故事中", async () => {
 		const createStory = stubShelfApis();
 		renderShelf();
-		await screen.findByTestId(NEXT_TESTIDS.shelfNewStoryTitle);
+		await openNewStoryPreview();
 		fireEvent.click(
 			screen.getByTestId(
 				`${NEXT_TESTIDS.onboardingPresetPrefix}frontier-relay`,
@@ -98,7 +110,7 @@ describe("书架书名的预览与手填优先级", () => {
 	it("手填书名优先于预览书名，并作为预览开局的标题", async () => {
 		const createStory = stubShelfApis();
 		renderShelf();
-		await screen.findByTestId(NEXT_TESTIDS.shelfNewStoryTitle);
+		await openNewStoryPreview();
 		fireEvent.click(
 			screen.getByTestId(
 				`${NEXT_TESTIDS.onboardingPresetPrefix}frontier-relay`,
@@ -119,7 +131,7 @@ describe("书架书名的预览与手填优先级", () => {
 	it("仅空白的手填内容回退到当前预览书名", async () => {
 		const createStory = stubShelfApis();
 		renderShelf();
-		await screen.findByTestId(NEXT_TESTIDS.shelfNewStoryTitle);
+		await openNewStoryPreview();
 		fireEvent.click(
 			screen.getByTestId(
 				`${NEXT_TESTIDS.onboardingPresetPrefix}frontier-relay`,

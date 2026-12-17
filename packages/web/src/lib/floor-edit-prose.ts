@@ -1,7 +1,4 @@
-import { extractCleanProse } from "./play-bookmarks";
-
-const META_BLOCK_RE =
-	/<(UpdateVariable|JSONPatch|analysis|progress|tucao|advice|thinking|think|reasoning|thought|bbs_end|current_event|status_block|options|选择|[\w-]*planning[\w~-]*)[^>]*>[\s\S]*?<\/\1>|<StatusPlaceHolderImpl\s*\/?>/gi;
+import { META_BLOCK_RE, extractCleanProse } from "./play-bookmarks";
 
 export interface PreservedMetaSplit {
 	readonly leadingMeta: string;

@@ -90,29 +90,18 @@ function groupByOwner(
 	return groups;
 }
 
-/**
- * 把当前路径上的状态、在场者、场面目标与秘密渲染成局面卡。没有任何可写的
- * 内容时返回 null。秘密仅在独立「私密事实（仅知情者）」与「局部认知」行呈现，
- * 不出现未列为知情者的角色姓名；人物自己的那一行只写状态、位置与衣着。
- */
-export function renderSituationCard(
+function trimmed(value: unknown): string {
+	return typeof value === "string" ? value.trim() : "";
+}
+
+function nativeSituationLines(
 	store: StoryStore,
 	storyId: string,
 	nodeId: string,
-	options: {
-		readonly maxTokens?: number;
-		readonly estimator?: TokenEstimator;
-		/** 当 `native.world-codex` L1 已覆盖在场角色与场景认知边界时跳过重复行。 */
-		readonly skipCodexDuplicates?: boolean;
-	} = {},
-): SituationCard | null {
-	const estimator = options.estimator ?? createTokenEstimator();
-	const maxTokens = options.maxTokens ?? SITUATION_MAX_TOKENS;
-	const skipCodexDuplicates =
-		options.skipCodexDuplicates === true &&
-		store.listEntities(storyId).length > 0;
-	const items = readMemoryState(store, storyId, nodeId);
-	const cardStateful = items.some((item) => item.path[0] === "mvu");
+	items: readonly MemoryStateItem[],
+	cardStateful: boolean,
+	skipCodexDuplicates: boolean,
+): SituationLine[] {
 	const groups = groupByOwner(items);
 	const lines: SituationLine[] = [];
 	const log = store.getLatestSceneLogOnPath(nodeId);
@@ -237,33 +226,14 @@ export function renderSituationCard(
 			`memory.scene_motivations:${latestArchive.endNodeId}`,
 		);
 		if (Array.isArray(rawMotivations)) {
-			for (const entry of rawMotivations) {
-				if (
-					entry === null ||
-					typeof entry !== "object" ||
-					Array.isArray(entry)
-				) {
-					continue;
-				}
-				const rec = entry as Record<string, unknown>;
-				const who = typeof rec.who === "string" ? rec.who.trim() : "";
-				const surface =
-					typeof rec.surfaceAttitude === "string"
-						? rec.surfaceAttitude.trim()
-						: "";
-				const desire =
-					typeof rec.trueDesire === "string" ? rec.trueDesire.trim() : "";
-				const hiding = typeof rec.hiding === "string" ? rec.hiding.trim() : "";
-				if (who.length === 0 || presentSet.size === 0 || !presentSet.has(who)) {
-					continue;
-				}
-				if (
-					surface.length === 0 &&
-					desire.length === 0 &&
-					hiding.length === 0
-				) {
-					continue;
-				}
+			for (const rec of rawMotivations) {
+				if (!isJsonObject(rec)) continue;
+				const who = trimmed(rec.who);
+				if (!who || !presentSet.has(who)) continue;
+				const surface = trimmed(rec.surfaceAttitude);
+				const desire = trimmed(rec.trueDesire);
+				const hiding = trimmed(rec.hiding);
+				if (!surface && !desire && !hiding) continue;
 				lines.push({
 					text: `角色动机（${who}）：表面态度：${surface || "平常"}｜真实诉求：${desire || "待观察"}｜正在隐瞒什么：${hiding || "无"}`,
 					source: { kind: "scene", nodeId: latestArchive.endNodeId },
@@ -317,31 +287,65 @@ export function renderSituationCard(
 			priority: 2,
 		});
 	}
+	return lines;
+}
 
+/**
+ * 把当前路径上的状态、在场者、场面目标与秘密渲染成局面卡。没有任何可写的
+ * 内容时返回 null。秘密仅在独立「私密事实（仅知情者）」与「局部认知」行呈现，
+ * 不出现未列为知情者的角色姓名；人物自己的那一行只写状态、位置与衣着。
+ */
+export function renderSituationCard(
+	store: StoryStore,
+	storyId: string,
+	nodeId: string,
+	options: {
+		readonly maxTokens?: number;
+		readonly estimator?: TokenEstimator;
+		/** 当 `native.world-codex` L1 已覆盖在场角色与场景认知边界时跳过重复行。 */
+		readonly skipCodexDuplicates?: boolean;
+		readonly cardVariablesOnly?: boolean;
+	} = {},
+): SituationCard | null {
+	const estimator = options.estimator ?? createTokenEstimator();
+	const items = readMemoryState(store, storyId, nodeId);
+	const cardStateful = items.some((item) => item.path[0] === "mvu");
+	const lines = options.cardVariablesOnly
+		? []
+		: nativeSituationLines(
+				store,
+				storyId,
+				nodeId,
+				items,
+				cardStateful,
+				options.skipCodexDuplicates === true &&
+					store.listEntities(storyId).length > 0,
+			);
 	// 卡自带的变量（MVU 等）原样带上：它们只从这里进上下文，卡的提示词按自己的
 	// 写法读它们；不计入 500 token 的裁剪，体积由卡自己决定。
-	const snapshot = store.getStateSnapshot(nodeId).state;
-	const cardVariables =
-		cardStateful && snapshot.mvu !== undefined
-			? {
-					text: `卡的变量：${JSON.stringify({ mvu: snapshot.mvu })}`,
-					source: {
-						kind: "state",
-						target: JSON.stringify(["mvu"]),
-						label: "卡的变量",
-					} as ContextItemSource,
-					priority: 0,
-				}
-			: null;
-	if (lines.length === 0 && cardVariables === null) return null;
-	const kept = [
-		...(lines.length === 0 ? [] : trimToBudget(lines, maxTokens, estimator)),
-		...(cardVariables === null ? [] : [cardVariables]),
-	];
-	const text = ["此刻局面：", ...kept.map((line) => `- ${line.text}`)].join(
-		"\n",
+	const kept = trimToBudget(
+		lines,
+		options.maxTokens ?? SITUATION_MAX_TOKENS,
+		estimator,
 	);
+	if (cardStateful) {
+		const { mvu } = store.getStateSnapshot(nodeId).state;
+		if (mvu !== undefined) {
+			const label = "卡的变量";
+			kept.push({
+				text: `${label}：${JSON.stringify({ mvu })}`,
+				source: { kind: "state", target: JSON.stringify(["mvu"]), label },
+				priority: 0,
+			});
+		}
+	}
+	if (!kept.length) return null;
+	const text = situationText(kept);
 	return { text, lines: kept, tokens: estimator(text), cardStateful };
+}
+
+function situationText(lines: readonly SituationLine[]): string {
+	return ["此刻局面：", ...lines.map((line) => `- ${line.text}`)].join("\n");
 }
 
 /** 超出预算时从优先级最低的行开始丢，保留原来的顺序。 */
@@ -351,11 +355,7 @@ function trimToBudget(
 	estimator: TokenEstimator,
 ): SituationLine[] {
 	const kept = [...lines];
-	const total = () =>
-		estimator(
-			["此刻局面：", ...kept.map((line) => `- ${line.text}`)].join("\n"),
-		);
-	while (kept.length > 1 && total() > maxTokens) {
+	while (kept.length > 1 && estimator(situationText(kept)) > maxTokens) {
 		let worst = 0;
 		for (let index = 1; index < kept.length; index += 1) {
 			if ((kept[index]?.priority ?? 0) >= (kept[worst]?.priority ?? 0)) {

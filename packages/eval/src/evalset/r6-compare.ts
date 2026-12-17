@@ -432,9 +432,6 @@ export interface R6WarmupOptions {
 	readonly now?: () => number;
 }
 
-/** 与后台任务的执行上限一致：结算输出不合规时最多请求 3 次。 */
-const SETTLE_ATTEMPTS = MAX_BACKGROUND_JOB_ATTEMPTS;
-
 /**
  * 请求一次结算并解析。重试请求附带上一次的错误与可写楼层 id：同一条请求体
  * 会命中响应缓存，原样重发只会拿回同一份坏输出。
@@ -445,7 +442,7 @@ async function requestSettlement(
 ): Promise<Map<string, FloorProposals>> {
 	const base = buildSettlementMessages(window);
 	let lastError: unknown = null;
-	for (let attempt = 1; attempt <= SETTLE_ATTEMPTS; attempt += 1) {
+	for (let attempt = 1; attempt <= MAX_BACKGROUND_JOB_ATTEMPTS; attempt += 1) {
 		const messages =
 			lastError === null
 				? base

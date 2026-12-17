@@ -5,6 +5,7 @@ import {
 	DB_PATH,
 	expectNoHorizontalOverflow,
 	login,
+	openNewStoryPreview,
 	readPreferenceCounts,
 	totalNodeCount,
 } from "./helpers";
@@ -218,7 +219,9 @@ test.describe("故事页：正文与输入台", () => {
 		).toBeVisible();
 		await observeStages(page);
 		await resetStageLog(page);
-		const beforePlan = await assistantFloorCount(page);
+		// 写作台可先于正文恢复，必须确认重载前的楼层已经读回。
+		const beforePlan = before + 1;
+		await expect.poll(() => assistantFloorCount(page)).toBe(beforePlan);
 		await pushWith("跳转");
 		await expect
 			.poll(() => assistantFloorCount(page), { timeout: 60_000 })
@@ -238,7 +241,8 @@ test.describe("故事页：正文与输入台", () => {
 		).toBeVisible();
 		await observeStages(page);
 		await resetStageLog(page);
-		const beforeDeep = await assistantFloorCount(page);
+		const beforeDeep = beforePlan + 1;
+		await expect.poll(() => assistantFloorCount(page)).toBe(beforeDeep);
 		await pushWith("单段");
 		await expect
 			.poll(() => assistantFloorCount(page), { timeout: 60_000 })
@@ -346,6 +350,7 @@ test.describe("故事页：正文与输入台", () => {
 
 	test("书架新建空白故事后能直接开玩，刷新后仍可读", async ({ page }) => {
 		await page.goto("/");
+		await openNewStoryPreview(page);
 		const title = `开局校准跳过-${Date.now()}`;
 		await page.getByTestId(NEXT_TESTIDS.shelfNewStoryTitle).fill(title);
 		await page.getByTestId(NEXT_TESTIDS.shelfNewStorySubmit).click();

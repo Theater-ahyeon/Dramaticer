@@ -26,6 +26,7 @@ import {
 } from "../lib/play-path-paging";
 import { createStreamingStore } from "../lib/streaming-store";
 import { useToast } from "../lib/toast";
+import { VIRTUAL_FLOOR_THRESHOLD } from "../lib/virtual-window";
 import type { ComposerAttachment, QueuedTurnMessage } from "./NextPlayComposer";
 import { extractBootstrapEntities } from "./play-actions";
 import {
@@ -136,15 +137,19 @@ export function usePlaySession({
 		loadingOlder: false,
 	});
 	const [loadError, setLoadError] = useState<unknown>(null);
-	const [queuedMessage, setQueuedMessage] = useState<QueuedTurnMessage | null>(
+	const [queuedMessage, setQueueState] = useState<QueuedTurnMessage | null>(
 		null,
 	);
 	const [showScrollPill, setShowScrollPill] = useState(false);
 
 	const abortRef = useRef<AbortController | null>(null);
 	const scrollTrackerRef = useRef(createAutoScrollTracker());
+	const stageRef = useRef<HTMLElement>(null);
 	const queuedRef = useRef<QueuedTurnMessage | null>(null);
-	queuedRef.current = queuedMessage;
+	const setQueuedMessage = useCallback((message: QueuedTurnMessage | null) => {
+		queuedRef.current = message;
+		setQueueState(message);
+	}, []);
 	const settingsRef = useRef<StorySettings | null>(null);
 	settingsRef.current = settings;
 	const pathDataRef = useRef(pathState.data);
@@ -228,6 +233,7 @@ export function usePlaySession({
 		abortRef.current = null;
 		streamingStore.set(null);
 		setQueuedMessage(null);
+		scrollTrackerRef.current.reset();
 		setShowScrollPill(false);
 		if (!storyId) return;
 		let cancelled = false;
@@ -276,6 +282,7 @@ export function usePlaySession({
 	}, [
 		storyId,
 		onActivateStory,
+		setQueuedMessage,
 		hydrateBootstrap,
 		onFloorMeta,
 		paginator,
@@ -343,6 +350,25 @@ export function usePlaySession({
 		};
 	}, [active, storyId, streamingStore, paginator, onFloorMeta]);
 
+	// 长开场、流式正文和沙箱都可能在提交后改变高度。首楼从头读，虚拟窗口自行维护锚点。
+	const floorCount = pathState.data?.nodes.length ?? 0;
+	const followTail =
+		active &&
+		pathState.storyId === storyId &&
+		(isStreaming || floorCount > 1) &&
+		floorCount <= VIRTUAL_FLOOR_THRESHOLD;
+	useEffect(() => {
+		const stage = stageRef.current;
+		if (!followTail || !stage || typeof ResizeObserver === "undefined") return;
+		const observer = new ResizeObserver(() => {
+			if (scrollTrackerRef.current.pinned && stage.clientHeight > 0) {
+				window.scrollTo({ top: document.documentElement.scrollHeight });
+			}
+		});
+		observer.observe(stage);
+		return () => observer.disconnect();
+	}, [followTail]);
+
 	// U9 贴底与上滑锁视口（G7 门禁：按 active 守卫全局监听）。
 	useEffect(() => {
 		if (!active || typeof window === "undefined") return;
@@ -403,8 +429,9 @@ export function usePlaySession({
 				mode: settingsRef.current?.turnMode ?? "fast",
 			};
 			scrollTrackerRef.current.pinToBottom();
+			let completed = false;
 			try {
-				await executePlayTurnStream({
+				completed = await executePlayTurnStream({
 					storyId,
 					mode: settingsRef.current?.turnMode ?? "fast",
 					text: input.text,
@@ -412,8 +439,8 @@ export function usePlaySession({
 					oocNote: input.oocNote,
 					push: input.push,
 					attachments: input.attachments,
-					headNodeId: pathDataRef.current?.headNodeId ?? null,
-					headRevision: pathDataRef.current?.headRevision,
+					headNodeId: paginator.state.data?.headNodeId ?? null,
+					headRevision: paginator.state.data?.headRevision,
 					signal: controller.signal,
 					streamingStore,
 					paginator,
@@ -424,23 +451,28 @@ export function usePlaySession({
 					preserveOnAbort: () => abortRef.current !== controller,
 				});
 			} finally {
-				abortRef.current = null;
-				const snapshot = streamingStore.getSnapshot();
-				if (snapshot === null || snapshot.error !== null) {
+				if (abortRef.current === controller) {
+					abortRef.current = null;
 					resumableRef.current = null;
 				}
 				const nextQueued = queuedRef.current;
-				if (nextQueued !== null && streamingStore.getSnapshot() === null) {
+				if (
+					completed &&
+					activeStory.current === storyId &&
+					nextQueued &&
+					streamingStore.getSnapshot() === null
+				) {
 					setQueuedMessage(null);
 					void runTurnStream({
 						text: nextQueued.text,
+						attachments: nextQueued.attachments,
 						sendKind: nextQueued.sendKind,
 						oocNote: nextQueued.oocNote,
 					});
 				}
 			}
 		},
-		[onFloorMeta, paginator, storyId, streamingStore],
+		[onFloorMeta, paginator, storyId, streamingStore, setQueuedMessage],
 	);
 
 	const handleStop = useCallback((): boolean => {
@@ -483,6 +515,7 @@ export function usePlaySession({
 	}, []);
 
 	return {
+		stageRef,
 		streamingStore,
 		isStreaming,
 		isStreamingRef,

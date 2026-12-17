@@ -4,6 +4,7 @@ import {
 	createImportedStory,
 	expectNoHorizontalOverflow,
 	login,
+	openLastFloorMore,
 	readPreferenceCounts,
 	sendTurn,
 } from "./helpers";
@@ -148,6 +149,7 @@ test.describe("故事页：旧聊天页迁来的功能", () => {
 			});
 			await sheet.getByRole("button", { name: "局部改写" }).click();
 		} else {
+			await openLastFloorMore(page);
 			await page
 				.getByTestId(NEXT_TESTIDS.floorLastActionLine)
 				.getByRole("button", { name: "划选改写" })

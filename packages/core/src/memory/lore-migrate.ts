@@ -1,7 +1,7 @@
 import type { CodexSecret } from "../domain/world-codex.js";
 import { readLoreCopy } from "../edits/index.js";
 import { normalizeEntityName } from "../entity.js";
-import { type JsonObject, type JsonValue, isJsonObject } from "../json.js";
+import { isJsonObject } from "../json.js";
 import {
 	WORLD_CODEX_STAGED_AXIOMS_KV_KEY,
 	readStagedWorldAxioms,
@@ -13,9 +13,9 @@ import {
 import { bumpLoreRevision, bumpWritingRevision } from "../store/revisions.js";
 import type { StoryStore } from "../store/story-store.js";
 import { createTokenEstimator } from "../tokens.js";
+import type { ImportAuditEntry } from "./import-audit.js";
 
 const WORLD_AXIOM_SOFT_TOKEN_CAP = 1_200;
-import type { ImportEntryKind } from "./import-audit.js";
 
 export const LORE_MIGRATED_ENTRIES_KV_KEY = "lore.migrated_entries";
 
@@ -25,11 +25,11 @@ export type LoreMigrationDestination =
 	| "writing"
 	| "skipped";
 
-export interface LoreMigratedEntryRecord {
+export type LoreMigratedEntryRecord = {
 	readonly migratedAt: string;
 	readonly destination: LoreMigrationDestination;
 	readonly targetId?: string;
-}
+};
 
 export interface LoreMigrationStatus {
 	readonly totalCount: number;
@@ -49,11 +49,11 @@ export interface LoreMigrationResult {
 	readonly status: LoreMigrationStatus;
 }
 
-function summarizeLoreContent(text: string): string {
+export function summarizeLoreContent(text: string, maxLen = 60): string {
 	const trimmed = text.trim().replace(/\s+/g, " ");
 	const end = trimmed.search(/[。！？!?\n]/);
 	const sentence = end < 0 ? trimmed : trimmed.slice(0, end);
-	return sentence.length > 60 ? `${sentence.slice(0, 60)}…` : sentence;
+	return sentence.length > maxLen ? `${sentence.slice(0, maxLen)}…` : sentence;
 }
 
 function extractLoreSecrets(
@@ -182,12 +182,45 @@ export function getLoreMigrationStatus(
 	};
 }
 
-function classifyLoreEntryKind(
-	constant: boolean,
-	auditKind: ImportEntryKind | undefined,
-): ImportEntryKind {
-	if (auditKind !== undefined) return auditKind;
-	return constant ? "common" : "unknown";
+type ConditionalLoreRule = (record: ImportAuditEntry) => boolean;
+const conditionalRules = new Set<ConditionalLoreRule>();
+
+export function registerConditionalLoreRule(rule: ConditionalLoreRule) {
+	conditionalRules.add(rule);
+	return () => conditionalRules.delete(rule);
+}
+
+/** 旧档把条件线索当作实体迁移过。仅在读取时分流，保留原始迁移记录供幂等检查。 */
+export function readLoreRouting(store: StoryStore, storyId: string) {
+	const migrated = readMigratedLoreEntries(store, storyId);
+	const conditional = new Set<string>();
+	const copies = new Map<string, Set<string>>();
+	const entries = store.listLoreEntries(storyId);
+	const candidates = entries.filter(
+		({ id, constant, keywords }) =>
+			migrated[id]?.destination === "entity" &&
+			!constant &&
+			keywords.some((key) => key.trim() !== ""),
+	);
+	if (candidates.length && conditionalRules.size) {
+		const rules = [...conditionalRules];
+		const audit = new Map(
+			store.listImportAuditEntries(storyId).map((item) => [item.source, item]),
+		);
+		for (const entry of candidates) {
+			const record = audit.get(entry.source);
+			if (!record || record.kindSource !== "rule" || record.constant) continue;
+			if (!rules.some((rule) => rule(record))) continue;
+			conditional.add(entry.id);
+			const target = migrated[entry.id].targetId ?? entry.entityId;
+			if (!target) continue;
+			const texts = copies.get(target) ?? new Set<string>();
+			texts.add(record.content.trim());
+			texts.add(entry.content.trim());
+			copies.set(target, texts);
+		}
+	}
+	return { entries, migrated, conditional, copies };
 }
 
 /**
@@ -209,9 +242,7 @@ export function migrateLoreEntriesToNative(
 	return store.uow.run((ports) => {
 		const copyEntries = readLoreCopy(store, storyId, null);
 		const auditBySource = new Map(
-			store
-				.listImportAuditEntries(storyId)
-				.map((item) => [item.source, item] as const),
+			store.listImportAuditEntries(storyId).map((item) => [item.source, item]),
 		);
 		const entityNameMap = new Map<string, string>();
 		for (const existing of store.listEntities(storyId)) {
@@ -281,10 +312,9 @@ export function migrateLoreEntriesToNative(
 				alreadyMigrated += 1;
 				continue;
 			}
-			const kind = classifyLoreEntryKind(
-				entry.constant,
-				auditBySource.get(entry.source)?.kind,
-			);
+			const kind =
+				auditBySource.get(entry.source)?.kind ??
+				(entry.constant ? "common" : "unknown");
 			const isTemplateScript =
 				/^\s*@@preprocessing\b/m.test(entry.content) ||
 				/<%[-_=]?[\s\S]*?%>/.test(entry.content);
@@ -369,14 +399,8 @@ export function migrateLoreEntriesToNative(
 					extractedSecrets.length > 0
 				) {
 					ports.worldCodex.upsertEntityProfile({
-						entityId: upserted.id,
-						storyId,
-						roleInStory: existingProfile.roleInStory,
-						summary: existingProfile.summary,
-						publicProfile: existingProfile.publicProfile,
-						deepProfile: existingProfile.deepProfile,
+						...existingProfile,
 						secrets: extractedSecrets,
-						habits: existingProfile.habits,
 						updatedAt: nowIso,
 					});
 				}
@@ -467,19 +491,10 @@ export function migrateLoreEntriesToNative(
 		}
 
 		if (migratedNow > 0) {
-			const serializedMap: Record<string, JsonValue> = {};
-			for (const [id, rec] of Object.entries(migratedMap)) {
-				const item: JsonObject = {
-					migratedAt: rec.migratedAt,
-					destination: rec.destination,
-					...(rec.targetId === undefined ? {} : { targetId: rec.targetId }),
-				};
-				serializedMap[id] = item;
-			}
 			ports.stories.setStoryValue(
 				storyId,
 				LORE_MIGRATED_ENTRIES_KV_KEY,
-				serializedMap,
+				migratedMap,
 			);
 			if (writingEntriesAdded > 0) {
 				writeWritingEntries(ports.stories, storyId, nextWriting);
@@ -490,9 +505,7 @@ export function migrateLoreEntriesToNative(
 		}
 
 		const totalAxioms = ports.worldCodex.listWorldAxioms(storyId).length;
-		const migratedCount = copyEntries.filter((item) =>
-			Object.hasOwn(migratedMap, item.entry.id),
-		).length;
+		const migratedCount = alreadyMigrated + migratedNow;
 		return {
 			storyId,
 			migratedNow,

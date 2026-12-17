@@ -9,6 +9,7 @@ import {
 	type LlmResult,
 	type LlmStreamingClient,
 	type LlmUsage,
+	MAX_BACKGROUND_JOB_ATTEMPTS,
 	StoryStore as StoryStoreClass,
 	createDefaultBackgroundJobRegistry,
 	createEventStream,
@@ -150,6 +151,16 @@ function fakeBackground(): FakeBackground {
 			async complete(request) {
 				stats.calls += 1;
 				const content = joined(request);
+				if (request.messages[0]?.content.includes("你是故事的场记")) {
+					return makeResult(
+						JSON.stringify({
+							beat: "进入客栈",
+							states: [],
+							present: ["剑客"],
+							sceneEnds: false,
+						}),
+					);
+				}
 				if (content.includes("现场分析师")) return makeResult("现场分析。");
 				return makeResult("[]");
 			},
@@ -492,7 +503,7 @@ describe("r6-compare", () => {
 		}
 	});
 
-	it("结算输出连续三次不合规时预热失败，不写结算记录", async () => {
+	it("结算输出连续不合规达到尝试上限时预热失败，不写结算记录", async () => {
 		const dir = makeDir();
 		const source = buildSourceDb(dir);
 		const store = StoryStoreClass.open(source);
@@ -519,7 +530,8 @@ describe("r6-compare", () => {
 					client,
 				}),
 			).rejects.toThrow("不在结算窗口里");
-			expect(settleCalls).toBe(3);
+			expect(settleCalls).toBe(MAX_BACKGROUND_JOB_ATTEMPTS);
+			expect(store.getLedgerSettlement(head.id)).toBeNull();
 		} finally {
 			store.close();
 		}

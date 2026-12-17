@@ -204,11 +204,13 @@ test.describe("Card-UI v2 安全、CSP 三分组、SSRF、外置资产与 CAS �
 		// 4) 宿主浮层打开/视图切换/收起常驻按钮，零重挂载 + DOMContentLoaded 触发
 		const hostPortal = page.locator('[data-testid="story-sandbox-host"]');
 		await expect(hostPortal).toHaveClass(/hidden/);
-		// 宿主浮层入口是顶栏的「原卡交互面板」；窄屏收在「更多」菜单里。
+		// 宿主浮层入口是顶栏的「原卡面板」；窄屏收在「更多」菜单里。
 		if (isMobile) {
 			await page.getByTestId(NEXT_TESTIDS.topbarMoreBtn).click();
 		}
-		await page.getByTestId(NEXT_TESTIDS.heavyCardToggleBtn).click();
+		const heavyCardToggle = page.getByTestId(NEXT_TESTIDS.heavyCardToggleBtn);
+		await expect(heavyCardToggle).toHaveText("原卡面板");
+		await heavyCardToggle.click();
 		await expect(hostPortal).toHaveClass(/open/);
 		await expect(
 			hostPortal.getByRole("button", { name: "收起" }),

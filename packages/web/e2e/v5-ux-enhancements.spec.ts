@@ -4,21 +4,15 @@ import { NEXT_TESTIDS } from "../src/lib/testids";
 import {
 	DB_PATH,
 	PASSWORD,
+	clickTopbarMoreAction,
 	expectNoHorizontalOverflow,
 	login,
+	openNewStoryPreview,
 } from "./helpers";
 
-/** 排版按钮在桌面顶栏直出、手机端收在「更多」弹层里。 */
+/** 排版按钮在桌面和手机都收在顶栏「更多 ▾」菜单里。 */
 async function openTypography(page: Page): Promise<void> {
-	const typo = page.getByTestId(NEXT_TESTIDS.typographyBtn);
-	if (!(await typo.isVisible())) {
-		await page.getByTestId(NEXT_TESTIDS.topbarMoreBtn).click();
-		await expect(
-			page.getByTestId(NEXT_TESTIDS.topbarMorePopover),
-		).toBeVisible();
-	}
-	await expect(typo).toBeVisible();
-	await typo.click();
+	await clickTopbarMoreAction(page, NEXT_TESTIDS.typographyBtn);
 	await expect(page.getByTestId(NEXT_TESTIDS.typographyPopover)).toBeVisible();
 }
 
@@ -266,6 +260,7 @@ test.describe("v5 阅读排版、搜楼书签、草稿防丢、斜杠指令、�
 	}) => {
 		await page.goto("/");
 		await expect(page.getByTestId(NEXT_TESTIDS.shelfView)).toBeVisible();
+		await openNewStoryPreview(page);
 		await page
 			.getByTestId(NEXT_TESTIDS.shelfNewStoryTitle)
 			.fill(`空白去重-${Date.now()}`);

@@ -7,7 +7,7 @@ import type { LoreLibraryEntry } from "../domain/assets.js";
 import { readEffectiveLore } from "../edits/index.js";
 import { normalizeEntityName } from "../entity.js";
 import type { ImportAuditInjectionRule } from "../memory/import-audit.js";
-import { readMigratedLoreEntries } from "../memory/lore-migrate.js";
+import { readLoreRouting } from "../memory/lore-migrate.js";
 import {
 	type LoreEntry,
 	type LorePrefilter,
@@ -299,12 +299,16 @@ function createScopedLoreSlotProvider(
 					}
 				}
 			}
-			const migratedMap = readMigratedLoreEntries(store, request.storyId);
-			const storyEntries = readEffectiveLore(
-				store,
-				request.storyId,
-				nodeId,
-			).filter((entry) => !Object.hasOwn(migratedMap, entry.id));
+			const { migrated, conditional } = readLoreRouting(store, request.storyId);
+			const storyEntries: LoreEntry[] = [];
+			for (const entry of readEffectiveLore(store, request.storyId, nodeId)) {
+				if (conditional.has(entry.id)) {
+					// 旧实体别名可能包含其他条目的关键词，按当前副本独立匹配。
+					storyEntries.push({ ...entry, entityId: null });
+				} else if (!Object.hasOwn(migrated, entry.id)) {
+					storyEntries.push(entry);
+				}
+			}
 			const boundLibraryCandidates = loadBoundLibraryCandidates(
 				store,
 				request.storyId,
@@ -327,11 +331,15 @@ function createScopedLoreSlotProvider(
 			const roles = new Map(
 				entries.map((entry) => {
 					const rule = rules.get(entry.source);
+					const effective =
+						rule && conditional.has(entry.id)
+							? { ...rule, kind: "rule" as const }
+							: rule;
 					return [
 						entry.id,
 						{
-							rule,
-							role: resolveLoreInjectionRole(entry, mode, rule, { style }),
+							rule: effective,
+							role: resolveLoreInjectionRole(entry, mode, effective, { style }),
 						},
 					] as const;
 				}),
@@ -378,14 +386,17 @@ function createScopedLoreSlotProvider(
 						storyEntries.map((entry) => [entry.id, entry] as const),
 					);
 					for (const id of prefilter.entryIds) {
+						if (conditional.has(id)) continue;
 						const entry = byId.get(id);
 						if (entry === undefined) continue;
 						if (!(roles.get(entry.id)?.role.matched ?? false)) continue;
 						matchedEntries.push(entry);
 					}
-				} else {
+				}
+				if (!prefilter || conditional.size) {
 					const scored: { entry: LoreEntry; score: number }[] = [];
 					for (const entry of storyEntries) {
+						if (prefilter && !conditional.has(entry.id)) continue;
 						if (!(roles.get(entry.id)?.role.matched ?? false)) continue;
 						let entityAliases: readonly string[] = [];
 						if (entry.entityId !== null) {

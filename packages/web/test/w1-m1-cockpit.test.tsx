@@ -12,7 +12,13 @@ import {
 	type WritingPresetDetailDto,
 	type WritingPresetListResponse,
 } from "@dramaticer/protocol";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+	within,
+} from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -394,7 +400,7 @@ describe("W1-M1 30秒开玩驾驶舱与工作室故事绑定", () => {
 		expect(updatedRecords.length).toBeGreaterThanOrEqual(4);
 	});
 
-	it("手机端顶栏主按钮预算 <= 4 且胶囊/助手收拢到「更多」菜单", () => {
+	it("桌面和手机顶栏都有「更多 ▾」，手机主按钮预算 <= 4，胶囊/助手收拢到更多菜单", () => {
 		const html = renderToStaticMarkup(
 			<ToastProvider>
 				<OverlayStackProvider>
@@ -423,9 +429,118 @@ describe("W1-M1 30秒开玩驾驶舱与工作室故事绑定", () => {
 		const buttonCount = (html.match(/<button\b/g) ?? []).length;
 		expect(buttonCount).toBeLessThanOrEqual(4);
 		expect(html).toContain(`data-testid="${NEXT_TESTIDS.topbarMoreBtn}"`);
+		expect(html).toContain("更多 ▾");
 		expect(html).not.toContain(
 			`data-testid="${NEXT_TESTIDS.topbarAssistantBtn}"`,
 		);
+
+		const desktopHtml = renderToStaticMarkup(
+			<ToastProvider>
+				<OverlayStackProvider>
+					<NextPlayTopbar
+						storyId="s-1"
+						title="雾港来信"
+						canonInfo={null}
+						stageMode="book"
+						zenMode={false}
+						undoCount={0}
+						alertMessage={null}
+						settings={SAMPLE_SETTINGS}
+						onToggleBranch={() => {}}
+						onSetStageMode={() => {}}
+						onToggleZen={() => {}}
+						onToggleTypo={() => {}}
+						onUndo={() => {}}
+						onToggleWorkbench={() => {}}
+						onOpenInspector={() => {}}
+						onOpenAssistant={() => {}}
+					/>
+				</OverlayStackProvider>
+			</ToastProvider>,
+		);
+		expect(desktopHtml).toContain(
+			`data-testid="${NEXT_TESTIDS.topbarMoreBtn}"`,
+		);
+		expect(desktopHtml).toContain("更多 ▾");
+	});
+
+	it("桌面和手机点「更多」展示迁移项，点菜单按钮后关闭更多；桌面保留胶囊与助手外露", async () => {
+		const setStageMode = vi.fn();
+		const renderTopbar = (isMobile: boolean) => (
+			<ToastProvider>
+				<OverlayStackProvider active>
+					<NextPlayTopbar
+						storyId="s-1"
+						title="雾港来信"
+						canonInfo={null}
+						stageMode="book"
+						zenMode={false}
+						undoCount={0}
+						alertMessage={null}
+						isMobile={isMobile}
+						active
+						settings={SAMPLE_SETTINGS}
+						onToggleBranch={() => {}}
+						onSetStageMode={setStageMode}
+						onToggleZen={() => {}}
+						onToggleTypo={() => {}}
+						onUndo={() => {}}
+						onToggleWorkbench={() => {}}
+						onOpenInspector={() => {}}
+						onOpenAssistant={() => {}}
+					/>
+				</OverlayStackProvider>
+			</ToastProvider>
+		);
+
+		for (const isMobile of [false, true]) {
+			const view = render(renderTopbar(isMobile));
+			const moreButton = screen.getByTestId(NEXT_TESTIDS.topbarMoreBtn);
+			expect(moreButton.textContent).toContain("更多 ▾");
+
+			if (!isMobile) {
+				const capsule = screen.getByTestId(NEXT_TESTIDS.topbarCapsuleBtn);
+				expect(capsule.textContent).toContain("模型与预设");
+				expect(capsule.getAttribute("title")).toContain("温度");
+				expect(capsule.getAttribute("title")).toContain("人设");
+				expect(
+					screen.getByTestId(NEXT_TESTIDS.topbarAssistantBtn),
+				).toBeTruthy();
+			} else {
+				expect(screen.queryByTestId(NEXT_TESTIDS.topbarCapsuleBtn)).toBeNull();
+				expect(
+					screen.queryByTestId(NEXT_TESTIDS.topbarAssistantBtn),
+				).toBeNull();
+			}
+
+			fireEvent.click(moreButton);
+			const more = screen.getByTestId(NEXT_TESTIDS.topbarMorePopover);
+			expect(
+				within(more).getByTestId(NEXT_TESTIDS.stageToggleBook),
+			).toBeTruthy();
+			expect(
+				within(more).getByTestId(NEXT_TESTIDS.stageToggleTheater),
+			).toBeTruthy();
+			expect(
+				within(more).getByTestId(NEXT_TESTIDS.stageToggleZen).textContent,
+			).toContain("专注阅读");
+			expect(within(more).getByTestId(NEXT_TESTIDS.typographyBtn)).toBeTruthy();
+			if (isMobile) {
+				expect(
+					within(more).getByTestId(NEXT_TESTIDS.topbarAssistantBtn),
+				).toBeTruthy();
+				expect(
+					within(more).getByTestId(NEXT_TESTIDS.topbarCapsuleBtn).textContent,
+				).toContain("模型与预设");
+			}
+
+			fireEvent.click(
+				within(more).getByTestId(NEXT_TESTIDS.stageToggleTheater),
+			);
+			expect(setStageMode).toHaveBeenCalledWith("theater");
+			expect(screen.queryByTestId(NEXT_TESTIDS.topbarMorePopover)).toBeNull();
+			view.unmount();
+		}
 	});
 
 	it("手机端点击「更多」中的顶栏胶囊后关闭更多菜单，胶囊浮层仍保持挂载与打开（回归 F1）", async () => {

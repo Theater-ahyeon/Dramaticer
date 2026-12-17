@@ -3,7 +3,11 @@ import { join } from "node:path";
 import type { ChannelsUpdateRequest, ChannelsView } from "@dramaticer/protocol";
 import { expect, test } from "@playwright/test";
 import { NEXT_TESTIDS } from "../src/lib/testids";
-import { expectNoHorizontalOverflow, login } from "./helpers";
+import {
+	expectNoHorizontalOverflow,
+	login,
+	openNewStoryPreview,
+} from "./helpers";
 
 test.beforeEach(async ({ page }) => {
 	await login(page);
@@ -167,6 +171,7 @@ test("书架新建故事：导入角色卡后直接进故事页，标题取卡�
 test("书架新建故事：空白开局直接进故事页", async ({ page }) => {
 	await page.goto("/");
 	await expect(page.getByTestId(NEXT_TESTIDS.shelfView)).toBeVisible();
+	await openNewStoryPreview(page);
 	await page.getByTestId(NEXT_TESTIDS.shelfNewStoryTitle).fill("空白试写");
 	await page.getByTestId(NEXT_TESTIDS.shelfNewStorySubmit).click();
 	await page.waitForURL(/\/stories\/[^/]+\/play$/);

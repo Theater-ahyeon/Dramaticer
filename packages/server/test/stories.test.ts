@@ -222,6 +222,39 @@ describe("故事接口", () => {
 });
 
 describe("导入接口", () => {
+	it("无书名的附加设定按来源区分，重复导入复用同一份归档", async () => {
+		const { running } = await startTestServer();
+		await post(running.origin, "/api/stories", {
+			id: "books",
+			title: "附加设定",
+		});
+		const worlds = ["钟楼", "渡口"].map((name) =>
+			JSON.stringify({
+				entries: {
+					"1": {
+						uid: 1,
+						key: [name],
+						comment: name,
+						content: `${name}的石板上有一把钥匙。`,
+					},
+				},
+			}),
+		);
+		for (const inserted of [2, 0]) {
+			const response = await post(running.origin, "/api/stories/books/import", {
+				worlds,
+			});
+			expect(response.status).toBe(200);
+			expect(
+				((await response.json()) as ImportStoryResult).imported.lore.inserted,
+			).toBe(inserted);
+		}
+		expect(running.store.listLoreEntries("books")).toHaveLength(2);
+		expect(
+			running.store.getStoryValue("books", "compat.st.worldbooks"),
+		).toHaveLength(2);
+	});
+
 	it("JSON 卡与外部世界书写入实体、lore、原生扩展与设置，重复导入只补缺失内容", async () => {
 		const { running } = await startTestServer();
 		await post(running.origin, "/api/stories", {
@@ -239,7 +272,7 @@ describe("导入接口", () => {
 		expect(imported.settings.cardName).toBe("云裳");
 		expect(imported.settings.characterPrompt).toContain("云裳");
 		expect(imported.imported).toEqual({
-			entities: { created: 3, merged: 0, aliases: 1, skipped: 0 },
+			entities: { created: 2, merged: 0, aliases: 1, skipped: 0 },
 			lore: { inserted: 2, existing: 0, skipped: 0 },
 			events: { inserted: 0, updated: 0 },
 			npcAgendas: { inserted: 1, updated: 0 },
@@ -247,7 +280,20 @@ describe("导入接口", () => {
 			rules: { replaced: 0 },
 			dependencies: { satisfied: true, issues: [] },
 		});
-		expect(running.store.listEntities("story-1")).toHaveLength(3);
+		expect(
+			running.store
+				.listEntities("story-1")
+				.map((entity) => entity.name)
+				.sort(),
+		).toEqual(["云裳", "雾谷"]);
+		expect(running.store.listLoreEntries("story-1")).toContainEqual(
+			expect.objectContaining({
+				name: "剑冢",
+				keywords: ["剑冢"],
+				entityId: null,
+				constant: false,
+			}),
+		);
 		expect(running.store.listLoreEntries("story-1")).toHaveLength(2);
 		expect(running.store.listNpcAgendas("story-1")).toHaveLength(1);
 		expect(
@@ -282,7 +328,7 @@ describe("导入接口", () => {
 		const again = (await second.json()) as ImportStoryResult;
 		expect(again.imported.entities).toEqual({
 			created: 0,
-			merged: 3,
+			merged: 2,
 			aliases: 0,
 			skipped: 0,
 		});
@@ -292,7 +338,7 @@ describe("导入接口", () => {
 			skipped: 0,
 		});
 		expect(again.imported.events).toEqual({ inserted: 0, updated: 0 });
-		expect(running.store.listEntities("story-1")).toHaveLength(3);
+		expect(running.store.listEntities("story-1")).toHaveLength(2);
 		expect(running.store.listLoreEntries("story-1")).toHaveLength(2);
 	});
 
@@ -308,7 +354,8 @@ describe("导入接口", () => {
 		expect(response.status).toBe(200);
 		const imported = (await response.json()) as ImportStoryResult;
 		expect(imported.cardName).toBe("云裳");
-		expect(imported.imported.entities.created).toBe(2);
+		expect(imported.imported.entities.created).toBe(1);
+		expect(running.store.findEntityByName("story-1", "剑冢")).toBeNull();
 		expect(imported.imported.lore.inserted).toBe(1);
 	});
 

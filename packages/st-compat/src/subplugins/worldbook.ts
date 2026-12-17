@@ -22,9 +22,11 @@ import { ST_REGEX_PLACEMENT } from "../st-content/regex.js";
 import {
 	EMPTY_ST_WORLD_INFO_TIMED_EFFECTS,
 	ST_WORLD_INFO_POSITION,
+	type StWorldInfoActivatedEntry,
 	type StWorldInfoActivation,
 	type StWorldInfoTimedEffectsState,
 	activateStWorldInfo,
+	collectStWorldInfoEntries,
 	parseTimedEffectsState,
 	serializeTimedEffectsState,
 } from "../st-content/world-info-activation.js";
@@ -55,10 +57,31 @@ export const ST_WORLDBOOK_TIMED_EFFECTS_KV_KEY =
 
 const MAX_TIMED_EFFECT_NODES = 128;
 
+function worldEntryKey(world: string, key: string): string {
+	return JSON.stringify([world, key]);
+}
+
 interface PreparedWorldbookEntry {
 	readonly sourceKey: string;
 	readonly name: string;
 	readonly content: string;
+}
+
+function appendPreparedEntry(
+	sources: ReadonlyMap<string, StWorldInfoEntry>,
+	entry: StWorldInfoActivatedEntry,
+	content: string,
+	constants: PreparedWorldbookEntry[],
+	dynamic: PreparedWorldbookEntry[],
+) {
+	const source = sources.get(worldEntryKey(entry.world, entry.sourceKey));
+	if (!source) throw new Error("已激活的世界书条目缺少来源");
+	const entries = source.constant ? constants : dynamic;
+	entries.push({
+		sourceKey: entry.sourceKey,
+		name: source.comment.trim() || source.keys[0]?.trim() || entry.sourceKey,
+		content,
+	});
 }
 
 interface PreparedWorldbookTurn {
@@ -410,8 +433,7 @@ export function createStWorldbookPluginFactory(): StoryExtensionPluginFactory<St
 				deadline: number | undefined,
 			): {
 				readonly activation: StWorldInfoActivation | null;
-				readonly constantKeys: ReadonlySet<string>;
-				readonly entryNameByKey: ReadonlyMap<string, string>;
+				readonly sourceEntries: ReadonlyMap<string, StWorldInfoEntry>;
 				readonly ejsMessages: readonly StEjsTurnMessage[];
 				readonly worlds: readonly StWorldInfo[];
 			} => {
@@ -423,24 +445,18 @@ export function createStWorldbookPluginFactory(): StoryExtensionPluginFactory<St
 				if (worlds.length === 0) {
 					return {
 						activation: null,
-						constantKeys: new Set(),
-						entryNameByKey: new Map(),
+						sourceEntries: new Map(),
 						ejsMessages: [],
 						worlds: [],
 					};
 				}
 
-				const constantKeys = new Set<string>();
-				const entryNameByKey = new Map<string, string>();
-				for (const world of worlds) {
-					for (const entry of world.entries) {
-						if (entry.constant) constantKeys.add(entry.sourceKey);
-						const label =
-							entry.comment.trim() || entry.keys[0]?.trim() || entry.sourceKey;
-						entryNameByKey.set(entry.sourceKey, label);
-					}
-				}
-
+				const sourceEntries = new Map(
+					collectStWorldInfoEntries(worlds).map(({ world, entry }) => [
+						worldEntryKey(world, entry.sourceKey),
+						entry,
+					]),
+				);
 				const ejsMessages = buildEjsTurnMessages(store, nodeId);
 				const scanMessages = [...ejsMessages]
 					.reverse()
@@ -493,8 +509,7 @@ export function createStWorldbookPluginFactory(): StoryExtensionPluginFactory<St
 
 				return {
 					activation,
-					constantKeys,
-					entryNameByKey,
+					sourceEntries,
 					ejsMessages,
 					worlds,
 				};
@@ -504,7 +519,7 @@ export function createStWorldbookPluginFactory(): StoryExtensionPluginFactory<St
 				nodeId: string,
 			): PreparedWorldbookTurn => {
 				const cacheKey = `${storyId}:${nodeId}`;
-				const { activation, constantKeys, entryNameByKey } = runSyncActivation(
+				const { activation, sourceEntries } = runSyncActivation(
 					nodeId,
 					undefined,
 					undefined,
@@ -526,16 +541,13 @@ export function createStWorldbookPluginFactory(): StoryExtensionPluginFactory<St
 					) {
 						continue;
 					}
-					const preparedEntry: PreparedWorldbookEntry = {
-						sourceKey: entry.sourceKey,
-						name: entryNameByKey.get(entry.sourceKey) ?? entry.sourceKey,
-						content: entry.content,
-					};
-					if (constantKeys.has(entry.sourceKey)) {
-						constantEntries.push(preparedEntry);
-					} else {
-						dynamicEntries.push(preparedEntry);
-					}
+					appendPreparedEntry(
+						sourceEntries,
+						entry,
+						entry.content,
+						constantEntries,
+						dynamicEntries,
+					);
 				}
 				activationEffectsByUserNode.set(cacheKey, activation.timedEffects);
 				saveOutletsForNode(store, storyId, nodeId, activation.outlets);
@@ -571,13 +583,8 @@ export function createStWorldbookPluginFactory(): StoryExtensionPluginFactory<St
 						? Date.now() + Math.max(1, remainingBudget - 5)
 						: undefined;
 
-				const {
-					activation,
-					constantKeys,
-					entryNameByKey,
-					ejsMessages,
-					worlds,
-				} = runSyncActivation(request.nodeId, request.budgetTokens, deadline);
+				const { activation, sourceEntries, ejsMessages, worlds } =
+					runSyncActivation(request.nodeId, request.budgetTokens, deadline);
 
 				if (activation === null) {
 					const empty: PreparedWorldbookTurn = {
@@ -633,16 +640,13 @@ export function createStWorldbookPluginFactory(): StoryExtensionPluginFactory<St
 							request.budget,
 						);
 						if (rendered.trim().length === 0) continue;
-						const preparedEntry: PreparedWorldbookEntry = {
-							sourceKey: entry.sourceKey,
-							name: entryNameByKey.get(entry.sourceKey) ?? entry.sourceKey,
-							content: rendered,
-						};
-						if (constantKeys.has(entry.sourceKey)) {
-							constantEntries.push(preparedEntry);
-						} else {
-							dynamicEntries.push(preparedEntry);
-						}
+						appendPreparedEntry(
+							sourceEntries,
+							entry,
+							rendered,
+							constantEntries,
+							dynamicEntries,
+						);
 					}
 
 					const evaluateList = async (

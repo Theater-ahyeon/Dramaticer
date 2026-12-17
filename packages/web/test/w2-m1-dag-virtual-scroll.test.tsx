@@ -499,6 +499,18 @@ describe("W2-M1: 500楼虚拟滚动、时空树DAG、分支对比与节点重提
 		expect(onOpenDag).toHaveBeenCalledWith("n-3", "compare");
 		expect(onOpenDag).toHaveBeenCalledWith("n-3", "replay");
 
+		const moreSummary = screen.getByText("更多操作", { exact: true });
+		expect(moreSummary.tagName).toBe("SUMMARY");
+		const moreDetails = moreSummary.closest("details");
+		expect(moreDetails?.hasAttribute("open")).toBe(false);
+		fireEvent.click(moreSummary);
+		expect(moreDetails?.hasAttribute("open")).toBe(true);
+		expect(
+			screen.getByTestId(NEXT_TESTIDS.floorActionCompareBtn).closest("details"),
+		).toBe(moreDetails);
+		expect(
+			screen.getByTestId(NEXT_TESTIDS.floorActionReplayBtn).closest("details"),
+		).toBe(moreDetails);
 		fireEvent.click(screen.getByTestId(NEXT_TESTIDS.floorActionCompareBtn));
 		fireEvent.click(screen.getByTestId(NEXT_TESTIDS.floorActionReplayBtn));
 		expect(onOpenDagAtNode).toHaveBeenCalledWith(

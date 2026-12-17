@@ -1,8 +1,12 @@
 import type { CanonDirectionView, StorySettings } from "@dramaticer/protocol";
-import { memo, useCallback, useEffect, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { useOverlay } from "../lib/overlay-stack";
+import { useStorySandboxHost } from "../sandbox/story-sandbox-context";
 import { NextBackgroundNotice } from "./NextBackgroundNotice";
-import { NextTopbarCacheSlot } from "./NextTopbarCacheSlot";
+import {
+	NextTopbarCacheSlot,
+	formatCacheMicroBadgeText,
+} from "./NextTopbarCacheSlot";
 import { NextTopbarCapsule } from "./NextTopbarCapsule";
 import type { StageLayoutMode } from "./next-context";
 import type { TopbarCacheStats } from "./next-play-aces";
@@ -70,6 +74,9 @@ export const NextPlayTopbar = memo(function NextPlayTopbar({
 	onOpenAssistant,
 	onSettingsUpdated,
 }: NextPlayTopbarProps) {
+	const { diagnosticCount } = useStorySandboxHost();
+	const moreButton = useRef<HTMLButtonElement>(null);
+	const morePanel = useRef<HTMLDivElement>(null);
 	const [moreOpen, setMoreOpen] = useState(false);
 	const [capsuleOpen, setCapsuleOpen] = useState(false);
 
@@ -98,7 +105,7 @@ export const NextPlayTopbar = memo(function NextPlayTopbar({
 
 	useOverlay({
 		id: "next-topbar-more-popover",
-		open: active && isMobile && moreOpen,
+		open: active && moreOpen,
 		onClose: closeMore,
 		kind: "popover",
 	});
@@ -108,15 +115,56 @@ export const NextPlayTopbar = memo(function NextPlayTopbar({
 		if (!active || !moreOpen || typeof window === "undefined") return;
 		const onKeyDown = (event: KeyboardEvent) => {
 			if (event.key === "Escape") {
+				moreButton.current?.focus();
 				setMoreOpen(false);
 			}
 		};
+		const dismiss = (e: PointerEvent) => {
+			if (
+				!morePanel.current?.contains(e.target as Node) &&
+				!moreButton.current?.contains(e.target as Node)
+			)
+				closeMore();
+		};
+		document.addEventListener("pointerdown", dismiss);
 		window.addEventListener("keydown", onKeyDown);
 		return () => {
+			document.removeEventListener("pointerdown", dismiss);
 			window.removeEventListener("keydown", onKeyDown);
 		};
-	}, [active, moreOpen]);
+	}, [active, moreOpen, closeMore]);
 
+	const storyControls = (
+		<>
+			{" "}
+			{hasCardFrontend && onToggleHeavyCard !== undefined ? (
+				<button
+					type="button"
+					className={heavyCardOpen ? "next-btn next-btn-primary" : "next-btn"}
+					data-testid={NEXT_TESTIDS.heavyCardToggleBtn}
+					onClick={() => {
+						onToggleHeavyCard();
+						closeMore();
+					}}
+				>
+					原卡面板{diagnosticCount ? ` · ${diagnosticCount}` : null}
+				</button>
+			) : null}
+			{onOpenAssistant !== undefined ? (
+				<button
+					type="button"
+					className={assistantOpen ? "next-btn next-btn-primary" : "next-btn"}
+					data-testid={NEXT_TESTIDS.topbarAssistantBtn}
+					onClick={() => {
+						onOpenAssistant();
+						closeMore();
+					}}
+				>
+					助手{assistantBadgeCount > 0 ? ` (${assistantBadgeCount})` : ""}
+				</button>
+			) : null}
+		</>
+	);
 	const secondaryControls = (
 		<>
 			<button
@@ -154,21 +202,8 @@ export const NextPlayTopbar = memo(function NextPlayTopbar({
 					closeMore();
 				}}
 			>
-				禅模式
+				专注阅读
 			</button>
-			{hasCardFrontend && onToggleHeavyCard !== undefined ? (
-				<button
-					type="button"
-					className={heavyCardOpen ? "next-btn next-btn-primary" : "next-btn"}
-					data-testid={NEXT_TESTIDS.heavyCardToggleBtn}
-					onClick={() => {
-						onToggleHeavyCard();
-						closeMore();
-					}}
-				>
-					原卡交互面板
-				</button>
-			) : null}
 			{hasVisualStage && onToggleCompanion !== undefined ? (
 				<button
 					type="button"
@@ -193,19 +228,6 @@ export const NextPlayTopbar = memo(function NextPlayTopbar({
 			>
 				排版
 			</button>
-			{onOpenAssistant !== undefined ? (
-				<button
-					type="button"
-					className={assistantOpen ? "next-btn next-btn-primary" : "next-btn"}
-					data-testid={NEXT_TESTIDS.topbarAssistantBtn}
-					onClick={() => {
-						onOpenAssistant();
-						closeMore();
-					}}
-				>
-					助手{assistantBadgeCount > 0 ? ` (${assistantBadgeCount})` : ""}
-				</button>
-			) : null}
 		</>
 	);
 
@@ -274,24 +296,20 @@ export const NextPlayTopbar = memo(function NextPlayTopbar({
 							</button>
 						)}
 					</span>
-					<NextTopbarCacheSlot
-						stats={cacheStats}
-						isMobile={isMobile}
-						onOpenInspector={onOpenInspector}
-					/>
 				</div>
 
 				<div className="next-play-topbar-group">
 					{isMobile ? null : (
 						<>
 							{desktopCapsuleNode}
-							{secondaryControls}
+							{storyControls}
 						</>
 					)}
 					<button
 						type="button"
 						className="next-btn"
 						disabled={undoCount === 0}
+						hidden={undoCount === 0}
 						data-testid={NEXT_TESTIDS.undoBtn}
 						onClick={onUndo}
 					>
@@ -305,23 +323,26 @@ export const NextPlayTopbar = memo(function NextPlayTopbar({
 					>
 						工作台
 					</button>
-					{isMobile ? (
-						<button
-							type="button"
-							className={moreOpen ? "next-btn next-btn-primary" : "next-btn"}
-							aria-haspopup="menu"
-							aria-expanded={moreOpen}
-							data-testid={NEXT_TESTIDS.topbarMoreBtn}
-							onClick={() => setMoreOpen((v) => !v)}
-						>
-							更多
-						</button>
-					) : null}
+					<button
+						type="button"
+						className={moreOpen ? "next-btn next-btn-primary" : "next-btn"}
+						aria-haspopup="menu"
+						title={
+							cacheStats ? formatCacheMicroBadgeText(cacheStats) : undefined
+						}
+						aria-expanded={moreOpen}
+						ref={moreButton}
+						data-testid={NEXT_TESTIDS.topbarMoreBtn}
+						onClick={() => setMoreOpen((v) => !v)}
+					>
+						更多 ▾
+					</button>
 				</div>
 			</header>
 
-			{isMobile && moreOpen ? (
+			{moreOpen ? (
 				<div
+					ref={morePanel}
 					role="menu"
 					aria-label="更多操作"
 					className="next-popover next-topbar-more-popover"
@@ -330,7 +351,11 @@ export const NextPlayTopbar = memo(function NextPlayTopbar({
 				>
 					<div className="next-stack">
 						{mobileCapsuleTriggerNode}
+						{isMobile ? storyControls : null}
 						{secondaryControls}
+						{cacheStats ? (
+							<NextTopbarCacheSlot stats={cacheStats} isMobile />
+						) : null}
 						{cacheStats ? (
 							<button
 								type="button"
@@ -341,7 +366,7 @@ export const NextPlayTopbar = memo(function NextPlayTopbar({
 									onOpenInspector();
 								}}
 							>
-								看原文（检视器）
+								查看模型请求
 							</button>
 						) : null}
 					</div>

@@ -103,6 +103,31 @@ const EXPECTED_ST_PERMISSIONS = [
 ];
 
 describe("酒馆卡片渲染插件", () => {
+	it("输出中途结束时不显示未闭合的变量与补丁，保留原文和已完成块后的正文", async () => {
+		const store = openStore();
+		seed(store);
+		importStCardUi(store, "s1", parseCharacterCardJson(JSON.stringify(CARD)));
+		const renderer = createStCardFloorRenderer(readStCardUiConfig(store, "s1"));
+		for (const tail of [
+			"<UpdateVariable>\n<Analysis>内部推演",
+			'<jsonpatch>[{"op":"replace"',
+		]) {
+			const raw = `${RAW}<UpdateVariable>已完成</UpdateVariable>灯还亮着。${tail}`;
+			const rendered = await renderer?.render({
+				nodeId: "n1",
+				raw,
+				blocks: [],
+				state: undefined,
+			});
+			expect(rendered?.html).toContain("雨停了。");
+			expect(rendered?.html).toContain("灯还亮着。");
+			expect(rendered?.html).not.toMatch(
+				/UpdateVariable|JSONPatch|内部推演|已完成/i,
+			);
+			expect(rendered?.script).toContain("灯还亮着。");
+		}
+	});
+
 	it("把显示层正则与助手脚本转成渲染器，原文不动", async () => {
 		const store = openStore();
 		seed(store);

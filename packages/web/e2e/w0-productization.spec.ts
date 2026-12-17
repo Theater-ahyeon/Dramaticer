@@ -1,7 +1,12 @@
 import { deflateSync } from "node:zlib";
 import { expect, test } from "@playwright/test";
 import { NEXT_TESTIDS } from "../src/shell/testids";
-import { expectNoHorizontalOverflow, login } from "./helpers";
+import {
+	expectNoHorizontalOverflow,
+	login,
+	openNewStoryPreview,
+	openStoryCardManagement,
+} from "./helpers";
 
 const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const CRC_TABLE = (() => {
@@ -217,6 +222,7 @@ test.describe("Wave 0 产品化闭环验收", () => {
 		await page.goto("/");
 
 		// 1. 选择第 0 楼预设并创建，刷新后仍显示该 floorZero
+		await openNewStoryPreview(page);
 		await page
 			.getByTestId(`${NEXT_TESTIDS.onboardingPresetPrefix}starlit-archive`)
 			.click();
@@ -286,6 +292,7 @@ test.describe("Wave 0 产品化闭环验收", () => {
 
 		// 3. 故事卡片重命名 / 置顶 / 归档 / 已归档恢复
 		await page.getByTestId(NEXT_TESTIDS.navShelf).click();
+		await openStoryCardManagement(page, pngStoryId);
 		await page
 			.getByTestId(`${NEXT_TESTIDS.shelfStoryRenameBtnPrefix}${pngStoryId}`)
 			.click();
@@ -306,6 +313,7 @@ test.describe("Wave 0 产品化闭环验收", () => {
 			page.getByTestId(`${NEXT_TESTIDS.shelfStoryCardPrefix}${pngStoryId}`),
 		).toContainText("置顶");
 
+		await openStoryCardManagement(page, pngStoryId);
 		await page
 			.getByTestId(`${NEXT_TESTIDS.shelfStoryArchiveBtnPrefix}${pngStoryId}`)
 			.click();

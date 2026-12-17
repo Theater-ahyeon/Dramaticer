@@ -1,23 +1,26 @@
-# 交接
+# Dramaticer 交接
 
-> 每次收尾时完整重写，不超过 40 行。长期有效的注意事项写进 `docs/dev/NOTES.md`。
+## 2026-12-17 · Windows 便携版 v0.1.0
+- 在 feat/endgame-wave1-hardening 接续 c60c9f89，合入 060cf8bb、8e75f478。工作区原有 8 项未跟踪内容保持原样。
+- 角色卡导入保留原始内嵌书。导出 PNG 与 CharX 时按来源回填修改，附加书避开编号冲突。匿名世界书按内容去重。旧档误迁移的条件条目按当前关键词读取，保留手改档案，详见 ADR-0196。
+- 关闭原生记忆后隔离原生场景和线索，保留当前故事的原卡变量。DeepSeek V4 使用 thinking.type 关闭思考，空回复不再落成楼层。开局素材独立于玩家指令，候选失败后可重试。
+- 工作台「设定与写作」支持批量导入世界书。Ctrl+K 搜索「世界书」「预算」可直达。手机折叠写作工具，排队与取回保留附件，自动发送等待上轮成功，主动翻阅时停止跟随。
+- 故事页使用居中阅读栏、单行顶栏和随写作台排布的原卡浮件。工作台只有顶栏一个入口。排版与模型用量收进「更多」，比较支线与撤回在末楼「更多操作」。书架「新建故事」默认收起。
+- 书架置顶立即反馈，失败回滚。归档可撤销，筛选加载失败可重试。重排序表单在渠道加载后才允许编辑。
 
-## 最近一次
-- 2026-12-14：把 visual-stage 瘦身与 MCP 媒体委托移植到 K1-B 后的主干，保留 12 文件 2,435 行；旧 CLI、HTTP 路由与客户端迁入 `packages/media-runtime` 和 `packages/server`。
-- `MediaGenerationPort` / `SpeechSynthesisPort` 统一承接生图与配音；server 使用官方 MCP SDK 调用已授权工具，Trace 由 MCP 平台统一记录；web 仅增加设置与 API 接线。
-- `packages/core/src/storage/schema.ts` 仅扩展 V1 `image_workflows.kind` 为 `comfyui/novelai/openai/mcp`，canon 扩展表与其余冻结 DDL 保持不变；旧 v110 链未恢复。
-- `media-workflow-migration.test.ts` 改为验证 V1 新库、四种 kind、非法 kind 拒绝与 `node_images` 外键；`core-db-schema.test.ts` 同步登记该项有意结构差异。
-- H5 使用真实合成 MCP 会话完成视觉 DNA 更新、生图、`media_blobs` 入库、按段配音与三次工具调用 Trace。
-- 修复 `live-wiring-gate.test.ts` 夹具路径以匹配 `packages/media-runtime/src/` 迁移；修复 `scripts/legacy-v109/migrate.ts` 显式递归解引用媒体目录，绕过 Node 22 Linux 下 `cpSync({ dereference: true })` 保留符号链接的回归；放宽 `wave-a2-store-safety.test.ts` 磁盘并发墙钟阈值（50→500ms）并增加单份合并 `.sandbox.json` 结构断言。
-- 验证：`invariants`、`typecheck`、Biome（1844 文件）、`test`（514 文件 / 3717 用例通过，9 个 `.live.test.ts` 跳过）、`build`、`scripts:loadable`（9 文件）、`check:heavy-cards`（30/30）、`check-visual-stage-budget`（2435/2500）、`repro-findings`（全通过）均退出 0；首屏 JS 122.3/200 KB、CSS 6.0/14 KB、总 CSS 14.4/38 KB、Play 分包 45.6/55 KB、字体 0。
-- 浏览器实测已开启视觉舞台与 MCP 模块，MCP 生图表单和配音服务器/工具选择均正常显示。
+- 预设截断时的隐藏块修复见 ADR-0197，原始数据与导出卡的结构保留。实玩后以同一条被截断的原文复验。
 
-## 下一步
-- 执行后续 K1 步骤：迁移调用方到 `CoreDb.repos` 与领域窄端口，删除 `StoryStore` 和旧 `store/` 代理，并移除 ADR-0191 的过渡合并组规则。
-- K1-C 更新迁移指标与文档；`terminal-migration.test.ts` 已覆盖 V1/v60/v109 合成旧库、双驱动规范化字节等价和失败清理。
-- 按需继续真实 MCP 服务器配置与授权体验；当前自动化只使用本地合成服务。
+## 验收
+- pnpm check 分项执行，受检目录使用 pnpm exec biome check packages/ .agents/ apps/。原有根目录未跟踪文件未纳入格式化。脚本加载 9 项，合成重卡 30 项，变异自测 3 项。
+- 离线单测 573 文件、3981 个用例，16 跳过。满载时有 1 项正则耗时超过 15ms，独立复跑 4/4 通过。视觉舞台懒加载独立复跑 6/6 通过。最后 3 条截断回归先红后绿，受影响的兼容与正文测试共 646 通过、2 跳过。离线评测 269 通过。Playwright 使用独立服务和模拟渠道，桌面 178 通过。手机 173 通过、1 项刷新计数过早，改成先确认上一轮已读回，两端相关用例各 8/8 复测通过。共 6 跳过。最后一行手机布局修正专项 15/15。
+- TLC 44968 个不同状态，20 文件无漂移，repro-findings 19 条成立。Knip 在全仓报告 23 个文件和 366 个导出候选，包含 CLI 入口与再导出，未批量删除。
+- 前端首屏 gzip JS 126.7 KB、CSS 6.2 KB，总 CSS 19.2 KB，Play 49.5 KB，打包字体 0 个。
+- 在用库顶层 145/145 张卡通过静态映射，独立样本 211/214，3 份 JSON 缺少卡数据。统计口径不含批量模型实玩。
+- Windows x64 便携包冷启动、隔离数据目录与真实重卡实玩通过。Magpie 的 opencode-go/deepseek-v4.1-flash 覆盖开局、跨重启对话、撤权读回、附加书命中、工坊、场记与结算、改写及截断续写。Vertex 零调用。
 
-## 眼下要注意
-- `StoryStore` 仍保留组合根职责：数据库打开/迁移、安全点、备份恢复、故事包导入与分块回填；这些位置不属于仓储委托方法。
-- 全量测试并行时 `sync-engine.test.ts` 会出现计时相关失败，单独复跑通过；记录真实退出码，不修改断言。
-- Live Gate A 仍缺源数据库、30 条消息、F0 配对与标注；真实跑前先修 `turn-mode-compare.ts:424-447` 的种子传递。
+## 注意事项
+- 大型世界书默认只用上下文预算的一半扫描。测试故事将预算设为 64000，未改变产品默认值。导入预设的输出上限仍会影响长回复。
+- 沙箱默认不会加载未经授权的远程模块，可能看到资源拦截与原卡诊断。禁止通过放宽 CSP 消除告警。
+- 手机验收使用 Chromium 390×844 触控视口，未覆盖真机。个人存档未迁移，真卡、渠道与凭证未进分发包。
+- 勿在存有玩家数据的 dist-release 里重打包。测试服务避开浏览器禁止的 5060、5061 端口。
+- 继续 K1 时保留 StoryStore 的组合根职责，迁移到 CoreDb.repos 与领域窄端口后再删除仓储代理。

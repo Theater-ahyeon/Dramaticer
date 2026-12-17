@@ -233,6 +233,7 @@ describe("W3-M2 按需视觉舞台与多角色配音（零首屏开销、真实�
 			expect(api.getStoryBootstrap).toHaveBeenCalled();
 		});
 
+		fireEvent.click(await playView.findByTestId(NEXT_TESTIDS.topbarMoreBtn));
 		expect(playView.queryByTestId(NEXT_TESTIDS.companionToggleBtn)).toBeNull();
 		expect(playView.queryByTestId("companion-stage")).toBeNull();
 		expect(playView.queryByTestId(NEXT_TESTIDS.visualStageDrawer)).toBeNull();
@@ -647,10 +648,12 @@ describe("W3-M2 按需视觉舞台与多角色配音（零首屏开销、真实�
 			</MemoryRouter>,
 		);
 
+		fireEvent.click(await screen.findByTestId(NEXT_TESTIDS.topbarMoreBtn));
 		const companionBtn = await screen.findByTestId(
 			NEXT_TESTIDS.companionToggleBtn,
 		);
 		fireEvent.click(companionBtn);
+		expect(screen.queryByTestId(NEXT_TESTIDS.topbarMorePopover)).toBeNull();
 
 		const stageEl = await screen.findByTestId("companion-stage");
 		await waitFor(() => {

@@ -279,6 +279,7 @@ export const situationSlotPlugin: PluginDefinition = {
 			createSituationSlotProvider(
 				requireSlotStore(SITUATION_SLOT_PLUGIN, values),
 				{
+					cardVariablesOnly: values.cardVariablesOnly === true,
 					skipCodexDuplicates: values.skipCodexDuplicates === true,
 				},
 			),

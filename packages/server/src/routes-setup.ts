@@ -82,8 +82,11 @@ export function handleOpenings(
 		storyId,
 		kinds: [OPENING_JOB_KIND, OPENING_CANDIDATES_JOB_KIND],
 	});
+	// 失败退回队列的任务要等下一次调度，玩家此时需要能点「重新生成」。
 	const generating = activeOpeningJobs.some(
-		(job) => job.status === "pending" || job.status === "running",
+		(job) =>
+			job.status === "running" ||
+			(job.status === "pending" && job.lastError === null),
 	);
 	const view: StoryOpeningsView = {
 		storyId,

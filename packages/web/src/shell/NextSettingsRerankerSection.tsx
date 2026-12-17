@@ -23,11 +23,11 @@ export function NextSettingsRerankerSection({
 	channels,
 	onChannelsChange,
 }: {
-	readonly channels: ChannelsView | null;
+	readonly channels: ChannelsView;
 	readonly onChannelsChange: (next: ChannelsView) => void;
 }) {
 	const [draft, setDraft] = useState<RerankerDraft>(() =>
-		buildRerankerDraft(channels?.reranker ?? null),
+		buildRerankerDraft(channels.reranker),
 	);
 	const [busy, setBusy] = useState(false);
 	const [probing, setProbing] = useState(false);
@@ -35,9 +35,8 @@ export function NextSettingsRerankerSection({
 	const [status, setStatus] = useState<string | null>(null);
 
 	useEffect(() => {
-		if (channels === null) return;
 		setDraft(buildRerankerDraft(channels.reranker));
-	}, [channels]);
+	}, [channels.reranker]);
 
 	const update = (patch: Partial<RerankerDraft>): void => {
 		setDraft((previous) => ({ ...previous, ...patch }));
@@ -46,7 +45,7 @@ export function NextSettingsRerankerSection({
 	};
 
 	const save = async (): Promise<void> => {
-		if (busy || channels === null) return;
+		if (busy) return;
 		const parsed = parseRerankerDraft(draft);
 		if (parsed.errors.length > 0) {
 			setError(parsed.errors[0]?.message ?? "请检查重排序配置");

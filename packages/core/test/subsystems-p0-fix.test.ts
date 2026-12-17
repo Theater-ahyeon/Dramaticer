@@ -82,7 +82,7 @@ async function startMockOpenAiServer(
 }
 
 describe("P0 子系统修复（核心内核）", () => {
-	it("OpenAI 兼容渠道在 reasoning:false 或 reasoning:'off' 时透传 enable_thinking:false，并跳过官方端点与已有字段", async () => {
+	it("OpenAI 兼容渠道在 reasoning:false 或 reasoning:'off' 时按模型关闭思考，并跳过官方端点与已有字段", async () => {
 		const httpsOrigin = (host: string) =>
 			["https", "://", host, "/v1"].join("");
 		expect(isOfficialOpenAiBaseUrl(httpsOrigin("api.openai.com"))).toBe(true);
@@ -95,6 +95,21 @@ describe("P0 子系统修复（核心内核）", () => {
 			model: "m",
 			enable_thinking: false,
 		});
+		for (const model of [
+			"deepseek-v4-pro",
+			"opencode-go/deepseek-v4.1-flash",
+		]) {
+			expect(applyDisableThinkingToOpenAiPayload({ model })).toEqual({
+				model,
+				thinking: { type: "disabled" },
+			});
+			expect(
+				applyDisableThinkingToOpenAiPayload({
+					model,
+					thinking: { type: "enabled" },
+				}),
+			).toBeUndefined();
+		}
 		expect(
 			applyDisableThinkingToOpenAiPayload({
 				model: "m",
@@ -134,7 +149,6 @@ describe("P0 子系统修复（核心内核）", () => {
 			timeoutMs: 10_000,
 		});
 
-		// 1) channels.yaml reasoning: false -> 透传 enable_thinking: false
 		const s1 = channel.stream({
 			model: {
 				id: "deepseek-v4.1-flash",
@@ -147,9 +161,8 @@ describe("P0 子系统修复（核心内核）", () => {
 		for await (const _ of s1) {
 		}
 		await s1.result();
-		expect(mock.bodies[0]?.enable_thinking).toBe(false);
+		expect(mock.bodies[0]?.thinking).toEqual({ type: "disabled" });
 
-		// 2) reasoning: true 且未关闭 -> 不注入 enable_thinking
 		const s2 = channel.stream({
 			model: {
 				id: "deepseek-v4.1-flash",
@@ -163,9 +176,8 @@ describe("P0 子系统修复（核心内核）", () => {
 		for await (const _ of s2) {
 		}
 		await s2.result();
-		expect(mock.bodies[1]?.enable_thinking).toBeUndefined();
+		expect(mock.bodies[1]?.thinking).toBeUndefined();
 
-		// 3) reasoning: true 但单次请求显式 reasoning: "off" -> 透传 enable_thinking: false
 		const s3 = channel.stream({
 			model: {
 				id: "deepseek-v4.1-flash",
@@ -179,7 +191,7 @@ describe("P0 子系统修复（核心内核）", () => {
 		for await (const _ of s3) {
 		}
 		await s3.result();
-		expect(mock.bodies[2]?.enable_thinking).toBe(false);
+		expect(mock.bodies[2]?.thinking).toEqual({ type: "disabled" });
 	});
 
 	it("对拒收 enable_thinking 的严格厂商自动降级重试并记住跳过", async () => {

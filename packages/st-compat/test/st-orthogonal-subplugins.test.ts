@@ -1089,6 +1089,22 @@ describe("Ticket 06: 4 个正交 ST 兼容子插件", () => {
 			}),
 		});
 		cardCodec.importContent(store, "s-wb", { card: parsedCard });
+		const attached = cardCodec.parseWorld(
+			JSON.stringify({
+				name: "地道图",
+				entries: {
+					"1": {
+						uid: 1,
+						key: ["密道"],
+						constant: false,
+						position: 0,
+						comment: "出口",
+						content: "出口在枯井内。",
+					},
+				},
+			}),
+		);
+		cardCodec.importContent(store, "s-wb", { worlds: [attached] });
 		presetCodec.importPreset(store, "s-wb", {
 			preset: JSON.stringify({
 				name: "测试对齐预设",
@@ -1155,6 +1171,11 @@ describe("Ticket 06: 4 个正交 ST 兼容子插件", () => {
 				(s) => s.segmentId === "lore_constant",
 			);
 			expect(loreConst?.messages[0]?.content).toContain("客栈正门朝南");
+			expect(loreConst?.messages[0]?.content).not.toContain("出口在枯井内");
+			expect(
+				assembled.segments.find((s) => s.segmentId === "lore_dynamic")
+					?.messages[0]?.content,
+			).toContain("出口在枯井内");
 			// 仅 2 条概率条目各抽 1 次，不会因为 lore_constant + lore_dynamic 并发跑两遍变成 4 次
 			expect(randomCalls).toBe(2);
 		} finally {

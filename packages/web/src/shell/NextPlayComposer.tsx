@@ -22,13 +22,10 @@ import type { ComposerSendKind, ComposerStore } from "../lib/composer-store";
 import type { StreamingStore } from "../lib/streaming-store";
 import { useToast } from "../lib/toast";
 import { useStorySandboxHost } from "../sandbox/story-sandbox-context";
+import { ComposerTools, ContinueMenu, VoiceInput } from "./ComposerTools";
 import { NextQuickReplyBar } from "./NextQuickReplyBar";
 import { readFileAsDataUrl } from "./appearance";
-import {
-	type SpeechRecognitionLike,
-	getSpeechRecognitionCtor,
-	streamImpersonateDraft,
-} from "./impersonate-stream";
+import { streamImpersonateDraft } from "./impersonate-stream";
 import { NEXT_TESTIDS } from "./testids";
 import { useComposerCommand } from "./use-composer-command";
 
@@ -36,12 +33,11 @@ export { streamImpersonateDraft } from "./impersonate-stream";
 
 type TurnPushKind = NonNullable<TurnRequest["push"]>;
 
-const PUSH_OPTIONS: readonly (readonly [TurnPushKind, string])[] = [
-	["advance", "单段"],
-	["quick", "本场"],
-	["jump", "跳转"],
-];
-
+const LazyCardWidgets = lazy(() =>
+	import("../sandbox/StorySandboxLaunchers").then((m) => ({
+		default: m.FloatingCardLauncher,
+	})),
+);
 const LazySandboxScriptButtonsBar = lazy(() =>
 	import("../sandbox/StorySandboxLaunchers").then((m) => ({
 		default: m.SandboxScriptButtonsBar,
@@ -61,6 +57,7 @@ export interface ComposerAttachment {
 }
 
 export interface QueuedTurnMessage {
+	readonly attachments?: readonly ComposerAttachment[];
 	readonly id: string;
 	readonly text: string;
 	readonly sendKind: ComposerSendKind;
@@ -93,7 +90,6 @@ export interface NextPlayComposerProps {
 	readonly onStop: () => void;
 	readonly onPush: (push: TurnPushKind) => void;
 	readonly onChangeMode: (mode: WritingMode) => void;
-	readonly onOpenWorkbench: () => void;
 	readonly onOpenAssistant?: (prompt?: string) => void;
 	readonly impersonateFetch?: typeof fetch;
 }
@@ -123,7 +119,6 @@ export const NextPlayComposer = memo(function NextPlayComposer({
 	onStop,
 	onPush,
 	onChangeMode,
-	onOpenWorkbench,
 	onOpenAssistant,
 	impersonateFetch,
 }: NextPlayComposerProps) {
@@ -148,12 +143,13 @@ export const NextPlayComposer = memo(function NextPlayComposer({
 	const [attachments, setAttachments] = useState<readonly ComposerAttachment[]>(
 		[],
 	);
-	const [pushMenuOpen, setPushMenuOpen] = useState(false);
-	const [listening, setListening] = useState(false);
+
 	const [impersonating, setImpersonating] = useState(false);
-	const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+
 	const impersonateAbortRef = useRef<AbortController | null>(null);
 	const attachSeqRef = useRef(0);
+	const pickerRef = useRef<HTMLInputElement>(null);
+	const textRef = useRef<HTMLTextAreaElement>(null);
 	const { routeCommand, submitText } = useComposerCommand({
 		...draft,
 		storyId,
@@ -182,7 +178,10 @@ export const NextPlayComposer = memo(function NextPlayComposer({
 		async (files: readonly File[]) => {
 			const next: ComposerAttachment[] = [];
 			for (const file of files) {
-				if (next.length + attachments.length >= 4) break;
+				if (next.length + attachments.length >= 4) {
+					toast("每轮最多 4 个附件，剩余文件可在下一轮发送");
+					break;
+				}
 				try {
 					const dataUrl = await readFileAsDataUrl(file);
 					next.push({
@@ -215,37 +214,6 @@ export const NextPlayComposer = memo(function NextPlayComposer({
 			}
 		}
 		if (files.length > 0) void appendFiles(files);
-	};
-
-	const handleToggleVoice = () => {
-		if (listening && recognitionRef.current !== null) {
-			recognitionRef.current.stop();
-			setListening(false);
-			return;
-		}
-		const Ctor = getSpeechRecognitionCtor();
-		if (Ctor === null) {
-			toast("当前浏览器不支持语音听写（SpeechRecognition）");
-			return;
-		}
-		const rec = new Ctor();
-		rec.lang = "zh-CN";
-		rec.interimResults = false;
-		rec.maxAlternatives = 1;
-		rec.onresult = (event) => {
-			const transcript = event.results[0]?.[0]?.transcript?.trim() ?? "";
-			if (transcript) {
-				const current = composerStore.getSnapshot().text;
-				composerStore.setText(
-					current ? `${current} ${transcript}` : transcript,
-				);
-			}
-		};
-		rec.onerror = () => setListening(false);
-		rec.onend = () => setListening(false);
-		recognitionRef.current = rec;
-		setListening(true);
-		rec.start();
 	};
 
 	const handleImpersonate = async () => {
@@ -283,6 +251,10 @@ export const NextPlayComposer = memo(function NextPlayComposer({
 	};
 
 	const submitOrQueue = () => {
+		if (generating && queuedMessage) {
+			toast("已有一条待发消息。请先取消待发，或等它发出后再发送。");
+			return;
+		}
 		const text = draft.text.trim();
 		if (!text && attachments.length === 0) return;
 		void submitText(text);
@@ -346,16 +318,23 @@ export const NextPlayComposer = memo(function NextPlayComposer({
 						})
 					}
 					onQueue={(text) =>
-						onQueue({
-							id: `q-${Date.now()}`,
-							text,
-							sendKind: draft.sendKind,
-							oocNote: draft.oocNote.trim(),
-						})
+						queuedMessage
+							? toast("已有一条待发消息，请先取回或等它发出")
+							: onQueue({
+									id: `q-${Date.now()}`,
+									text,
+									sendKind: draft.sendKind,
+									oocNote: draft.oocNote.trim(),
+								})
 					}
 					onPush={onPush}
 					onOpenAssistant={onOpenAssistant}
 				/>
+				{sandboxHost.enabled && sandboxHost.floatingWidgets.length > 0 ? (
+					<Suspense fallback={null}>
+						<LazyCardWidgets />
+					</Suspense>
+				) : null}
 				{sandboxHost.enabled && sandboxHost.scriptButtons.length > 0 ? (
 					<Suspense fallback={null}>
 						<LazySandboxScriptButtonsBar />
@@ -368,16 +347,38 @@ export const NextPlayComposer = memo(function NextPlayComposer({
 							className="next-queue-chip"
 							data-testid={NEXT_TESTIDS.composerQueueChip}
 						>
-							<span>待发墨签：{queuedMessage.text.slice(0, 36)}</span>
+							<span>
+								{generating ? "下一轮发送" : "待发"}「
+								{queuedMessage.text.slice(0, 36) || "附件"}」
+							</span>
 							<button
 								type="button"
 								className="next-btn next-btn-ghost"
 								style={{ minHeight: "24px", padding: "0 6px" }}
-								aria-label="取消待发墨签"
+								aria-label="取消待发并取回草稿"
 								data-testid={NEXT_TESTIDS.composerQueueCancelBtn}
-								onClick={onCancelQueue}
+								onClick={() => {
+									const files = [
+										...(queuedMessage.attachments ?? []),
+										...attachments,
+									];
+									if (files.length > 4)
+										return toast("请先移除部分附件，再取回待发内容");
+									setAttachments(files);
+									onCancelQueue();
+									composerStore.patch({
+										text: [queuedMessage.text, draft.text]
+											.filter(Boolean)
+											.join("\n"),
+										sendKind: queuedMessage.sendKind,
+										oocNote: [queuedMessage.oocNote, draft.oocNote]
+											.filter(Boolean)
+											.join("\n"),
+									});
+									textRef.current?.focus();
+								}}
 							>
-								×
+								取回
 							</button>
 						</span>
 					</div>
@@ -413,63 +414,132 @@ export const NextPlayComposer = memo(function NextPlayComposer({
 					<input
 						type="text"
 						className="next-input"
-						placeholder="附带本轮 OOC 导演说明（不写入楼层原文）"
+						placeholder="仅本轮使用的场外说明"
 						value={draft.oocNote}
 						onChange={(event) => composerStore.setOocNote(event.target.value)}
 					/>
 				) : null}
 
-				<div className="next-composer-row">
-					<button
-						type="button"
-						className="next-btn next-btn-touch"
-						aria-label="打开世界工作台"
-						data-testid={NEXT_TESTIDS.composerWorldBtn}
-						onClick={onOpenWorkbench}
-					>
-						世界
-					</button>
+				<div className="next-writing-area">
+					<div className="next-composer-row">
+						<textarea
+							title={isMobile ? undefined : "Enter 发送，Shift+Enter 换行"}
+							ref={textRef}
+							className="next-textarea"
+							aria-label={
+								draft.sendKind === "ooc"
+									? "场外说明"
+									: "写下你的行动、对白或场外说明…"
+							}
+							rows={2}
+							placeholder={
+								generating
+									? isMobile
+										? "写好下一句，点排队发送…"
+										: canSteer
+											? "Enter 排入下一轮，Ctrl+Enter 即时引导当前规划…"
+											: "正在落笔… Enter 可将下句排入待发队列"
+									: draft.sendKind === "ooc"
+										? "给作者的场外说明…"
+										: isMobile
+											? "写行动或对白…"
+											: "写下行动或对白…"
+							}
+							value={draft.text}
+							onChange={(event) => composerStore.setText(event.target.value)}
+							onKeyDown={handleKeyDown}
+							onPaste={handlePaste}
+							data-testid={NEXT_TESTIDS.composerTextarea}
+						/>
 
-					<textarea
-						className="next-textarea"
-						rows={2}
-						placeholder={
-							generating
-								? canSteer
-									? "Enter 排入下一轮，Ctrl+Enter 即时引导当前规划…"
-									: "正在落笔… Enter 可将下句排入待发队列"
-								: "写下你的行动、对白或场外说明…"
-						}
-						value={draft.text}
-						onChange={(event) => composerStore.setText(event.target.value)}
-						onKeyDown={handleKeyDown}
-						onPaste={handlePaste}
-						data-testid={NEXT_TESTIDS.composerTextarea}
-					/>
+						{generating ? (
+							<button
+								type="button"
+								className="next-btn"
+								data-testid={NEXT_TESTIDS.composerStopBtn}
+								onClick={onStop}
+							>
+								停下
+							</button>
+						) : null}
 
-					{generating ? (
-						<button
-							type="button"
-							className="next-btn"
-							data-testid={NEXT_TESTIDS.composerStopBtn}
-							onClick={onStop}
-						>
-							停下
-						</button>
-					) : null}
+						{canSteer ? (
+							<button
+								type="button"
+								className="next-btn"
+								disabled={!draft.text.trim()}
+								data-testid={NEXT_TESTIDS.composerSteerBtn}
+								onClick={submitSteer}
+							>
+								引导
+							</button>
+						) : null}
+					</div>
 
-					{canSteer ? (
-						<button
-							type="button"
-							className="next-btn"
-							disabled={!draft.text.trim()}
-							data-testid={NEXT_TESTIDS.composerSteerBtn}
-							onClick={submitSteer}
-						>
-							引导
-						</button>
-					) : null}
+					<div className="next-composer-bar">
+						<div className="next-composer-tools">
+							<select
+								aria-label="写法"
+								className="next-select"
+								style={{ width: "auto" }}
+								value={turnMode}
+								data-testid={NEXT_TESTIDS.composerModeSelect}
+								onChange={(e) => onChangeMode(e.target.value as WritingMode)}
+							>
+								<option value="fast">快速</option>
+								<option value="plan">规划</option>
+								<option value="deep">深度</option>
+							</select>
 
+							<select
+								aria-label="发言类型"
+								className="next-select"
+								style={{ width: "auto" }}
+								value={draft.sendKind}
+								data-testid={NEXT_TESTIDS.composerSendKindSelect}
+								onChange={(e) =>
+									composerStore.setSendKind(e.target.value as ComposerSendKind)
+								}
+							>
+								<option value="ic">对话</option>
+								<option value="ooc">场外说明</option>
+								<option value="note">对话 + 说明</option>
+							</select>
+
+							<ContinueMenu generating={generating} onPush={onPush} />
+						</div>
+						<ComposerTools key={storyId} mobile={isMobile} active={active}>
+							<button
+								type="button"
+								className={
+									impersonating ? "next-btn next-btn-primary" : "next-btn"
+								}
+								disabled={generating || !storyId}
+								aria-busy={impersonating}
+								data-testid={NEXT_TESTIDS.composerImpersonateBtn}
+								onClick={() => void handleImpersonate()}
+							>
+								{impersonating ? "停止代笔" : "替我写一句"}
+							</button>
+							<VoiceInput active={active} composerStore={composerStore} />
+							<button
+								type="button"
+								className="next-btn"
+								onClick={() => pickerRef.current?.click()}
+							>
+								附件
+							</button>
+							<input
+								ref={pickerRef}
+								type="file"
+								accept="image/*,text/*"
+								multiple
+								hidden
+								data-testid={NEXT_TESTIDS.composerAttachInput}
+								onChange={handleFileChange}
+							/>
+						</ComposerTools>
+					</div>
 					<button
 						type="button"
 						className="next-btn next-btn-primary"
@@ -479,109 +549,6 @@ export const NextPlayComposer = memo(function NextPlayComposer({
 					>
 						{generating ? "排队" : "发送"}
 					</button>
-				</div>
-
-				<div className="next-composer-bar">
-					<div className="next-composer-tools">
-						<select
-							aria-label="写法"
-							className="next-select"
-							style={{ width: "auto" }}
-							value={turnMode}
-							data-testid={NEXT_TESTIDS.composerModeSelect}
-							onChange={(e) => onChangeMode(e.target.value as WritingMode)}
-						>
-							<option value="fast">快速</option>
-							<option value="plan">规划</option>
-							<option value="deep">深度</option>
-						</select>
-
-						<select
-							aria-label="发言类型"
-							className="next-select"
-							style={{ width: "auto" }}
-							value={draft.sendKind}
-							data-testid={NEXT_TESTIDS.composerSendKindSelect}
-							onChange={(e) =>
-								composerStore.setSendKind(e.target.value as ComposerSendKind)
-							}
-						>
-							<option value="ic">对话</option>
-							<option value="ooc">OOC</option>
-							<option value="note">对话 + OOC</option>
-						</select>
-
-						<div style={{ position: "relative" }}>
-							<button
-								type="button"
-								className="next-btn"
-								disabled={generating}
-								data-testid={NEXT_TESTIDS.composerContinueBtn}
-								onClick={() => setPushMenuOpen((prev) => !prev)}
-							>
-								继续生成 ▾
-							</button>
-							{pushMenuOpen ? (
-								<div
-									className="next-popover"
-									style={{ bottom: "42px", left: 0, position: "absolute" }}
-								>
-									<div className="next-stack">
-										{PUSH_OPTIONS.map(([kind, label]) => (
-											<button
-												key={kind}
-												type="button"
-												className="next-btn next-btn-ghost"
-												onClick={() => {
-													setPushMenuOpen(false);
-													onPush(kind);
-												}}
-											>
-												{label}
-											</button>
-										))}
-									</div>
-								</div>
-							) : null}
-						</div>
-
-						<button
-							type="button"
-							className={
-								impersonating ? "next-btn next-btn-primary" : "next-btn"
-							}
-							disabled={generating || !storyId}
-							aria-busy={impersonating}
-							data-testid={NEXT_TESTIDS.composerImpersonateBtn}
-							onClick={() => void handleImpersonate()}
-						>
-							{impersonating ? "停止代笔" : "替我写一句"}
-						</button>
-					</div>
-
-					<div className="next-composer-tools">
-						<button
-							type="button"
-							className={listening ? "next-btn next-btn-primary" : "next-btn"}
-							aria-pressed={listening}
-							aria-label="语音输入"
-							data-testid={NEXT_TESTIDS.composerVoiceBtn}
-							onClick={handleToggleVoice}
-						>
-							{listening ? "停止听写" : "语音"}
-						</button>
-						<label className="next-btn">
-							附件
-							<input
-								type="file"
-								accept="image/*,text/*"
-								multiple
-								hidden
-								data-testid={NEXT_TESTIDS.composerAttachInput}
-								onChange={handleFileChange}
-							/>
-						</label>
-					</div>
 				</div>
 			</div>
 		</section>

@@ -1,6 +1,7 @@
 // ADR-0191 过渡合并组的集成验收：真实子进程执行门禁，合成仓库树不写仓库根产物。
 import { spawn } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
@@ -65,7 +66,7 @@ function put(dir: string, files: Record<string, string>) {
 }
 
 function makeFixture(): string {
-	const dir = mkdtempSync(join(repoRoot, "packages", "core", "test", ".tmp-gate-merge-"));
+	const dir = mkdtempSync(join(tmpdir(), "dramaticer-gate-merge-"));
 	tmpDirs.push(dir);
 	put(dir, BEFORE);
 	return dir;
@@ -110,6 +111,9 @@ async function lockBaseline(dir: string): Promise<string> {
 
 function makePreRelaxationGate(dir: string): string {
 	const scriptsDir = join(dir, "scripts");
+	// 旧规则副本也要加载同一份 TypeScript，夹具留在全仓扫描范围外。
+	mkdirSync(join(dir, "node_modules"), { recursive: true });
+	symlinkSync(join(repoRoot, "node_modules", "typescript"), join(dir, "node_modules", "typescript"), "junction");
 	mkdirSync(scriptsDir, { recursive: true });
 	for (const module of GATE_MODULES) {
 		cpSync(join(repoRoot, "scripts", module), join(scriptsDir, module));

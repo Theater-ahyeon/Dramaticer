@@ -19,6 +19,7 @@ import type {
 	CompiledEntityMatcher,
 	EntityTextMatch,
 } from "../lib/entity-matcher";
+import { ActionDisclosure } from "./ActionDisclosure";
 import { InlineFloorEditor } from "./InlineFloorEditor";
 import {
 	NextFloorGreetingSwitcher,
@@ -490,7 +491,7 @@ export const NextFloorList = memo(function NextFloorList({
 										}
 									/>
 								</div>
-								<span>·</span>
+
 								<button
 									type="button"
 									className="next-btn next-btn-ghost"
@@ -505,9 +506,15 @@ export const NextFloorList = memo(function NextFloorList({
 								>
 									新增版本
 								</button>
-								{!isMobile ? (
+							</>
+						) : null}
+						{!isStreaming &&
+						(onRetractLast ||
+							onOpenDagAtNode ||
+							(!isMobile && node.role === "assistant")) ? (
+							<ActionDisclosure label="更多操作" active={active}>
+								{node.role === "assistant" && !isMobile ? (
 									<>
-										<span>·</span>
 										<button
 											type="button"
 											className="next-btn next-btn-ghost"
@@ -517,43 +524,40 @@ export const NextFloorList = memo(function NextFloorList({
 										</button>
 									</>
 								) : null}
-							</>
-						) : null}
-						{onRetractLast ? (
-							<>
-								{node.role === "assistant" ? <span>·</span> : null}
-								<button
-									type="button"
-									className="next-btn next-btn-ghost"
-									disabled={isStreaming}
-									data-testid={NEXT_TESTIDS.floorRetractBtn}
-									onClick={() => onRetractLast(node)}
-								>
-									撤回本楼
-								</button>
-							</>
-						) : null}
-						{onOpenDagAtNode ? (
-							<>
-								<span>·</span>
-								<button
-									type="button"
-									className="next-btn next-btn-ghost"
-									data-testid={NEXT_TESTIDS.floorActionCompareBtn}
-									onClick={() => onOpenDagAtNode(node, "compare")}
-								>
-									对比支线
-								</button>
-								<span>·</span>
-								<button
-									type="button"
-									className="next-btn next-btn-ghost"
-									data-testid={NEXT_TESTIDS.floorActionReplayBtn}
-									onClick={() => onOpenDagAtNode(node, "replay")}
-								>
-									从此楼重新提取
-								</button>
-							</>
+								{onRetractLast ? (
+									<>
+										<button
+											type="button"
+											className="next-btn next-btn-ghost"
+											data-testid={NEXT_TESTIDS.floorRetractBtn}
+											onClick={() => onRetractLast(node)}
+										>
+											撤回本楼
+										</button>
+									</>
+								) : null}
+								{onOpenDagAtNode ? (
+									<>
+										<button
+											type="button"
+											className="next-btn next-btn-ghost"
+											data-testid={NEXT_TESTIDS.floorActionCompareBtn}
+											onClick={() => onOpenDagAtNode(node, "compare")}
+										>
+											对比支线
+										</button>
+
+										<button
+											type="button"
+											className="next-btn next-btn-ghost"
+											data-testid={NEXT_TESTIDS.floorActionReplayBtn}
+											onClick={() => onOpenDagAtNode(node, "replay")}
+										>
+											从此楼重新提取
+										</button>
+									</>
+								) : null}
+							</ActionDisclosure>
 						) : null}
 						{locationHint ? (
 							<>

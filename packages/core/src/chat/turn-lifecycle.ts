@@ -364,7 +364,15 @@ export function resolveTurnBody(input: {
 	readonly turn: ModelTurnResult;
 }): { readonly text: string | null; readonly drift: "missing_commit" | null } {
 	if (input.mode !== "deep") {
-		return { text: input.turn.result.text, drift: null };
+		const { text, stopReason } = input.turn.result;
+		if (!text.trim()) {
+			throw new Error(
+				stopReason === "length"
+					? "模型已达到输出上限，尚未生成正文。请提高预设的输出上限或关闭思考。"
+					: "模型没有生成正文，请检查模型与预设。",
+			);
+		}
+		return { text, drift: null };
 	}
 	const draft = input.draft;
 	if (draft === null) throw new Error("深回合缺少草稿控制器");

@@ -177,7 +177,6 @@ describe("W2-A 新壳核心契约与性能门禁", () => {
 							onStop={noop}
 							onPush={noop}
 							onChangeMode={noop}
-							onOpenWorkbench={noop}
 						/>
 					</Profiler>
 				</ToastProvider>
@@ -259,7 +258,6 @@ describe("W2-A 新壳核心契约与性能门禁", () => {
 					onStop={noop}
 					onPush={noop}
 					onChangeMode={noop}
-					onOpenWorkbench={noop}
 				/>
 			</ToastProvider>,
 		);
@@ -282,7 +280,6 @@ describe("W2-A 新壳核心契约与性能门禁", () => {
 					onStop={noop}
 					onPush={noop}
 					onChangeMode={noop}
-					onOpenWorkbench={noop}
 				/>
 			</ToastProvider>,
 		);
@@ -404,6 +401,15 @@ describe("W2-A 新壳核心契约与性能门禁", () => {
 			roles: [],
 		};
 		expect(deriveHealthAlertText(healthy)).toBeNull();
+		expect(
+			deriveHealthAlertText({ ...healthy, light: "yellow", pendingCount: 1 }),
+		).toBeNull();
+		expect(
+			deriveHealthAlertText({ ...healthy, light: "yellow", runningCount: 1 }),
+		).toBeNull();
+		expect(deriveHealthAlertText({ ...healthy, light: "red" })).toContain(
+			"后台整理状态异常",
+		);
 		const unhealthy: BackgroundHealthView = {
 			...healthy,
 			light: "red",
@@ -639,9 +645,19 @@ describe("W2-A 新壳核心契约与性能门禁", () => {
 		expect(html).toContain(
 			`data-testid="${NEXT_TESTIDS.onboardingPreviewCard}"`,
 		);
+		const detailsOpenTag =
+			html.match(
+				new RegExp(
+					`<details[^>]*data-testid="${NEXT_TESTIDS.onboardingPreviewCard}"[^>]*>`,
+				),
+			)?.[0] ?? "";
+		expect(detailsOpenTag).not.toBe("");
+		expect(detailsOpenTag).not.toMatch(/\sopen(?:=|\s|>)/);
+		expect(html).toContain('aria-label="开局预览"');
+		expect(html).toContain("<summary>新建故事</summary>");
 		expect(html).toContain(`data-testid="${NEXT_TESTIDS.onboardingFloorZero}"`);
 		expect(html).toContain("第 0 楼");
-		expect(html).toContain("零模型调用");
+		expect(html).toContain("预览不消耗额度");
 		expect(fetchSpy).not.toHaveBeenCalled();
 	});
 

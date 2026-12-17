@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Page, expect, test } from "@playwright/test";
+import { NEXT_TESTIDS } from "../src/lib/testids";
 import { login, pathNodeCount } from "./helpers";
 
 interface CapturedRequest {
@@ -199,9 +200,11 @@ for (const fixture of FIXTURES) {
 		}
 
 		const before = await pathNodeCount(page, storyId);
-		const composer = page.getByRole("textbox", {
-			name: "写下你的行动、对白或场外说明…",
-		});
+		const composer = page.getByTestId(NEXT_TESTIDS.composerTextarea);
+		await expect(composer).toHaveAccessibleName(
+			"写下你的行动、对白或场外说明…",
+		);
+		await expect(composer).toHaveAttribute("placeholder", /行动或对白…/);
 		const action =
 			fixture.file === "mvu.json"
 				? "我查看灯塔与档案，推进变量，<raw-token>玩家秘密</raw-token>。"

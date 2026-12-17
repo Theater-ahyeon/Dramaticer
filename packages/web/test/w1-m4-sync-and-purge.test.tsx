@@ -255,6 +255,7 @@ describe("W1-M4 Web 加密同步面板、彻底删除故事与撤回尾楼 UI", 
 			},
 		];
 		const onRetractLast = vi.fn();
+		const onRerollLast = vi.fn();
 
 		render(
 			<NextFloorList
@@ -271,7 +272,7 @@ describe("W1-M4 Web 加密同步面板、彻底删除故事与撤回尾楼 UI", 
 				onFocusNode={vi.fn()}
 				onEntityClick={vi.fn()}
 				onOpenVersions={vi.fn()}
-				onRerollLast={vi.fn()}
+				onRerollLast={onRerollLast}
 				onAddCandidate={vi.fn()}
 				onRetractLast={onRetractLast}
 				onStartInlineEdit={vi.fn()}
@@ -286,7 +287,21 @@ describe("W1-M4 Web 加密同步面板、彻底删除故事与撤回尾楼 UI", 
 			/>,
 		);
 
+		expect(
+			screen.getByTestId(NEXT_TESTIDS.floorRerollBtn).closest("details"),
+		).toBeNull();
+		expect(
+			screen.getByTestId(NEXT_TESTIDS.floorAddCandidateBtn).closest("details"),
+		).toBeNull();
+		const moreSummary = screen.getByText("更多操作", { exact: true });
+		expect(moreSummary.tagName).toBe("SUMMARY");
+		const moreDetails = moreSummary.closest("details");
+		expect(moreDetails?.hasAttribute("open")).toBe(false);
+		fireEvent.click(moreSummary);
+		expect(moreDetails?.hasAttribute("open")).toBe(true);
+
 		const btn = screen.getByTestId(NEXT_TESTIDS.floorRetractBtn);
+		expect(btn.closest("details")).toBe(moreDetails);
 		expect(btn.textContent).toContain("撤回本楼");
 		fireEvent.click(btn);
 		expect(onRetractLast).toHaveBeenCalledWith(nodes[1]);

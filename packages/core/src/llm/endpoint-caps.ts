@@ -120,10 +120,13 @@ const OPENAI_THINKING_KEYS = [
 export function applyDisableThinkingToOpenAiPayload(
 	payload: unknown,
 ): Record<string, unknown> | undefined {
-	return isJsonObject(payload) &&
-		!OPENAI_THINKING_KEYS.some((key) => payload[key] !== undefined)
-		? { ...payload, enable_thinking: false }
-		: undefined;
+	if (!isJsonObject(payload)) return undefined;
+	if (OPENAI_THINKING_KEYS.some((key) => payload[key] !== undefined))
+		return undefined;
+	return typeof payload.model === "string" &&
+		/(?:^|\/)deepseek-v4\b/i.test(payload.model)
+		? { ...payload, thinking: { type: "disabled" } }
+		: { ...payload, enable_thinking: false };
 }
 
 const STRICT_UNKNOWN_PARAM_RE =
@@ -150,14 +153,6 @@ export function applyPromptCacheKeyToOpenAiPayload(
 		: undefined;
 }
 
-export function applyJsonObjectResponseFormatToOpenAiPayload(
-	payload: unknown,
-): Record<string, unknown> | undefined {
-	return isJsonObject(payload) && payload.response_format === undefined
-		? { ...payload, response_format: { type: "json_object" } }
-		: undefined;
-}
-
 function isOpenAiParamRejected(
 	status: number | null,
 	message: string | null | undefined,
@@ -176,10 +171,11 @@ export const isPromptCacheKeyRejectedError = (
 	message: string | null | undefined,
 ): boolean => isOpenAiParamRejected(status, message, /prompt_cache_key/i);
 
+const THINKING_PARAM = /\b(?:enable_)?thinking\b/i;
 export const isEnableThinkingRejectedError = (
 	status: number | null,
 	message: string | null | undefined,
-): boolean => isOpenAiParamRejected(status, message, /enable_thinking/i);
+): boolean => isOpenAiParamRejected(status, message, THINKING_PARAM);
 
 export const isJsonObjectRejectedError = (
 	status: number | null,
@@ -207,7 +203,7 @@ export function resolveOpenAiRejectedParamFallback(input: {
 	const { status, message } = input;
 	const msg = typeof message === "string" ? message : "";
 	const hasKey = /prompt_cache_key/i.test(msg);
-	const hasThink = /enable_thinking/i.test(msg);
+	const hasThink = THINKING_PARAM.test(msg);
 	const hasJson = /response_format|json_object/i.test(msg);
 	const base = {
 		nextDisableThinking: input.injectDisableThinking,

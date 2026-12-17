@@ -6,6 +6,7 @@ import {
 	expectNoHorizontalOverflow,
 	latestAssistantNodeId,
 	login,
+	openLastFloorMore,
 	pathNodeCount,
 } from "./helpers";
 
@@ -128,10 +129,12 @@ test.describe("故事页输入台与楼层操作（ui-v2/02）", () => {
 
 		// 划选改写（桌面）：末楼操作条里的「划选改写」打开内联改写条。
 		if (testInfo.project.name !== "mobile") {
+			const more = await openLastFloorMore(page);
 			await page
 				.getByTestId(NEXT_TESTIDS.floorLastActionLine)
 				.getByRole("button", { name: "划选改写" })
 				.click();
+			await expect(more).not.toHaveAttribute("open", "");
 			const replaceBar = page.getByTestId(NEXT_TESTIDS.replaceInlineBar);
 			await expect(replaceBar).toBeVisible();
 			// 没划选时取末楼正文末尾一段作为待改原文（`NextFloorList.tsx:238-242`）。
@@ -162,7 +165,18 @@ test.describe("故事页输入台与楼层操作（ui-v2/02）", () => {
 			.getByTestId(NEXT_TESTIDS.floorAddCandidateBtn)
 			.count();
 		expect(candidatesBefore).toBeGreaterThan(0);
+		const previousVersion = await latestAssistantNodeId(page, storyId);
 		await page.getByTestId(NEXT_TESTIDS.floorAddCandidateBtn).click();
+		// 同楼新版本不改变路径长度。等新末楼落库并显示再读取支线，避免把新增版本当成下一次重写的结果。
+		await expect
+			.poll(() => latestAssistantNodeId(page, storyId), { timeout: 60_000 })
+			.not.toBe(previousVersion);
+		const addedVersion = await latestAssistantNodeId(page, storyId);
+		await expect(
+			page
+				.getByTestId(`${NEXT_TESTIDS.floorItemPrefix}${addedVersion}`)
+				.getByTestId(NEXT_TESTIDS.floorRerollBtn),
+		).toBeEnabled();
 		await expect
 			.poll(() => pathNodeCount(page, storyId), { timeout: 60_000 })
 			.toBe(longPath);
@@ -182,6 +196,7 @@ test.describe("故事页输入台与楼层操作（ui-v2/02）", () => {
 
 		// 重写原因菜单：末楼「重写 ▾」暴露六个原因，选「别推这条线」后重写请求带 `reason`。
 		const rerollNode = await latestAssistantNodeId(page, storyId);
+		expect(rerollNode).toBe(addedVersion);
 		await page.getByTestId(NEXT_TESTIDS.floorRerollBtn).click();
 		const rerollMenu = page.getByTestId(NEXT_TESTIDS.floorRerollMenu);
 		await expect(rerollMenu).toBeVisible();
@@ -219,6 +234,12 @@ test.describe("故事页输入台与楼层操作（ui-v2/02）", () => {
 		await expect(
 			page.getByTestId(`${NEXT_TESTIDS.floorItemPrefix}${lastNode}`),
 		).toBeVisible();
+		await expect(
+			page
+				.getByTestId(`${NEXT_TESTIDS.floorItemPrefix}${lastNode}`)
+				.getByTestId(NEXT_TESTIDS.floorRerollBtn),
+		).toBeEnabled();
+		await openLastFloorMore(page);
 		await page.getByTestId(NEXT_TESTIDS.floorRetractBtn).click();
 		await expect
 			.poll(() => retracts.length, { timeout: 30_000 })

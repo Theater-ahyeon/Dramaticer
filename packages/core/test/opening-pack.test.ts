@@ -323,17 +323,21 @@ describe("开局包任务", () => {
 		expect(store.getOpeningPack("s1")?.payload.place).toBe("教室（第一版）");
 
 		// 输入变化（首条玩家消息出现）后重新生成，仍然只有一行。
+		const opening = '我推开门。\n请只写一段"对话"。';
 		store.appendNode({
 			id: "u1",
 			storyId: "s1",
 			parentId: null,
 			role: "user",
-			raw: "我推开门。",
+			raw: opening,
 		});
 		const third = await drain(store, client);
 		expect(third.runs.map((run) => run.status)).toEqual(["done"]);
 		expect(requests).toHaveLength(2);
-		expect(requests[1]?.messages[1]?.content).toContain("我推开门。");
+		const prompt = requests[1]?.messages[1]?.content;
+		expect(prompt).toContain(JSON.stringify(opening));
+		expect(prompt).toMatch(/仅返回.*directions.*JSON.*$/);
+		expect(requests[1]?.responseFormat).toBe("json_object");
 		expect(store.getOpeningPack("s1")?.payload.place).toBe("教室（第二版）");
 		expect(store.getOpeningPack("s1")?.sourceNodeId).toBe("u1");
 		expect(store.getStateDiffs("u1")).toEqual([]);

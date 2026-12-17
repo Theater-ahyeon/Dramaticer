@@ -86,12 +86,19 @@ function contextItem(
  */
 export function createSituationSlotProvider(
 	store: StoryStore,
-	options: { readonly skipCodexDuplicates?: boolean } = {},
+	options: {
+		readonly skipCodexDuplicates?: boolean;
+		readonly cardVariablesOnly?: boolean;
+	} = {},
 ): ContextSlotProvider {
 	const estimator = createTokenEstimator();
 	const skipCodexDuplicates = options.skipCodexDuplicates === true;
 	return {
-		packKey: skipCodexDuplicates ? "situation:codex" : "situation",
+		packKey: options.cardVariablesOnly
+			? "situation:card"
+			: skipCodexDuplicates
+				? "situation:codex"
+				: "situation",
 		provide(request): ContextSlotContent | null {
 			if (request.nodeId === null) return null;
 			const on =
@@ -100,6 +107,7 @@ export function createSituationSlotProvider(
 			if (!on) return null;
 			const card = renderSituationCard(store, request.storyId, request.nodeId, {
 				estimator,
+				cardVariablesOnly: options.cardVariablesOnly === true,
 				skipCodexDuplicates,
 			});
 			if (card === null) return null;

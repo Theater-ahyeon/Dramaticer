@@ -1,6 +1,6 @@
 import type { StorySettings } from "@dramaticer/protocol";
 import { useEffect, useRef, useState } from "react";
-import { useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import { api } from "../api";
 import { ErrorNotice } from "../components/ErrorNotice";
 import { NEXT_TESTIDS } from "./testids";
@@ -150,6 +150,12 @@ export function NextStoryPrefsView() {
 					<h1 className="next-page-title">设置</h1>
 					<p className="next-muted">这个故事的上下文预算与深度回合上限</p>
 				</div>
+				<Link
+					className="next-btn"
+					to={`/stories/${encodeURIComponent(storyId)}/play`}
+				>
+					返回故事
+				</Link>
 			</header>
 
 			<ErrorNotice error={loadError} />

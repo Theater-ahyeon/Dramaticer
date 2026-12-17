@@ -506,6 +506,7 @@ export class StoryPluginAssembler {
 				},
 				[SITUATION_SLOT_PLUGIN]: {
 					store,
+					cardVariablesOnly: !activePluginIds.has("native.memory-scene"),
 					skipCodexDuplicates: codexActive,
 				},
 				[WORLD_INDEX_SLOT_PLUGIN]: {

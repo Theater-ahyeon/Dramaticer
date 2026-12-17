@@ -28,15 +28,15 @@ export function deriveHealthAlertText(
 	health: BackgroundHealthView | null,
 ): string | null {
 	if (health === null) return null;
-	if (health.light === "green" && !health.paused && health.failures === 0) {
-		return null;
-	}
 	if (health.paused) return "后台整理已暂停，请在工作台检视器恢复或重试";
 	if (health.failures > 0) {
 		return `后台任务最近失败 ${health.failures} 次${health.error ? `：${health.error}` : ""}`;
 	}
-	if (health.light === "red" || health.light === "yellow") {
+	if (health.light === "red") {
 		return health.error ?? "后台整理状态异常，请打开工作台检视器排查";
+	}
+	if (health.staleBranches.some((branch) => branch.onCurrentBranch)) {
+		return "当前分支的后台记录需要重新提取";
 	}
 	return null;
 }

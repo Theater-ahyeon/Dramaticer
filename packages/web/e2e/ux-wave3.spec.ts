@@ -1,24 +1,15 @@
 import { DatabaseSync } from "node:sqlite";
-import { type Page, expect, test } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { NEXT_TESTIDS } from "../src/lib/testids";
 import {
 	DB_PATH,
+	clickTopbarMoreAction,
 	createImportedStory,
 	expectNoHorizontalOverflow,
 	login,
 } from "./helpers";
 
-/** 打开工作台并切到指定标签页；手机端先展开底屉。 */
-async function openWorkbenchTab(page: Page, tabId: string): Promise<void> {
-	const tab = page.getByTestId(`${NEXT_TESTIDS.workbenchTabPrefix}${tabId}`);
-	if (!(await tab.isVisible())) {
-		await page.getByTestId(NEXT_TESTIDS.workbenchToggleBtn).click();
-	}
-	await tab.click();
-	await expect(
-		page.getByTestId(`${NEXT_TESTIDS.workbenchPanelPrefix}${tabId}`),
-	).toBeVisible();
-}
+import { openWorkbenchTab } from "./workbench-helpers";
 
 test.describe("Wave 3A 双端交互与文案精修 E2E", () => {
 	test.beforeEach(async ({ page }) => {
@@ -42,10 +33,7 @@ test.describe("Wave 3A 双端交互与文案精修 E2E", () => {
 		// 切到故事页，阅读排版浮层反映同一份排版偏好。
 		await page.goto(`/stories/${storyId}/play`);
 		await expect(page.getByTestId(NEXT_TESTIDS.playView)).toBeVisible();
-		if (await page.getByTestId(NEXT_TESTIDS.topbarMoreBtn).isVisible()) {
-			await page.getByTestId(NEXT_TESTIDS.topbarMoreBtn).click();
-		}
-		await page.getByTestId(NEXT_TESTIDS.typographyBtn).click();
+		await clickTopbarMoreAction(page, NEXT_TESTIDS.typographyBtn);
 		const pop = page.getByTestId(NEXT_TESTIDS.typographyPopover);
 		await expect(pop).toBeVisible();
 		await expect(pop).toContainText("阅读排版");

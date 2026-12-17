@@ -4,11 +4,13 @@ import { type Page, expect, test } from "@playwright/test";
 import { NEXT_TESTIDS } from "../src/lib/testids";
 import {
 	DB_PATH,
+	clickTopbarMoreAction,
 	createImportedStory,
 	expectNoHorizontalOverflow,
 	latestAssistantNodeId,
 	login,
 } from "./helpers";
+import { openWorkbenchTab } from "./workbench-helpers";
 
 const BATCH_LORE_CARD = {
 	spec: "chara_card_v2",
@@ -92,16 +94,9 @@ async function measureOverflowPx(page: Page): Promise<number> {
 	);
 }
 
-/**
- * 点顶栏里的某个按钮：桌面把常用按钮平铺在顶栏，窄屏收进「更多」菜单。
- * 两个位置是同一份 `NEXT_TESTIDS`，这里按可见性自适应，不按视口名猜。
- */
+/** 顶栏二级操作统一先展开「更多 ▾」，点完对应按钮后菜单应收起。 */
 async function clickTopbarAction(page: Page, testId: string): Promise<void> {
-	const action = page.getByTestId(testId);
-	if (!(await action.isVisible())) {
-		await page.getByTestId(NEXT_TESTIDS.topbarMoreBtn).click();
-	}
-	await action.click();
+	await clickTopbarMoreAction(page, testId);
 }
 
 /** 时空树（原「分支树」）：入口在「支线 ▾」下拉菜单里。 */
@@ -111,21 +106,10 @@ async function openBranchTree(page: Page): Promise<void> {
 	await expect(page.getByTestId(NEXT_TESTIDS.branchDagDrawer)).toBeVisible();
 }
 
-/** 阅读排版：入口在顶栏，窄屏在「更多」菜单里。 */
+/** 阅读排版：桌面与窄屏均从顶栏「更多 ▾」菜单进入。 */
 async function openReadingPrefs(page: Page): Promise<void> {
 	await clickTopbarAction(page, NEXT_TESTIDS.typographyBtn);
 	await expect(page.getByTestId(NEXT_TESTIDS.typographyPopover)).toBeVisible();
-}
-
-/** 打开工作台的检视器签：工作台未展开时先展开（桌面是侧栏，窄屏是抽屉）。 */
-async function openInspector(page: Page): Promise<void> {
-	const inspectorTab = page.getByTestId(
-		`${NEXT_TESTIDS.workbenchTabPrefix}inspector`,
-	);
-	if (!(await inspectorTab.isVisible())) {
-		await page.getByTestId(NEXT_TESTIDS.workbenchToggleBtn).click();
-	}
-	await inspectorTab.click();
 }
 
 async function cleanupStory(page: Page, storyId: string | null): Promise<void> {
@@ -197,7 +181,7 @@ test.describe("Waves 13-15 新特性双视口端到端闭环", () => {
 			);
 
 			// 检视器签里的缓存摘要与三段前缀边界（现行壳没有独立 dialog 与 Sparkline）。
-			await openInspector(page);
+			await openWorkbenchTab(page, "inspector");
 			const inspector = page.getByTestId(
 				`${NEXT_TESTIDS.workbenchPanelPrefix}inspector`,
 			);
@@ -759,13 +743,7 @@ test.describe("Waves 13-15 新特性双视口端到端闭环", () => {
 			//    不存在（`.subtabs` 与 `[data-view="lore"]` 在 `packages/web/src` 零命中）；
 			//    设定签的真实入口是工作台的 `lore` 面板。这里断言该面板在两种视口下
 			//    都零横向溢出，并且世界书条目按卡片渲染。
-			const loreTab = page.getByTestId(
-				`${NEXT_TESTIDS.workbenchTabPrefix}lore`,
-			);
-			if (!(await loreTab.isVisible())) {
-				await page.getByTestId(NEXT_TESTIDS.workbenchToggleBtn).click();
-			}
-			await loreTab.click();
+			await openWorkbenchTab(page, "lore");
 			await expect(
 				page.getByTestId(`${NEXT_TESTIDS.workbenchPanelPrefix}lore`),
 			).toBeVisible();

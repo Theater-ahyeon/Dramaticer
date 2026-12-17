@@ -196,6 +196,10 @@ describe("开场候选任务", () => {
 		expect(openingCandidatesNeedRun(store, "s1")).toBe(true);
 		const result = await drain(store, client);
 		expect(requests).toHaveLength(1);
+		expect(requests[0]?.responseFormat).toBe("json_object");
+		expect(requests[0]?.messages[1]?.content).toMatch(
+			/仅返回.*candidates.*JSON.*$/,
+		);
 		expect(result.enqueued).toBe(1);
 		expect(result.runs).toEqual([
 			{

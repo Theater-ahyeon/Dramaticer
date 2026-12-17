@@ -4,6 +4,7 @@ import {
 	createImportedStory,
 	expectNoHorizontalOverflow,
 	login,
+	openNewStoryPreview,
 } from "./helpers";
 
 async function openWorkbench(page: Page): Promise<void> {
@@ -99,6 +100,7 @@ test("书架空标题可提交，手填书名优先于预览书名", async ({ pa
 	await expect(
 		page.getByTestId(NEXT_TESTIDS.onboardingPreviewCard),
 	).toBeVisible();
+	await openNewStoryPreview(page);
 	const preset = page.getByTestId(
 		`${NEXT_TESTIDS.onboardingPresetPrefix}frontier-relay`,
 	);
@@ -123,6 +125,7 @@ test("书架空标题可提交，手填书名优先于预览书名", async ({ pa
 
 	await page.goto("/");
 	await expect(page.getByTestId(NEXT_TESTIDS.shelfView)).toBeVisible();
+	await openNewStoryPreview(page);
 	await page
 		.getByTestId(`${NEXT_TESTIDS.onboardingPresetPrefix}frontier-relay`)
 		.click();

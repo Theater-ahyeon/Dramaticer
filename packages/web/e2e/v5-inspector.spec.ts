@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { NEXT_TESTIDS } from "../src/lib/testids";
 import { createImportedStory, login, sendTurn } from "./helpers";
+import { openWorkbenchTab } from "./workbench-helpers";
 
 // 旧「检视器」是独立 dialog（role=dialog name=检视器），内含「本轮 / 上下文 / 后台任务 /
 // 拒收 / 渠道体检」五个 region，并从左侧栏与底栏「工具」菜单打开。
@@ -26,9 +27,7 @@ test("检视器签给出本轮 Prompt 与运行记录，一级界面不出现 to
 
 	// 检视器是工作台的一签，不是独立 dialog。
 	await expect(page.getByRole("dialog", { name: "检视器" })).toHaveCount(0);
-	const toggle = page.getByTestId(NEXT_TESTIDS.workbenchToggleBtn);
-	await toggle.click();
-	await page.getByTestId(`${NEXT_TESTIDS.workbenchTabPrefix}inspector`).click();
+	await openWorkbenchTab(page, "inspector");
 	const panel = page.getByTestId(
 		`${NEXT_TESTIDS.workbenchPanelPrefix}inspector`,
 	);
@@ -48,11 +47,7 @@ test("检视器签给出本轮 Prompt 与运行记录，一级界面不出现 to
 	for (const view of ["memory", "lore"] as const) {
 		await page.goto(`/stories/${storyId}/${view}`);
 		await expect(page.getByTestId(NEXT_TESTIDS.playView)).toBeVisible();
-		const tab = page.getByTestId(`${NEXT_TESTIDS.workbenchTabPrefix}inspector`);
-		if (!(await tab.isVisible())) {
-			await page.getByTestId(NEXT_TESTIDS.workbenchToggleBtn).click();
-		}
-		await tab.click();
+		await openWorkbenchTab(page, "inspector");
 		await expect(
 			page.getByTestId(`${NEXT_TESTIDS.workbenchPanelPrefix}inspector`),
 		).toBeVisible();

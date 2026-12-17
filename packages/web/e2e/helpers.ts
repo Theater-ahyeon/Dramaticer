@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
 	type ConsoleMessage,
+	type Locator,
 	type Page,
 	type Request,
 	type Response,
@@ -540,4 +541,76 @@ export async function restoreChannels(
 			`恢复渠道配置失败：${response.status()} ${await response.text()}`,
 		);
 	}
+}
+
+export async function openTopbarMore(page: Page): Promise<Locator> {
+	const trigger = page.getByTestId(NEXT_TESTIDS.topbarMoreBtn);
+	await expect(trigger).toBeVisible();
+	await expect(trigger).toHaveText("更多 ▾");
+	if ((await trigger.getAttribute("aria-expanded")) !== "true") {
+		await trigger.click();
+	}
+	const popover = page.getByTestId(NEXT_TESTIDS.topbarMorePopover);
+	await expect(popover).toBeVisible();
+	return popover;
+}
+
+export async function clickTopbarMoreAction(
+	page: Page,
+	testId: string,
+): Promise<void> {
+	const popover = await openTopbarMore(page);
+	const action = popover.getByTestId(testId);
+	await expect(action).toBeVisible();
+	await action.click();
+	await expect(popover).toHaveCount(0);
+}
+
+export async function openNewStoryPreview(page: Page): Promise<Locator> {
+	const details = page.getByTestId(NEXT_TESTIDS.onboardingPreviewCard);
+	await expect(details).toBeVisible();
+	await expect(details).toHaveAttribute("aria-label", "开局预览");
+	await expect(details).not.toHaveAttribute("open", "");
+	const summary = details.locator(":scope > summary");
+	await expect(summary).toHaveText("新建故事");
+	await summary.click();
+	await expect(details).toHaveAttribute("open", "");
+	return details;
+}
+
+export async function openLastFloorMore(page: Page): Promise<Locator> {
+	const lastActions = page.getByTestId(NEXT_TESTIDS.floorLastActionLine).last();
+	await expect(lastActions).toBeVisible();
+	const details = lastActions.locator("details");
+	await expect(details).toHaveCount(1);
+	const summary = details.locator(":scope > summary");
+	await expect(summary).toHaveText("更多操作");
+	if ((await details.getAttribute("open")) === null) {
+		await summary.click();
+	}
+	await expect(details).toHaveAttribute("open", "");
+	return details;
+}
+
+export async function openStoryCardManagement(
+	page: Page,
+	storyId: string,
+): Promise<Locator> {
+	const card = page.getByTestId(
+		`${NEXT_TESTIDS.shelfStoryCardPrefix}${storyId}`,
+	);
+	await expect(card).toBeVisible();
+	const details = card.locator("details", {
+		has: page.getByTestId(
+			`${NEXT_TESTIDS.shelfStoryRenameBtnPrefix}${storyId}`,
+		),
+	});
+	await expect(details).toHaveCount(1);
+	const summary = details.locator(":scope > summary");
+	await expect(summary).toHaveText("管理");
+	if ((await details.getAttribute("open")) === null) {
+		await summary.click();
+	}
+	await expect(details).toHaveAttribute("open", "");
+	return details;
 }

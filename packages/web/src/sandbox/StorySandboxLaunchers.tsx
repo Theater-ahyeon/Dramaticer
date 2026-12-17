@@ -174,7 +174,7 @@ export function useAutoOpenCardBootWizard(
 	return isBootStub;
 }
 
-/** 组合组件：处理首楼原卡启动向导自动弹出 + 面板收起时的悬浮快捷球。 */
+/** 只在首楼处理原卡启动向导。 */
 export function CardBootLauncher({
 	storyId,
 	active,
@@ -188,22 +188,18 @@ export function CardBootLauncher({
 	readonly totalFloors: number;
 	readonly hasFirstFloorFrame?: boolean;
 }) {
-	const isBootStub = useAutoOpenCardBootWizard(
+	useAutoOpenCardBootWizard(
 		storyId,
 		active,
 		firstFloorRaw,
 		totalFloors,
 		hasFirstFloorFrame,
 	);
-	return <FloatingCardLauncher isBootStub={isBootStub} />;
+	return null;
 }
 
-/** 收起原卡面板后的边缘悬浮入口：优先按卡片挂载的独立浮件展示非阻塞胶囊，避免无 UI 脚本出现空白入口。 */
-export function FloatingCardLauncher({
-	isBootStub = false,
-}: {
-	readonly isBootStub?: boolean;
-}) {
+/** 原卡的浮件与写作台一起排版，避免遮住发送、排队或停止按钮。 */
+export function FloatingCardLauncher() {
 	const sandboxHost = useStorySandboxHost();
 	if (
 		!sandboxHost.enabled ||
@@ -213,76 +209,32 @@ export function FloatingCardLauncher({
 		return null;
 	}
 	const widgets = sandboxHost.floatingWidgets.slice(0, 4);
-	if (
-		sandboxHost.chatSlots.length > 0 &&
-		widgets.length === 0 &&
-		sandboxHost.diagnosticCount === 0
-	) {
-		return null;
-	}
-	if (widgets.length > 0) {
-		return (
-			<div
-				className="sandbox-widget-dock"
-				role="toolbar"
-				aria-label="原卡悬浮面板入口"
-				data-testid="sandbox-widget-dock"
-			>
-				{widgets.map((widget) => (
-					<button
-						key={widget.id}
-						type="button"
-						className="sandbox-widget-pill"
-						data-testid="sandbox-floating-widget"
-						data-widget-id={widget.id}
-						title={`打开${widget.label}`}
-						onClick={() => sandboxHost.focusFloatingWidget(widget.id)}
-					>
-						<span className="sandbox-live-dot" aria-hidden="true" />
-						<span>{widget.label}</span>
-						{widget.badge ? (
-							<span className="sandbox-fab-badge">{widget.badge}</span>
-						) : null}
-					</button>
-				))}
-				{sandboxHost.diagnosticCount > 0 ? (
-					<button
-						type="button"
-						className="sandbox-fab"
-						data-testid="sandbox-floating-launcher"
-						title="查看原卡面板诊断"
-						onClick={() =>
-							sandboxHost.openHost(undefined, isBootStub ? "modal" : undefined)
-						}
-					>
-						<span>诊断</span>
-						<span className="sandbox-fab-badge">
-							{sandboxHost.diagnosticCount}
-						</span>
-					</button>
-				) : null}
-			</div>
-		);
-	}
-	const label = sandboxHost.hasVisibleUi ? "原卡界面" : "原卡面板";
+	if (!widgets.length) return null;
 	return (
-		<button
-			type="button"
-			className="sandbox-fab"
-			data-testid="sandbox-floating-launcher"
-			title={`打开${label}`}
-			onClick={() =>
-				sandboxHost.openHost(undefined, isBootStub ? "modal" : undefined)
-			}
+		<div
+			className="sandbox-widget-dock"
+			role="toolbar"
+			aria-label="原卡悬浮面板入口"
+			data-testid="sandbox-widget-dock"
 		>
-			{sandboxHost.hasVisibleUi ? (
-				<span className="sandbox-live-dot" aria-hidden="true" />
-			) : null}
-			<span>{label}</span>
-			{sandboxHost.diagnosticCount > 0 ? (
-				<span className="sandbox-fab-badge">{sandboxHost.diagnosticCount}</span>
-			) : null}
-		</button>
+			{widgets.map((widget) => (
+				<button
+					key={widget.id}
+					type="button"
+					className="sandbox-widget-pill"
+					data-testid="sandbox-floating-widget"
+					data-widget-id={widget.id}
+					title={`打开${widget.label}`}
+					onClick={() => sandboxHost.focusFloatingWidget(widget.id)}
+				>
+					<span className="sandbox-live-dot" aria-hidden="true" />
+					<span>{widget.label}</span>
+					{widget.badge ? (
+						<span className="sandbox-fab-badge">{widget.badge}</span>
+					) : null}
+				</button>
+			))}
+		</div>
 	);
 }
 

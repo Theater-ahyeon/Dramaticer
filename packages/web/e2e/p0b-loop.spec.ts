@@ -1,7 +1,11 @@
 import { readFileSync } from "node:fs";
 import { type Locator, type Page, expect, test } from "@playwright/test";
 import { NEXT_TESTIDS } from "../src/lib/testids";
-import { expectNoHorizontalOverflow, login } from "./helpers";
+import {
+	expectNoHorizontalOverflow,
+	login,
+	openStoryCardManagement,
+} from "./helpers";
 
 const AUTHOR_NOTE = "作者注释：保持雨夜茶馆的微凉节奏。";
 const SYNTHETIC_CARD = {
@@ -309,6 +313,7 @@ test.describe("全流程闭环（NextShell 真实表面）", () => {
 		).toBe(true);
 
 		// 7. 移出书架 → 在已归档筛选里恢复 → 重新打开后楼层完好。
+		await openStoryCardManagement(page, chatStoryId);
 		await page
 			.getByTestId(`${NEXT_TESTIDS.shelfStoryArchiveBtnPrefix}${chatStoryId}`)
 			.click();

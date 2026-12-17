@@ -25,7 +25,7 @@ import {
 	translateLedgerDisplayValue,
 	translateLedgerField,
 } from "./ledger-labels.js";
-import { readMigratedLoreEntries } from "./lore-migrate.js";
+import { readLoreRouting, summarizeLoreContent } from "./lore-migrate.js";
 import { readNotebookPages } from "./notebook.js";
 import { formatRelativeStoryTime } from "./time-format.js";
 import { readMemoryState } from "./view.js";
@@ -56,14 +56,6 @@ export interface CodexSlotRenderResult {
 	readonly coveredEntityIds: readonly string[];
 }
 
-function firstSentence(text: string, maxLen = 48): string {
-	const trimmed = text.trim().replace(/\s+/g, " ");
-	if (trimmed.length === 0) return "";
-	const end = trimmed.search(/[。！？!?\n]/);
-	const sentence = end < 0 ? trimmed : trimmed.slice(0, end);
-	return sentence.length > maxLen ? `${sentence.slice(0, maxLen)}…` : sentence;
-}
-
 export function clipText(text: string, maxLen: number): string {
 	const trimmed = text.trim();
 	return trimmed.length > maxLen ? `${trimmed.slice(0, maxLen)}…` : trimmed;
@@ -89,87 +81,79 @@ export function resolveCodexEntities(
 ): ResolvedCodexEntity[] {
 	const entities = store.listEntities(storyId);
 	const profiles = new Map(
-		store
-			.listEntityProfiles(storyId)
-			.map((profile) => [profile.entityId, profile] as const),
+		store.listEntityProfiles(storyId).map((item) => [item.entityId, item]),
 	);
-	const notebooks = new Map(
-		(nodeId === null ? [] : readNotebookPages(store, storyId, nodeId)).map(
-			(page) => [page.entityId, page] as const,
-		),
+	const pages =
+		nodeId === null ? [] : readNotebookPages(store, storyId, nodeId);
+	const notebooks = new Map(pages.map((page) => [page.entityId, page]));
+	const cardNameNorm = normalizeEntityName(
+		store.getStorySettings(storyId).cardName ?? "",
 	);
-	const settings = store.getStorySettings(storyId);
-	const cardNameNorm = settings.cardName
-		? normalizeEntityName(settings.cardName)
-		: "";
-	const migratedLore = readMigratedLoreEntries(store, storyId);
-	const activeLoreEntityIds = new Set<string>();
-	const nonEntityMigratedLoreEntityIds = new Set<string>();
-	for (const entry of store.listLoreEntries(storyId)) {
-		if (entry.entityId === null) continue;
-		const mig = migratedLore[entry.id];
-		if (mig === undefined || mig.destination === "entity") {
-			activeLoreEntityIds.add(entry.entityId);
-		} else {
-			nonEntityMigratedLoreEntityIds.add(entry.entityId);
-		}
-	}
-
+	const { entries, migrated, copies } = readLoreRouting(store, storyId);
+	const byEntity = Map.groupBy(entries, (entry) => entry.entityId);
 	const resolved: ResolvedCodexEntity[] = [];
 	for (const entity of entities) {
 		const profile = profiles.get(entity.id);
 		if (
 			profile === undefined &&
 			entity.kind === "lore" &&
-			nonEntityMigratedLoreEntityIds.has(entity.id) &&
-			!activeLoreEntityIds.has(entity.id)
+			byEntity
+				.get(entity.id)
+				?.every(
+					({ id }) => migrated[id] && migrated[id].destination !== "entity",
+				)
 		) {
 			continue;
 		}
 		const notebook = notebooks.get(entity.id);
 		const dynamicNow = notebook?.now.trim() ?? "";
-		if (profile !== undefined) {
-			const staticFallback = firstSentence(
-				profile.publicProfile || entity.description,
-			);
-			const staticSummary = profile.summary.trim() || staticFallback;
-			const fallbackSummary = firstSentence(
-				dynamicNow || profile.publicProfile || entity.description,
-			);
-			resolved.push({
-				entity,
-				roleInStory: profile.roleInStory,
-				summary: profile.summary.trim() || fallbackSummary,
-				staticSummary,
-				publicProfile: profile.publicProfile,
-				deepProfile: profile.deepProfile,
-				secrets: profile.secrets,
-				habits: profile.habits,
-				dynamicNow,
-				isFallback: false,
-			});
+		// 同名角色可能只被覆盖了部分字段。仅移除能由旧正文精确重建的副本。
+		const texts = copies.get(entity.id);
+		const withoutCopy = (text: string, fallback = "") =>
+			texts?.has(text) ? fallback : text;
+		const description = withoutCopy(entity.description.trim());
+		const publicProfile = withoutCopy(
+			profile?.publicProfile ?? description,
+			description,
+		);
+		const deepProfile =
+			profile?.deepProfile ?? withoutCopy(notebook?.base.trim() ?? "");
+		const summary = profile?.summary.trim() ?? "";
+		const manualSummary =
+			texts && [...texts].some((text) => summarizeLoreContent(text) === summary)
+				? ""
+				: summary;
+		const fallback = profile
+			? publicProfile || description
+			: deepProfile || publicProfile;
+		if (
+			texts &&
+			entity.kind === "lore" &&
+			!fallback &&
+			!manualSummary &&
+			!deepProfile &&
+			!dynamicNow &&
+			!profile?.habits.length &&
+			!profile?.secrets.length &&
+			(!profile || profile.roleInStory === "supporting")
+		)
 			continue;
-		}
 		const isCardMain =
 			entity.source === "character-card" ||
 			(cardNameNorm.length > 0 &&
 				normalizeEntityName(entity.name) === cardNameNorm);
-		const roleInStory: CodexRoleInStory = isCardMain ? "main" : "supporting";
-		const publicProfile = entity.description.trim();
-		const deepProfile = notebook?.base.trim() ?? "";
-		const staticSummary = firstSentence(deepProfile || publicProfile);
-		const summary = firstSentence(dynamicNow || deepProfile || publicProfile);
 		resolved.push({
-			entity,
-			roleInStory,
-			summary,
-			staticSummary,
+			entity: texts ? { ...entity, description } : entity,
+			roleInStory: profile?.roleInStory ?? (isCardMain ? "main" : "supporting"),
+			summary:
+				manualSummary || summarizeLoreContent(dynamicNow || fallback, 48),
+			staticSummary: manualSummary || summarizeLoreContent(fallback, 48),
 			publicProfile,
 			deepProfile,
-			secrets: [],
-			habits: [],
+			secrets: profile?.secrets ?? [],
+			habits: profile?.habits ?? [],
 			dynamicNow,
-			isFallback: true,
+			isFallback: !profile,
 		});
 	}
 	return resolved;
