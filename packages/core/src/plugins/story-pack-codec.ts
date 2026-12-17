@@ -18,6 +18,7 @@ import type {
 	StoryPackSectionCodec,
 } from "../domain/host-extensions.js";
 import type { SandboxStorageScope } from "../domain/sandbox.js";
+import { isStorySandboxGrant } from "../sandbox/story-sandbox.js";
 import {
 	STORY_SKILLS_KV_KEY,
 	type StoredStorySkill,
@@ -146,7 +147,7 @@ export function exportStoryPack(
 	const nonWritingKv: RawSqlRow[] = [];
 	for (const kv of snap.storyKv) {
 		const key = String(kv.key);
-		if (key === STORY_SKILLS_KV_KEY) continue;
+		if (key === STORY_SKILLS_KV_KEY || isStorySandboxGrant(key)) continue;
 		if (key.startsWith("writing.")) writingKv.push(kv);
 		else nonWritingKv.push(kv);
 	}
@@ -532,22 +533,19 @@ export function importStoryPack(
 			}),
 		);
 	}
-	const worldStoryKv = asArray(world.storyKv).filter(
-		(kv) => skillPaths.length === 0 || String(kv.key) !== STORY_SKILLS_KV_KEY,
-	);
-	const importedSkillsKv: RawSqlRow[] =
-		importedSkills.length > 0
-			? [
-					{
-						story_id: "",
-						key: STORY_SKILLS_KV_KEY,
-						value: JSON.stringify(
-							importedSkills.map((item) => serializeStoredStorySkill(item)),
-						),
-						updated_at: new Date().toISOString(),
-					},
-				]
-			: [];
+	const storyKv = asArray(world.storyKv)
+		.filter(
+			(kv) => skillPaths.length === 0 || String(kv.key) !== STORY_SKILLS_KV_KEY,
+		)
+		.concat(writingKv);
+	if (importedSkills.length > 0) {
+		storyKv.push({
+			story_id: "",
+			key: STORY_SKILLS_KV_KEY,
+			value: JSON.stringify(importedSkills.map(serializeStoredStorySkill)),
+			updated_at: new Date().toISOString(),
+		});
+	}
 
 	const entities: RawSqlRow[] = [];
 	const entityAliases: RawSqlRow[] = [];
@@ -743,7 +741,7 @@ export function importStoryPack(
 			mediaBlobContents,
 			storySettings: (world.storySettings as RawSqlRow | null) ?? null,
 			contextTemplate: (world.contextTemplate as RawSqlRow | null) ?? null,
-			storyKv: [...worldStoryKv, ...writingKv, ...importedSkillsKv],
+			storyKv: storyKv.filter((kv) => !isStorySandboxGrant(String(kv.key))),
 			worldAxioms: asArray(world.worldAxioms),
 			entities,
 			entityAliases,

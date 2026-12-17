@@ -91,7 +91,8 @@ media:
 
 包含故事级静态与配置数据：
 - `worldAxioms`: `world_axioms` 表行数组（公理陈述、类别、优先级、锁定态等）。
-- `storyKv`: `story_kv` 表中除 `writing.*`（归属 `style.md`）与 `plugins.skills`（归属 `skills/*.md`）之外的全部键值对（含 `plugins.scope_overrides` 故事级 Cordis 插件配置）。
+- `storyKv` 保存故事设置和卡片资源，包括 `plugins.scope_overrides`。写作数据 `writing.*` 归入 `style.md`，`plugins.skills` 归入 `skills/*.md`。
+- 从故事包导入会创建新故事。原卡脚本、书签、分支变量和持久化存储随故事保留。玩家授予的脚本操作权限、动态脚本开关和外部域名许可仅对原故事有效。导出时省略这些授权，导入旧包时也不沿用。重开同一故事和还原整库备份保持原有行为。
 - `storySettings`: `story_settings` 表行对象或 `null`。
 - `contextTemplate`: 若该故事使用自定义模板，对应的 `context_templates` 行对象或 `null`。
 - `openingPacks` / `openingCandidates`: 开局包与首楼开场白候选数组。

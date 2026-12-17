@@ -24,6 +24,16 @@ const ALLOW_DYNAMIC_EVAL_KEY = "sandbox.allowDynamicEval";
 const HIDDEN_NODES_KEY = "sandbox.hiddenNodes";
 const RENDERERS_KEY = "sandbox.renderers";
 
+/** 玩家在本故事内做出的授权不随故事包转移，检测结果和卡片数据照常保留。 */
+export function isStorySandboxGrant(key: string): boolean {
+	return (
+		key === GRANTED_CAPABILITIES_KEY ||
+		key === ALLOW_DYNAMIC_EVAL_KEY ||
+		key === ALLOWED_DOMAINS_KEY ||
+		key === ALLOWED_DOMAIN_GROUPS_KEY
+	);
+}
+
 export const SANDBOX_RENDERER_SOURCES = ["card", "player"] as const;
 
 export type SandboxRendererSource = (typeof SANDBOX_RENDERER_SOURCES)[number];
@@ -58,15 +68,8 @@ export function readStorySandboxDomains(
 	readonly detected: readonly string[];
 } {
 	const allowedGroups = readDomainGroups(store, storyId);
-	const union = [
-		...new Set([
-			...allowedGroups.media,
-			...allowedGroups.cdn,
-			...allowedGroups.api,
-		]),
-	].sort();
 	return {
-		allowed: union,
+		allowed: allowedDomains(allowedGroups),
 		allowedGroups,
 		detected: readDomainList(store, storyId, DETECTED_DOMAINS_KEY),
 	};
@@ -108,25 +111,23 @@ function readDomainGroups(
 	};
 }
 
+function allowedDomains(groups: SandboxDomainGroups): string[] {
+	return [...new Set([...groups.media, ...groups.cdn, ...groups.api])].sort();
+}
+
 function writeDomainGroups(
 	store: StoryStore,
 	storyId: string,
 	groups: SandboxDomainGroups,
 ): { readonly allowed: string[]; readonly allowedGroups: SandboxDomainGroups } {
-	const normalized: SandboxDomainGroups = {
+	const normalized = {
 		media: [...new Set(groups.media.map((d) => assertSandboxDomain(d)))].sort(),
 		cdn: [...new Set(groups.cdn.map((d) => assertSandboxDomain(d)))].sort(),
 		api: [...new Set(groups.api.map((d) => assertSandboxDomain(d)))].sort(),
 	};
-	const union = [
-		...new Set([...normalized.media, ...normalized.cdn, ...normalized.api]),
-	].sort();
-	store.setStoryValue(storyId, ALLOWED_DOMAIN_GROUPS_KEY, {
-		media: [...normalized.media],
-		cdn: [...normalized.cdn],
-		api: [...normalized.api],
-	});
-	store.setStoryValue(storyId, ALLOWED_DOMAINS_KEY, [...union]);
+	const union = allowedDomains(normalized);
+	store.setStoryValue(storyId, ALLOWED_DOMAIN_GROUPS_KEY, normalized);
+	store.setStoryValue(storyId, ALLOWED_DOMAINS_KEY, union);
 	return { allowed: union, allowedGroups: normalized };
 }
 
@@ -172,17 +173,10 @@ export function allowStorySandboxDomain(
 	const current = readDomainGroups(store, storyId);
 	if (allowed) {
 		const targetGroup: SandboxDomainGroup = group ?? "media";
-		const nextGroups: SandboxDomainGroups = {
-			media:
-				targetGroup === "media"
-					? [...current.media, normalized]
-					: [...current.media],
-			cdn:
-				targetGroup === "cdn" ? [...current.cdn, normalized] : [...current.cdn],
-			api:
-				targetGroup === "api" ? [...current.api, normalized] : [...current.api],
-		};
-		return writeDomainGroups(store, storyId, nextGroups).allowed;
+		return writeDomainGroups(store, storyId, {
+			...current,
+			[targetGroup]: [...current[targetGroup], normalized],
+		}).allowed;
 	}
 	const nextGroups: SandboxDomainGroups = {
 		media:
