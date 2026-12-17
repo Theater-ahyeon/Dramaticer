@@ -131,13 +131,13 @@ export const NextHeavyCardSlot = memo(function NextHeavyCardSlot({
 	useEffect(() => {
 		const prevOpen = prevOpenPropRef.current;
 		prevOpenPropRef.current = open;
-		if (open === prevOpen) return;
+		if (!hasCardFrontend || open === prevOpen) return;
 		if (open && sandboxHost.openMode === "closed") {
 			sandboxHost.openHost();
 		} else if (!open && sandboxHost.openMode !== "closed") {
 			sandboxHost.closeHost();
 		}
-	}, [open, sandboxHost]);
+	}, [hasCardFrontend, open, sandboxHost]);
 
 	useEffect(() => {
 		const prevMode = prevHostModeRef.current;
@@ -147,12 +147,15 @@ export const NextHeavyCardSlot = memo(function NextHeavyCardSlot({
 		}
 	}, [sandboxHost.openMode, open, onClose]);
 
-	const shouldMount =
-		active &&
-		Boolean(storyId) &&
-		(hasCardFrontend || open || sandboxHost.enabled);
+	// 切回原生模式时不能让旧宿主的 enabled 或面板的展开状态反向保活 iframe。
+	useEffect(() => {
+		if (hasCardFrontend) return;
+		if (open) onClose();
+		if (sandboxHost.enabled || sandboxHost.openMode !== "closed")
+			sandboxHost.resetHost();
+	}, [hasCardFrontend, open, onClose, sandboxHost]);
 
-	if (!shouldMount) return null;
+	if (!active || !storyId || !hasCardFrontend) return null;
 
 	return (
 		<Suspense fallback={null}>
@@ -192,15 +195,15 @@ export function useStoryFloorRenders(
 	const rendersRef = useRef(renders);
 	rendersRef.current = renders;
 
+	const renderStoryId = enabled ? storyId : null;
+	const lastRenderStory = useRef(renderStoryId);
 	useEffect(() => {
-		if (!storyId) {
-			setRenders(EMPTY_FLOOR_RENDERS);
-			setPolicy(undefined);
-			return;
-		}
+		if (lastRenderStory.current === renderStoryId) return;
+		lastRenderStory.current = renderStoryId;
+		rendersRef.current = EMPTY_FLOOR_RENDERS;
 		setRenders(EMPTY_FLOOR_RENDERS);
 		setPolicy(undefined);
-	}, [storyId]);
+	}, [renderStoryId]);
 
 	useEffect(() => {
 		if (!active || !enabled || !storyId || typeof window === "undefined") {

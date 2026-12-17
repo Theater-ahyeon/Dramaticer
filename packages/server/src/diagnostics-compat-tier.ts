@@ -235,6 +235,10 @@ export function buildStoryCompatDiagnosticView(input: {
 		rawCordisProfileId,
 		recommendedProfileId,
 		scopeRevision: scope.scopeRevision,
+		resolvedPlugins: scope.catalog.map(({ id }) => ({
+			id,
+			enabled: enabled.includes(id),
+		})),
 		hasCardFrontend,
 		sandboxEnabled,
 		regexRuleCount,

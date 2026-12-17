@@ -71,6 +71,7 @@ export interface StorySandboxHostContextValue {
 	readonly setViewMode: (mode: StorySandboxViewMode) => void;
 	readonly toggleMode: () => void;
 	readonly toggleFullscreen: () => void;
+	readonly resetHost: () => void;
 	readonly disableSandbox: () => Promise<void>;
 	readonly setOverlays: (overlays: readonly SandboxOverlayDescriptor[]) => void;
 	readonly setScriptButtons: (buttons: readonly SandboxScriptButton[]) => void;
@@ -128,6 +129,7 @@ export const StorySandboxHostContext =
 		setViewMode: () => {},
 		toggleMode: () => {},
 		toggleFullscreen: () => {},
+		resetHost: () => {},
 		disableSandbox: async () => {},
 		setOverlays: () => {},
 		setScriptButtons: () => {},
@@ -250,11 +252,8 @@ function CoreStorySandboxContextProvider({
 		}
 	}, [storyId]);
 
-	// 换故事或离开故事路由时彻底复位宿主面板、可见界面、报错计数与事件总线。
-	useEffect(() => {
-		const stored = resolveInitialPreferMode(storyId);
-		setPreferMode(stored);
-		setLastNonFullscreenMode(normalizeNonFullscreenMode(stored));
+	// 切档只清除当前界面与运行时引用，保留故事的持久化数据和授权。
+	const resetHost = useCallback(() => {
 		setHostEnabled(false);
 		setOpenMode("closed");
 		setHasVisibleUi(false);
@@ -271,7 +270,14 @@ function CoreStorySandboxContextProvider({
 		pausedSplitRef.current = false;
 		eventBus.clear();
 		surfacePool.clear();
-	}, [storyId, eventBus, surfacePool]);
+	}, [eventBus, surfacePool]);
+
+	useEffect(() => {
+		const stored = resolveInitialPreferMode(storyId);
+		setPreferMode(stored);
+		setLastNonFullscreenMode(normalizeNonFullscreenMode(stored));
+		resetHost();
+	}, [storyId, resetHost]);
 
 	// 离开故事正文页（切去记忆/走向/设定/设置）时自动暂存并收起分屏，避免右侧固定面板遮挡子页；回到正文页时无缝恢复。
 	useEffect(() => {
@@ -415,24 +421,14 @@ function CoreStorySandboxContextProvider({
 			await api.updateStoryPlugins(storyId, {
 				switches: { "compat.st-card-sandbox": false },
 			});
-			setOpenMode("closed");
-			setHasVisibleUi(false);
-			setDiagnosticCount(0);
-			setOverlays([]);
-			setScriptButtons([]);
-			setChatSlots([]);
-			setFloatingWidgets([]);
-			inlineSlotNodeIdRef.current = null;
-			setInlineSlotElement(null);
-			setStorageSnapshot(null);
-			setHostEnabled(false);
+			resetHost();
 			reloadHost();
 			notifyStorySandboxRefresh(storyId);
 			toast("已停用原卡前端，已保留存储记录");
 		} catch (error) {
 			toast(error instanceof Error ? error.message : String(error));
 		}
-	}, [storyId, reloadHost, toast]);
+	}, [storyId, reloadHost, resetHost, toast]);
 
 	const value = useMemo<StorySandboxHostContextValue>(
 		() => ({
@@ -457,6 +453,7 @@ function CoreStorySandboxContextProvider({
 			setViewMode,
 			toggleMode,
 			toggleFullscreen,
+			resetHost,
 			disableSandbox,
 			setOverlays,
 			setScriptButtons,
@@ -496,6 +493,7 @@ function CoreStorySandboxContextProvider({
 			setViewMode,
 			toggleMode,
 			toggleFullscreen,
+			resetHost,
 			disableSandbox,
 			registerInlineSlotElement,
 			focusFloatingWidget,
