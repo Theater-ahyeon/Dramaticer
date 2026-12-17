@@ -1,4 +1,5 @@
 import {
+	CHARACTER_DEPTH_PROMPT_KEY,
 	type CardContentExportOptions,
 	type CardContentExportResult,
 	type CardExportMediaAsset,
@@ -339,6 +340,8 @@ export function buildStoryCharacterCardPayloads(
 	const extensions: JsonObject =
 		regexScripts.length > 0 ? { regex_scripts: [...regexScripts] } : {};
 
+	const depthPrompt = store.getStoryValue(storyId, CHARACTER_DEPTH_PROMPT_KEY);
+	if (isJsonObject(depthPrompt)) extensions.depth_prompt = depthPrompt;
 	const sharedData: JsonObject = {
 		name: cardName,
 		description,

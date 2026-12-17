@@ -79,7 +79,9 @@ export interface CompiledTurnResult {
 	readonly hookTrace?: TurnHookTraceEntry;
 }
 
-function toPromptMessage(msg: CompiledPromptMessage): CompiledPromptMessage {
+export function toPromptMessage(
+	msg: CompiledPromptMessage,
+): CompiledPromptMessage {
 	return msg.attachments !== undefined && msg.attachments.length > 0
 		? { role: msg.role, content: msg.content, attachments: msg.attachments }
 		: { role: msg.role, content: msg.content };
@@ -264,87 +266,78 @@ function segmentToHistoryBlocks(
 	}));
 }
 
+export function isHistoryFloor(block: CompiledHistoryBlock): boolean {
+	return block.kind === undefined || block.kind === "floor";
+}
+
+/** 各阶段只按真实楼层倒数。倒序写入同一批提示，使同深度的顺序稳定。 */
+export function insertHistoryPrompts(
+	base: readonly CompiledHistoryBlock[],
+	items: readonly Pick<
+		InHistoryInsertion,
+		"id" | "order" | "depth" | "message"
+	>[],
+) {
+	const blocks = [...base];
+	const floors = base.flatMap((block, index) =>
+		isHistoryFloor(block) ? [index] : [],
+	);
+	let breakFloor: number | null = null;
+	const ordered = [...items].sort(
+		(a, b) => b.depth - a.depth || a.order - b.order,
+	);
+	for (const item of ordered.reverse()) {
+		const floor = Math.max(0, floors.length - item.depth);
+		const target = floors[floor] ?? base.length;
+		blocks.splice(target, 0, {
+			kind: "insertion",
+			nodeId: `insertion:${item.id}`,
+			...toPromptMessage(item.message),
+		});
+		breakFloor = Math.max(1, Math.min(floors.length, floor + 1));
+	}
+	return { blocks, breakFloor };
+}
+
 /**
  * 构造历史中插专用的显式 TransportRewriter：严格标记 cache-degraded 并报告击穿楼层（G4）。
  */
 export function createInHistoryTransportRewriter(
 	insertions: readonly InHistoryInsertion[],
 	options: SerializeCompiledTurnOptions = {},
+	next?: TransportRewriter | null,
 ): TransportRewriter {
 	return (ir: CompiledTurnIR) => {
-		const baseMessages: LlmMessage[] = [];
-		for (const m of ir.coldPrefix) baseMessages.push(toPromptMessage(m));
-		for (const archive of ir.chapterArchives) {
-			baseMessages.push({ role: "system", content: archive.content });
-		}
-		const ordered = insertions
-			.map((item, index) => ({ item, index }))
-			.sort(
-				(left, right) =>
-					right.item.depth - left.item.depth ||
-					left.item.order - right.item.order ||
-					left.index - right.index,
-			)
-			.map(({ item }) => item);
-
-		const insertAt = new Map<number, InHistoryInsertion[]>();
-		let earliestBreakIndex: number | null = null;
-		const historyCount = ir.historyBlocks.length;
-		for (const item of ordered) {
-			const target = Math.max(0, historyCount - item.depth);
-			const bucket = insertAt.get(target);
-			if (bucket === undefined) insertAt.set(target, [item]);
-			else bucket.push(item);
-			if (earliestBreakIndex === null || target < earliestBreakIndex) {
-				earliestBreakIndex = target;
-			}
-		}
-
-		for (let i = 0; i <= historyCount; i += 1) {
-			for (const item of insertAt.get(i) ?? []) {
-				baseMessages.push(toPromptMessage(item.message));
-			}
-			const block = ir.historyBlocks[i];
-			if (block !== undefined) {
-				baseMessages.push(
-					block.kind !== "scene-anchor" &&
-						block.attachments !== undefined &&
-						block.attachments.length > 0
-						? {
-								role: block.role,
-								content: block.content,
-								attachments: block.attachments,
-							}
-						: { role: block.role, content: block.content },
-				);
-			}
-		}
-
-		const tailIR = createCompiledTurnIR({
-			coldPrefix: [],
-			chapterArchives: [],
-			historyBlocks: [],
-			hotSuffix: ir.hotSuffix,
-			contract: ir.contract,
-			assistantPrefill: ir.assistantPrefill,
-			cache: ir.cache,
+		const { blocks: history, breakFloor } = insertHistoryPrompts(
+			ir.historyBlocks,
+			insertions,
+		);
+		const reason =
+			breakFloor === null
+				? "历史中插条目破坏冷前缀连续性"
+				: `历史中插条目位于第 ${breakFloor} 楼之前，破坏冷前缀连续性`;
+		const staged = createCompiledTurnIR({
+			...ir,
+			historyBlocks: history,
+			cache: {
+				...ir.cache,
+				degraded: true,
+				degradationReason: reason,
+				breakFloor,
+			},
 		});
-		const tailMessages = serializeCompiledTurnIR(tailIR, options);
-		for (const msg of tailMessages) {
-			baseMessages.push(msg);
-		}
-		const breakFloor =
-			earliestBreakIndex === null
-				? null
-				: Math.min(historyCount, earliestBreakIndex + 1);
+		const result = next?.(staged);
 		return {
-			messages: Object.freeze(baseMessages),
+			messages: result?.messages ?? serializeCompiledTurnIR(staged, options),
 			degraded: true,
 			degradationReason:
-				breakFloor === null
-					? "历史中插条目破坏冷前缀连续性"
-					: `历史中插条目位于第 ${breakFloor} 楼之前，破坏冷前缀连续性`,
-			breakFloor,
+				result?.degraded && result.degradationReason
+					? `${reason}；${result.degradationReason}`
+					: reason,
+			breakFloor:
+				result?.breakFloor == null
+					? breakFloor
+					: Math.min(breakFloor ?? result.breakFloor, result.breakFloor),
 		};
 	};
 }
@@ -880,11 +873,14 @@ export function compileTurnContext(
 		prefillFallback: input.prefillFallback,
 	};
 
-	const activeRewriter: TransportRewriter | null =
-		input.transportRewriter ??
-		(keptInHistory.length > 0
-			? createInHistoryTransportRewriter(keptInHistory, serializeOptions)
-			: null);
+	const activeRewriter =
+		keptInHistory.length > 0
+			? createInHistoryTransportRewriter(
+					keptInHistory,
+					serializeOptions,
+					input.transportRewriter,
+				)
+			: (input.transportRewriter ?? null);
 
 	let messages: readonly LlmMessage[];
 	let finalIR: CompiledTurnIR = baseIR;

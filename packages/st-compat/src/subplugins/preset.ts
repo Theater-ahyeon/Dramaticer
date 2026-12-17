@@ -2,11 +2,14 @@ import {
 	type JsonObject,
 	type StoryExtensionPluginFactory,
 	type StoryStore,
+	isHistoryFloor,
 	isJsonObject,
+	serializeCompiledTurnIR,
 } from "@dramaticer/core";
 import { type StPreset, parsePresetJson } from "../preset.js";
 import {
 	type SPresetConfig,
+	applyChatSquash,
 	applyPromptOrderAndSPreset,
 	parseSPresetConfig,
 } from "../st-content/spreset.js";
@@ -128,8 +131,7 @@ export function createStPresetPluginFactory(): StoryExtensionPluginFactory<Story
 				rewriter(baseIR) {
 					const settings = store.getStorySettings(storyId);
 					const headNodeId = store.getHead(storyId)?.id ?? null;
-					const lastBlock =
-						baseIR.historyBlocks[baseIR.historyBlocks.length - 1];
+					const lastBlock = baseIR.historyBlocks.findLast(isHistoryFloor);
 					const prepared =
 						(headNodeId !== null
 							? preparedByNode.get(`${storyId}:${headNodeId}`)
@@ -179,7 +181,7 @@ export function createStPresetPluginFactory(): StoryExtensionPluginFactory<Story
 					const result = applyPromptOrderAndSPreset({
 						baseIR,
 						preset: effectivePreset,
-						spreset: effectiveSpreset,
+						spreset: { ...effectiveSpreset, chatSquash: false },
 						substitute: macroRuntime.engine.substitute,
 						characterName: settings.cardName,
 						maxMacroRecursionDepth: 8,
@@ -191,6 +193,20 @@ export function createStPresetPluginFactory(): StoryExtensionPluginFactory<Story
 					return result;
 				},
 			});
+
+			// 同角色合并会消除楼层边界，排在所有深度插入之后。
+			if (spreset.chatSquash) {
+				ctx.registerTransportRewriter({
+					pluginId: ST_PRESET_PLUGIN_ID,
+					order: 400,
+					rewriter: (ir) => ({
+						messages: applyChatSquash(serializeCompiledTurnIR(ir)),
+						degraded: true,
+						degradationReason: "合并相邻同角色消息",
+						breakFloor: 1,
+					}),
+				});
+			}
 
 			ctx.onDispose(() => {
 				preparedByNode.clear();

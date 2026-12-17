@@ -16,6 +16,7 @@ import {
 } from "../context/template.js";
 import type { DomainBackgroundJobContext } from "../domain/background.js";
 import {
+	type CompiledHistoryBlock,
 	type CompiledPromptMessage,
 	type TransportRewriter,
 	createCompiledTurnIR,
@@ -344,69 +345,48 @@ function isBackgroundJobActive(
 	return true;
 }
 
-/**
- * Cordis 故事作用域装配器（§1.4.1）：
- * 将原本全局共享的槽位、后台任务、渲染器提供者与写域守卫下沉至单故事独立 `LiteKernel` 实例并支持 `dispose()`。
- */
 function toPromptMessages(
 	messages: readonly LlmMessage[],
 ): CompiledPromptMessage[] {
-	return messages.map((m) => ({
-		role:
-			m.role === "system" || m.role === "user" || m.role === "assistant"
-				? m.role
-				: "system",
-		content: m.content,
-	}));
+	return messages.map((m) =>
+		m.role === "tool" ? { role: "system", content: m.content } : m,
+	);
 }
 
 function buildStageCompiledTurnIR(
 	baseIR: Parameters<TransportRewriter>[0],
-	messages: ReturnType<TransportRewriter>["messages"],
+	{ messages, history }: ReturnType<TransportRewriter>,
 	degraded: boolean,
 	degradationReason: string,
 	breakFloor: number | null,
 ) {
-	const firstNonSystem = messages.findIndex((m) => m.role !== "system");
-	let coldPrefix: CompiledPromptMessage[] = [];
-	let historyMsgs: CompiledPromptMessage[] = [];
-	let hotSuffix: CompiledPromptMessage[] = [];
-
-	if (firstNonSystem === -1) {
-		hotSuffix = toPromptMessages(messages);
-	} else {
-		coldPrefix = toPromptMessages(messages.slice(0, firstNonSystem));
-		let lastDialogueIdx = firstNonSystem - 1;
-		for (let i = messages.length - 1; i >= firstNonSystem; i -= 1) {
-			if (messages[i]?.role === "user" || messages[i]?.role === "assistant") {
-				lastDialogueIdx = i;
-				break;
-			}
-		}
-		historyMsgs = toPromptMessages(
-			messages.slice(firstNonSystem, lastDialogueIdx + 1),
+	// 旧改写器没有区间信息时才按角色估计。用户角色的提示和热尾缀也可能出现在历史区外。
+	const start =
+		history?.start ??
+		Math.max(
+			0,
+			messages.findIndex((m) => m.role !== "system"),
 		);
-		hotSuffix = toPromptMessages(messages.slice(lastDialogueIdx + 1));
-	}
-
-	const lastBaseNodeId =
-		baseIR.historyBlocks[baseIR.historyBlocks.length - 1]?.nodeId;
-	const historyBlocks = historyMsgs.map((msg, idx) => ({
-		nodeId:
-			idx === historyMsgs.length - 1 && lastBaseNodeId !== undefined
-				? lastBaseNodeId
-				: (baseIR.historyBlocks[idx]?.nodeId ?? `stage-msg-${idx}`),
-		role: msg.role,
-		content: msg.content,
-	}));
-
+	const end = history
+		? start + history.blocks.length
+		: messages.findLastIndex(
+				(m) => m.role === "user" || m.role === "assistant",
+			) + 1;
+	const historyBlocks = toPromptMessages(messages.slice(start, end)).map(
+		(message, index): CompiledHistoryBlock => {
+			const block = history?.blocks[index];
+			if (block) return { ...block, content: message.content };
+			const source =
+				index === end - start - 1
+					? baseIR.historyBlocks.at(-1)
+					: baseIR.historyBlocks[index];
+			return { nodeId: source?.nodeId ?? `stage-msg-${index}`, ...message };
+		},
+	);
 	return createCompiledTurnIR({
-		coldPrefix,
-		chapterArchives: [],
+		coldPrefix: toPromptMessages(messages.slice(0, start)),
 		historyBlocks,
-		hotSuffix,
-		contract: null,
-		assistantPrefill: null,
+		hotSuffix: toPromptMessages(messages.slice(end)),
 		cache: {
 			degraded,
 			degradationReason,
@@ -431,7 +411,8 @@ function composeTransportRewriters(
 		return first.rewriter;
 	}
 	return (baseIR) => {
-		let current = first.rewriter(baseIR);
+		let stageIR = baseIR;
+		let current = first.rewriter(stageIR);
 		let anyDegraded = current.degraded;
 		const reasons: string[] = [current.degradationReason];
 		let earliestBreakFloor: number | null = current.breakFloor;
@@ -439,9 +420,9 @@ function composeTransportRewriters(
 		for (let i = 1; i < sorted.length; i += 1) {
 			const next = sorted[i];
 			if (next === undefined) continue;
-			const stageIR = buildStageCompiledTurnIR(
-				baseIR,
-				current.messages,
+			stageIR = buildStageCompiledTurnIR(
+				stageIR,
+				current,
 				anyDegraded,
 				reasons.join("；"),
 				earliestBreakFloor,
