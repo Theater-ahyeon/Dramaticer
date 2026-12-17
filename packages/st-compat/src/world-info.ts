@@ -110,6 +110,12 @@ export function worldInfoFromCharacterBook(
 	if (!Array.isArray(entriesNode)) {
 		throw new Error('角色卡内嵌世界书的字段 "entries" 不是数组');
 	}
+	const bookDepth =
+		typeof book.scan_depth === "number" &&
+		Number.isSafeInteger(book.scan_depth) &&
+		book.scan_depth >= 0
+			? book.scan_depth
+			: null;
 	const rawEntries: JsonObject = {};
 	entriesNode.forEach((value, index) => {
 		if (!isJsonObject(value)) {
@@ -184,7 +190,7 @@ export function worldInfoFromCharacterBook(
 			group: extension("group", optionalString),
 			groupOverride: extension("group_override", optionalBoolean),
 			groupWeight: extension("group_weight", optionalNumber),
-			scanDepth: extension("scan_depth", optionalNumber),
+			scanDepth: extension("scan_depth", optionalNumber) ?? bookDepth,
 			caseSensitive: extension("case_sensitive", optionalBoolean),
 			matchWholeWords: extension("match_whole_words", optionalBoolean),
 			useGroupScoring: extension("use_group_scoring", optionalBoolean),

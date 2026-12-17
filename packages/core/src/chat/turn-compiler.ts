@@ -22,6 +22,7 @@ import {
 } from "../settings/skills.js";
 import {
 	type WritingEntry,
+	readCharacterDepthPrompt,
 	readWritingEntries,
 } from "../settings/writing-entries.js";
 import {
@@ -215,6 +216,15 @@ export function compileChatTurn(
 	}
 
 	if (input.writesLedger) {
+		const prompt = readCharacterDepthPrompt(input.store, input.storyId);
+		if (prompt)
+			inHistoryInsertions.push({
+				...prompt,
+				id: "character:depth",
+				source: "角色深度提示",
+				order: 0,
+				priority: 85,
+			});
 		const writerSkills = formatWriterSkillsPrompt(
 			readWriterSkills(input.store, input.storyId),
 		);

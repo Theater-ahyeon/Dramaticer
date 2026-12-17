@@ -8,8 +8,12 @@ import {
 	type StoryStore,
 	type TransportRewriterResult,
 	createTokenEstimator,
+	insertHistoryPrompts,
+	isHistoryFloor,
 	isJsonObject,
+	readCharacterDepthPrompt,
 	serializeCompiledTurnIR,
+	toPromptMessage,
 } from "@dramaticer/core";
 import { ST_CHAT_HEADER_KV_KEY } from "../chat-import.js";
 import { parsePresetJson } from "../preset.js";
@@ -21,7 +25,6 @@ import {
 	type StWorldInfoActivation,
 	type StWorldInfoTimedEffectsState,
 	activateStWorldInfo,
-	injectStWorldInfoDepthMessages,
 	parseTimedEffectsState,
 	serializeTimedEffectsState,
 } from "../st-content/world-info-activation.js";
@@ -219,9 +222,11 @@ function applyWorldbookToCompiledIR(
 	anchors: WorldbookInjectionAnchors,
 ): TransportRewriterResult {
 	const messages = [...serializeCompiledTurnIR(baseIR)];
+	let historyStart = baseIR.coldPrefix.length + baseIR.chapterArchives.length;
 	if (prepared.timedOut || prepared.activation === null) {
 		return {
 			messages,
+			history: { start: historyStart, blocks: baseIR.historyBlocks },
 			degraded: baseIR.cache.degraded,
 			degradationReason: prepared.timedOut
 				? "兼容世界书槽位超时跳过，已保留原生编译序列"
@@ -232,44 +237,32 @@ function applyWorldbookToCompiledIR(
 
 	const activation = prepared.activation;
 	const historyCount = baseIR.historyBlocks.length;
-	const historyStart = baseIR.coldPrefix.length + baseIR.chapterArchives.length;
 	let breakFloor: number | null = baseIR.cache.breakFloor;
 	const recordBreak = (floor: number): void => {
 		breakFloor = breakFloor === null ? floor : Math.min(breakFloor, floor);
 	};
 
-	const nextMessages: LlmMessage[] = [...messages];
-	const hasDepthInjection = activation.depth.length > 0;
+	const nextMessages: LlmMessage[] = messages;
 	const hasDynamicPrefixMutation = baseIR.cache.degraded;
-
-	// 将 depth (atDepth) 条目精确插入历史区对应倒数深度
+	const { blocks, breakFloor: depthBreak } = insertHistoryPrompts(
+		baseIR.historyBlocks,
+		activation.depth
+			.map((group, index) => ({
+				id: `worldbook:${index}`,
+				depth: group.depth,
+				order: index,
+				message: { role: group.role, content: group.contents.join("\n") },
+			}))
+			.filter((item) => item.message.content.length > 0),
+	);
+	const hasDepthInjection = depthBreak !== null;
 	if (hasDepthInjection) {
-		const historySlice = nextMessages.slice(
-			historyStart,
-			historyStart + historyCount,
-		);
-		const injectedHistory = injectStWorldInfoDepthMessages(
-			historySlice.map((m) => ({
-				role:
-					m.role === "system" || m.role === "user" || m.role === "assistant"
-						? m.role
-						: "system",
-				content: m.content,
-			})),
-			activation.depth,
-		);
 		nextMessages.splice(
 			historyStart,
 			historyCount,
-			...injectedHistory.map((m) => ({ role: m.role, content: m.content })),
+			...blocks.map(toPromptMessage),
 		);
-		for (const group of activation.depth) {
-			if (historyCount > 0) {
-				recordBreak(Math.max(1, historyCount - group.depth + 1));
-			} else {
-				recordBreak(1);
-			}
-		}
+		recordBreak(depthBreak);
 	}
 
 	let hasAnchorInjection = false;
@@ -290,10 +283,17 @@ function applyWorldbookToCompiledIR(
 				index = side === "before" ? anchorIndex : anchorIndex + 1;
 			}
 		}
-		nextMessages.splice(Math.max(0, Math.min(index, nextMessages.length)), 0, {
-			role: "system",
-			content,
-		});
+		index = Math.max(0, Math.min(index, nextMessages.length));
+		const message = { role: "system" as const, content };
+		nextMessages.splice(index, 0, message);
+		if (index <= historyStart) historyStart++;
+		else if (index < historyStart + blocks.length) {
+			blocks.splice(index - historyStart, 0, {
+				...message,
+				kind: "insertion",
+				nodeId: `insertion:anchor:${index}`,
+			});
+		}
 		hasAnchorInjection = true;
 		recordBreak(1);
 	};
@@ -321,13 +321,14 @@ function applyWorldbookToCompiledIR(
 		activation.authorNoteBottom,
 		anchors.authorNote,
 		"after",
-		Math.min(historyStart + historyCount, nextMessages.length),
+		Math.min(historyStart + blocks.length, nextMessages.length),
 	);
 
 	const degraded =
 		hasDepthInjection || hasAnchorInjection || hasDynamicPrefixMutation;
 	return {
 		messages: Object.freeze(nextMessages),
+		history: { start: historyStart, blocks },
 		degraded,
 		degradationReason: degraded
 			? hasDepthInjection || hasAnchorInjection
@@ -470,7 +471,8 @@ export function createStWorldbookPluginFactory(): StoryExtensionPluginFactory<St
 						characterDescription:
 							card?.description || settings.characterPrompt || "",
 						characterPersonality: card?.personality ?? "",
-						characterDepthPrompt: card?.postHistoryInstructions ?? "",
+						characterDepthPrompt:
+							readCharacterDepthPrompt(store, storyId)?.message.content ?? "",
 						scenario: card?.scenario ?? "",
 						creatorNotes: card?.creatorNotes ?? "",
 					},
@@ -775,8 +777,7 @@ export function createStWorldbookPluginFactory(): StoryExtensionPluginFactory<St
 				pluginId: ST_WORLDBOOK_PLUGIN_ID,
 				order: 200,
 				rewriter(baseIR) {
-					const lastBlock =
-						baseIR.historyBlocks[baseIR.historyBlocks.length - 1];
+					const lastBlock = baseIR.historyBlocks.findLast(isHistoryFloor);
 					const nodeId = lastBlock?.nodeId ?? null;
 					const key = `${storyId}:${nodeId ?? "-"}`;
 					let prepared =

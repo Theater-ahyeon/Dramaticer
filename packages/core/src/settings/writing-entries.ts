@@ -5,7 +5,7 @@ import {
 	type WritingEntryPlacement,
 	type WritingEntryScope,
 } from "../domain/writing.js";
-import { type JsonObject, isJsonObject } from "../json.js";
+import { isJsonObject } from "../json.js";
 import type { LlmMessage, LlmRole } from "../llm/types.js";
 import {
 	type StoryKvRevisionStore,
@@ -27,25 +27,43 @@ export const MAX_WRITING_ENTRIES_TOTAL_CHARS = 32000;
 export const MAX_WRITING_ENTRY_DEPTH = 1000;
 
 const KV_ENTRIES = "writing.entries";
+/** 随角色保留的历史提示独立于可切换的写作预设。 */
+export const CHARACTER_DEPTH_PROMPT_KEY = "card.depthPrompt";
+
+/** 归档原件可以带扩展字段，编译时只接受有界、已启用的文本消息。 */
+export function readCharacterDepthPrompt(
+	store: Pick<StoryKvRevisionStore, "getStoryValue">,
+	storyId: string,
+) {
+	const value = store.getStoryValue(storyId, CHARACTER_DEPTH_PROMPT_KEY);
+	if (!isJsonObject(value)) return null;
+	if (value.enabled === false || value.disabled === true) return null;
+	const { prompt, role = "system", depth = 4 } = value;
+	if (
+		typeof prompt !== "string" ||
+		!prompt.trim() ||
+		prompt.length > MAX_WRITING_ENTRY_CHARS ||
+		!isChoice(ROLES, role) ||
+		!isDepth(depth)
+	)
+		return null;
+	return { depth, message: { role, content: prompt } };
+}
+
+function isChoice<T extends string>(
+	choices: readonly T[],
+	value: unknown,
+): value is T {
+	return choices.some((option) => option === value);
+}
 const ROLES: readonly LlmRole[] = ["system", "user", "assistant"];
 
-function isPlacement(value: unknown): value is WritingEntryPlacement {
+function isDepth(value: unknown): value is number {
 	return (
-		typeof value === "string" &&
-		(WRITING_ENTRY_PLACEMENTS as readonly string[]).includes(value)
-	);
-}
-
-function isScope(value: unknown): value is WritingEntryScope {
-	return (
-		typeof value === "string" &&
-		(WRITING_ENTRY_SCOPES as readonly string[]).includes(value)
-	);
-}
-
-function isRole(value: unknown): value is LlmRole {
-	return (
-		typeof value === "string" && (ROLES as readonly string[]).includes(value)
+		typeof value === "number" &&
+		Number.isInteger(value) &&
+		value >= 0 &&
+		value <= MAX_WRITING_ENTRY_DEPTH
 	);
 }
 
@@ -81,22 +99,17 @@ export function assertWritingEntries(
 			);
 		}
 		const role = raw.role ?? "system";
-		if (!isRole(role)) {
+		if (!isChoice(ROLES, role)) {
 			throw new Error(`${at}.role 只能是 system、user 或 assistant`);
 		}
 		const placement = raw.placement;
-		if (!isPlacement(placement)) {
+		if (!isChoice(WRITING_ENTRY_PLACEMENTS, placement)) {
 			throw new Error(
 				`${at}.placement 只能是 ${WRITING_ENTRY_PLACEMENTS.join("、")}`,
 			);
 		}
 		const depth = raw.depth ?? 0;
-		if (
-			typeof depth !== "number" ||
-			!Number.isInteger(depth) ||
-			depth < 0 ||
-			depth > MAX_WRITING_ENTRY_DEPTH
-		) {
+		if (!isDepth(depth)) {
 			throw new Error(
 				`${at}.depth 必须是 0 到 ${MAX_WRITING_ENTRY_DEPTH} 之间的整数`,
 			);
@@ -110,7 +123,7 @@ export function assertWritingEntries(
 			throw new Error(`${at}.enabled 必须是布尔值`);
 		}
 		const scope = raw.scope ?? "turn";
-		if (!isScope(scope)) {
+		if (!isChoice(WRITING_ENTRY_SCOPES, scope)) {
 			throw new Error(`${at}.scope 只能是 ${WRITING_ENTRY_SCOPES.join("、")}`);
 		}
 		return {
@@ -151,21 +164,7 @@ export function writeWritingEntries(
 	store.setStoryValue(
 		storyId,
 		KV_ENTRIES,
-		clean.length === 0
-			? null
-			: clean.map(
-					(entry): JsonObject => ({
-						id: entry.id,
-						name: entry.name,
-						content: entry.content,
-						role: entry.role,
-						placement: entry.placement,
-						depth: entry.depth,
-						order: entry.order,
-						enabled: entry.enabled,
-						scope: entry.scope,
-					}),
-				),
+		clean.length === 0 ? null : clean.map((entry) => ({ ...entry })),
 	);
 	bumpWritingRevision(store, storyId);
 	return clean;

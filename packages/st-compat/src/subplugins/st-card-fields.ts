@@ -1,4 +1,5 @@
 import {
+	CHARACTER_DEPTH_PROMPT_KEY,
 	type JsonObject,
 	type StoryStore,
 	isJsonObject,
@@ -76,6 +77,12 @@ export function archiveCardPromptFields(
 		characterVersion: card.characterVersion,
 		...(initvarMeta.length > 0 ? { initvarMeta } : {}),
 	};
+	const depthPrompt = card.extensions.depth_prompt;
+	store.setStoryValue(
+		storyId,
+		CHARACTER_DEPTH_PROMPT_KEY,
+		isJsonObject(depthPrompt) ? depthPrompt : null,
+	);
 	store.setStoryValue(storyId, ST_CARD_FIELDS_KV_KEY, payload);
 }
 

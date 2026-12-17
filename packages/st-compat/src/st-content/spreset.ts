@@ -4,8 +4,11 @@ import {
 	type JsonValue,
 	type LlmMessage,
 	type LlmRole,
+	type TransportRewriterResult,
+	insertHistoryPrompts,
 	isJsonObject,
 	serializeCompiledTurnIR,
+	toPromptMessage,
 } from "@dramaticer/core";
 import type { mapPresetToWritingDials } from "../preset-dials.js";
 import {
@@ -296,7 +299,12 @@ export function applyChatSquash(messages: readonly LlmMessage[]): LlmMessage[] {
 			continue;
 		}
 		const prev = squashed[squashed.length - 1];
-		if (prev !== undefined && prev.role === msg.role) {
+		if (
+			prev !== undefined &&
+			prev.role === msg.role &&
+			!prev.attachments?.length &&
+			!msg.attachments?.length
+		) {
 			const combined = [prev.content.trim(), msg.content.trim()]
 				.filter((s) => s.length > 0)
 				.join("\n\n");
@@ -305,7 +313,7 @@ export function applyChatSquash(messages: readonly LlmMessage[]): LlmMessage[] {
 				content: combined,
 			};
 		} else {
-			squashed.push({ role: msg.role, content: msg.content });
+			squashed.push(msg);
 		}
 	}
 	return squashed;
@@ -375,11 +383,8 @@ export interface ApplyPromptOrderInput {
 	readonly maxMacroExpansions?: number;
 }
 
-export interface ApplyPromptOrderResult {
-	readonly messages: readonly LlmMessage[];
+export interface ApplyPromptOrderResult extends TransportRewriterResult {
 	readonly degraded: true;
-	readonly degradationReason: string;
-	readonly breakFloor: number | null;
 }
 
 /**
@@ -398,21 +403,6 @@ export function applyPromptOrderAndSPreset(
 		spreset.macroNest || text.includes("{{") ? substitute(text, subOpts) : text;
 
 	const baseMessages = serializeCompiledTurnIR(baseIR);
-	const historyCount = baseIR.historyBlocks.length;
-	const historyMsgs: LlmMessage[] = baseIR.historyBlocks.map((block) =>
-		block.role === "user" &&
-		"attachments" in block &&
-		block.attachments !== undefined
-			? {
-					role: block.role,
-					content: block.content,
-					attachments: block.attachments,
-				}
-			: {
-					role: block.role,
-					content: block.content,
-				},
-	);
 	const depthItems: {
 		readonly depth: number;
 		readonly order: number;
@@ -474,11 +464,6 @@ export function applyPromptOrderAndSPreset(
 				role,
 				content,
 			});
-			if (historyCount > 0) {
-				recordBreakFloor(Math.max(1, historyCount - depth + 1));
-			} else {
-				recordBreakFloor(1);
-			}
 			continue;
 		}
 		if (seenHistory || !markerConsumed) {
@@ -504,30 +489,24 @@ export function applyPromptOrderAndSPreset(
 				role: inj.role,
 				content,
 			});
-			if (historyCount > 0) {
-				recordBreakFloor(Math.max(1, historyCount - inj.depth + 1));
-			} else {
-				recordBreakFloor(1);
-			}
 		}
 	}
 
-	const workingHistory = [...historyMsgs];
-	const sortedDepth = [...depthItems].sort(
-		(a, b) => a.depth - b.depth || a.order - b.order,
+	const history = insertHistoryPrompts(
+		baseIR.historyBlocks,
+		depthItems.map((item, index) => ({
+			id: `preset:${index}`,
+			order: item.order,
+			depth: item.depth,
+			message: { role: item.role, content: item.content },
+		})),
 	);
-	for (const item of sortedDepth) {
-		const insertAt = Math.max(0, workingHistory.length - item.depth);
-		workingHistory.splice(insertAt, 0, {
-			role: item.role,
-			content: item.content,
-		});
-	}
+	if (history.breakFloor !== null) recordBreakFloor(history.breakFloor);
 
 	// 组装最终序列：冷前缀 + 预设历史前段 + 章摘要 + 带深插历史 + 预设历史后段 + 原生热尾缀与契约
 	const coldAndArchives: LlmMessage[] = [
 		...baseIR.coldPrefix.map((m) => ({
-			role: m.role,
+			...m,
 			content: expand(m.content),
 		})),
 		...baseIR.chapterArchives.map((a) => ({
@@ -551,7 +530,7 @@ export function applyPromptOrderAndSPreset(
 	let assembled: LlmMessage[] = [
 		...coldAndArchives,
 		...beforeHistory,
-		...workingHistory,
+		...history.blocks.map(toPromptMessage),
 		...afterHistory,
 		...trailingHot,
 	];
@@ -599,6 +578,14 @@ export function applyPromptOrderAndSPreset(
 
 	return {
 		messages: Object.freeze(assembled),
+		...(spreset.chatSquash
+			? {}
+			: {
+					history: {
+						start: coldAndArchives.length + beforeHistory.length,
+						blocks: history.blocks,
+					},
+				}),
 		degraded: true,
 		degradationReason:
 			spreset.outputPreprocessing.length > 0

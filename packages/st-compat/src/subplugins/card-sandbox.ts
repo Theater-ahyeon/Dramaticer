@@ -8,7 +8,9 @@ import {
 	type TransportRewriterResult,
 	clearEphemeralStorySandboxPromptInjections,
 	createTokenEstimator,
+	insertHistoryPrompts,
 	serializeCompiledTurnIR,
+	toPromptMessage,
 } from "@dramaticer/core";
 import {
 	type SandboxPromptPlan,
@@ -94,7 +96,7 @@ export function applySandboxPromptInjectionsToIR(
 
 	const beforeMsgs: LlmMessage[] = [];
 	const afterMsgs: LlmMessage[] = [];
-	const inChatByDepth = new Map<number, LlmMessage[]>();
+	const inChat = [];
 
 	for (const item of kept) {
 		const msg: LlmMessage = { role: item.role, content: item.content };
@@ -105,36 +107,21 @@ export function applySandboxPromptInjectionsToIR(
 			afterMsgs.push(msg);
 			recordBreak(historyCount > 0 ? historyCount : 1);
 		} else {
-			const depth = Math.max(0, item.depth);
-			const list = inChatByDepth.get(depth);
-			if (list === undefined) {
-				inChatByDepth.set(depth, [msg]);
-			} else {
-				list.push(msg);
-			}
-			recordBreak(historyCount > 0 ? Math.max(1, historyCount - depth + 1) : 1);
+			inChat.push({
+				id: `sandbox:${inChat.length}`,
+				depth: Math.max(0, item.depth),
+				order: item.order,
+				message: msg,
+			});
 		}
 	}
 
-	// 先对历史区执行 @depth 倒数深度插入（深度从大到小插入以保持下标稳定）
-	const historySlice = baseMessages.slice(
-		historyStart,
-		historyStart + historyCount,
-	);
-	if (inChatByDepth.size > 0) {
-		const depths = [...inChatByDepth.keys()].sort((a, b) => b - a);
-		for (const depth of depths) {
-			const group = inChatByDepth.get(depth);
-			if (group === undefined || group.length === 0) continue;
-			const insertAt = Math.max(0, historySlice.length - depth);
-			historySlice.splice(insertAt, 0, ...group);
-		}
-	}
-
+	const history = insertHistoryPrompts(baseIR.historyBlocks, inChat);
+	if (history.breakFloor !== null) recordBreak(history.breakFloor);
 	const nextMessages: LlmMessage[] = [
 		...beforeMsgs,
 		...baseMessages.slice(0, historyStart),
-		...historySlice,
+		...history.blocks.map(toPromptMessage),
 		...baseMessages.slice(historyStart + historyCount),
 	];
 

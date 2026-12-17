@@ -40,7 +40,7 @@ export interface SceneAnchorBlock {
 /** 历史区的一条楼层派生视图块或内联只追加场锚点块（I8）。 */
 export type CompiledHistoryBlock =
 	| {
-			readonly kind?: "floor";
+			readonly kind?: "floor" | "insertion";
 			readonly nodeId: string;
 			readonly role: LlmRole;
 			readonly content: string;
@@ -147,6 +147,11 @@ export interface SerializeCompiledTurnOptions {
 
 /** 原样模式显式终态序列化器：替代默认序列化，并按实际是否发生降级返回 `degraded` 状态。 */
 export interface TransportRewriterResult {
+	/** 仅供下一个改写器定位历史区，楼层身份不写进出站消息。 */
+	readonly history?: {
+		readonly start: number;
+		readonly blocks: readonly CompiledHistoryBlock[];
+	};
 	readonly messages: readonly LlmMessage[];
 	readonly degraded: boolean;
 	readonly degradationReason: string;
@@ -672,7 +677,7 @@ export function createCompiledTurnIR(
 				`historyBlocks[${i}]`,
 			);
 			return Object.freeze({
-				...(h.kind === "floor" ? { kind: "floor" as const } : {}),
+				...(h.kind === undefined ? {} : { kind: h.kind }),
 				nodeId: h.nodeId,
 				role: h.role,
 				content: h.content,
@@ -772,11 +777,7 @@ export function serializeCompiledTurnIR(
 		throw new Error("只能序列化由 createCompiledTurnIR 构造的 CompiledTurnIR");
 	}
 	const out: LlmMessage[] = [];
-	const pushCompiled = (msg: {
-		readonly role: LlmRole;
-		readonly content: string;
-		readonly attachments?: readonly CompiledAttachmentRef[];
-	}): void => {
+	const pushCompiled = (msg: CompiledPromptMessage): void => {
 		out.push(
 			msg.attachments !== undefined && msg.attachments.length > 0
 				? { role: msg.role, content: msg.content, attachments: msg.attachments }
@@ -789,13 +790,7 @@ export function serializeCompiledTurnIR(
 	for (const archive of ir.chapterArchives) {
 		out.push({ role: "system", content: archive.content });
 	}
-	for (const block of ir.historyBlocks) {
-		pushCompiled(
-			block.kind === "scene-anchor"
-				? { role: block.role, content: block.content }
-				: block,
-		);
-	}
+	for (const block of ir.historyBlocks) pushCompiled(block);
 	let lastUserIdx = -1;
 	for (let i = ir.hotSuffix.length - 1; i >= 0; i -= 1) {
 		if (ir.hotSuffix[i]?.role === "user") {
