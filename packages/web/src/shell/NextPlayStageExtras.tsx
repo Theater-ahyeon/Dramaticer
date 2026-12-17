@@ -210,6 +210,7 @@ export function useStoryFloorRenders(
 			const detail = (event as CustomEvent<{ readonly storyId?: string }>)
 				.detail;
 			if (!detail?.storyId || detail.storyId === storyId) {
+				setPolicy(undefined);
 				setRenders(EMPTY_FLOOR_RENDERS);
 				setRefreshTick((t) => t + 1);
 			}

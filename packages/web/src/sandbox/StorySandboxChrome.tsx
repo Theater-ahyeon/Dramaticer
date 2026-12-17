@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useInRouterContext } from "react-router-dom";
 import { api } from "../api";
+import { workbenchPathForTab } from "../shell/workbench-navigation";
 import type { SandboxDiagnosticItem } from "./sandbox-diagnostics";
 import {
 	type StorySandboxOpenMode,
@@ -24,10 +25,11 @@ export function SandboxSettingsLink({
 }: {
 	readonly storyId: string;
 	readonly label?: string;
-	readonly onNavigate: () => void;
+	readonly onNavigate?: () => void;
 }) {
 	const inRouter = useInRouterContext();
-	const target = `/stories/${encodeURIComponent(storyId)}/lore?tab=sandbox`;
+	const target = workbenchPathForTab(storyId, "inspector");
+	if (!target) return null;
 	if (inRouter) {
 		return (
 			<Link to={target} className="btn ghost sm" onClick={onNavigate}>

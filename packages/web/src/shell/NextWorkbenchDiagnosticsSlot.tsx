@@ -1,5 +1,6 @@
 import type {
 	CompatActionHint,
+	SandboxBridgeCapability,
 	StoryCompatDiagnosticView,
 	StoryCompatProfileId,
 	StorySettings,
@@ -10,6 +11,7 @@ import {
 	useCallback,
 	useContext,
 	useEffect,
+	useRef,
 	useState,
 } from "react";
 import { UNSAFE_NavigationContext } from "react-router-dom";
@@ -22,6 +24,12 @@ import {
 } from "../lib/compute-profile";
 import { reportRuntimeDiagnostic } from "../lib/runtime-diagnostics";
 import { useToast } from "../lib/toast";
+import { describeSandboxCapability } from "../sandbox/sandbox-diagnostics";
+import { notifyStorySandboxRefresh } from "../sandbox/story-sandbox-context";
+import {
+	StoryCardPermissions,
+	saveStoryCardPermission,
+} from "./StoryCardPermissions";
 import { NEXT_TESTIDS } from "./testids";
 
 export interface NextWorkbenchDiagnosticsSlotProps {
@@ -49,9 +57,15 @@ const SEVERITY_LABELS: Readonly<
 	blocking: "阻塞",
 };
 
-/** W1-M2 检视器三层导入体检与 Cordis 档位热切换卡片（<= 350 行）。 */
-export const NextWorkbenchDiagnosticsSlot = memo(
-	function NextWorkbenchDiagnosticsSlot({
+/** 不跨故事复用权限、诊断结果或请求状态。 */
+export function NextWorkbenchDiagnosticsSlot(
+	props: NextWorkbenchDiagnosticsSlotProps,
+) {
+	return <CurrentStoryDiagnosticsPanel key={props.storyId} {...props} />;
+}
+
+const CurrentStoryDiagnosticsPanel = memo(
+	function CurrentStoryDiagnosticsPanel({
 		storyId,
 		onSettingsUpdated,
 		onConfigureChannel,
@@ -66,10 +80,13 @@ export const NextWorkbenchDiagnosticsSlot = memo(
 		const [computeProfile, setComputeProfile] = useState<RuntimeComputeProfile>(
 			() => loadRuntimeComputeProfile(storyId),
 		);
-
+		const active = useRef(false);
 		useEffect(() => {
-			setComputeProfile(loadRuntimeComputeProfile(storyId));
-		}, [storyId]);
+			active.current = true;
+			return () => {
+				active.current = false;
+			};
+		}, []);
 
 		const refresh = useCallback(async () => {
 			if (!storyId) return;
@@ -86,18 +103,14 @@ export const NextWorkbenchDiagnosticsSlot = memo(
 		}, [storyId]);
 
 		useEffect(() => {
-			if (!storyId) {
-				setView(null);
-				return;
-			}
 			void refresh();
-		}, [storyId, refresh]);
+		}, [refresh]);
 
 		const refreshStorySettings = useCallback(async () => {
 			if (!storyId || !onSettingsUpdated) return;
 			try {
 				const nextSettings = await api.getSettings(storyId);
-				onSettingsUpdated(nextSettings);
+				if (active.current) onSettingsUpdated(nextSettings);
 			} catch (error) {
 				reportRuntimeDiagnostic({
 					source: "web",
@@ -108,21 +121,18 @@ export const NextWorkbenchDiagnosticsSlot = memo(
 			}
 		}, [storyId, onSettingsUpdated]);
 
-		const handleSwitchProfile = async (profileId: StoryCompatProfileId) => {
-			if (!storyId || busy) return;
+		const applyChange = async (change: (id: string) => Promise<string>) => {
+			if (!storyId || busy || !active.current) return;
 			setBusy(true);
 			setErrorText(null);
 			try {
-				const next = await storyDiagnosticsApi.switchStoryCompatProfile(
-					storyId,
-					profileId,
-				);
-				setView(next);
-				await refreshStorySettings();
-				toast(`已热切换运行档位（版本 r${next.scopeRevision}）`);
+				const message = await change(storyId);
+				notifyStorySandboxRefresh(storyId);
+				if (active.current) toast(message);
 			} catch (err) {
+				if (!active.current) return;
 				const message =
-					err instanceof Error ? err.message : "热切换运行档位失败";
+					err instanceof Error ? err.message : "未能保存本故事的设置";
 				setErrorText(message);
 				toast(message);
 			} finally {
@@ -130,42 +140,43 @@ export const NextWorkbenchDiagnosticsSlot = memo(
 			}
 		};
 
-		const handleActionHint = async (hint: CompatActionHint) => {
-			if (!storyId || busy) return;
-			if (hint.kind === "configure-channel") {
-				if (onConfigureChannel) {
-					onConfigureChannel();
-				} else if (navCtx?.navigator) {
-					navCtx.navigator.push("/settings");
-				}
-				return;
-			}
-			if (hint.kind === "switch-profile" && hint.targetProfileId) {
-				await handleSwitchProfile(hint.targetProfileId);
-				return;
-			}
-			setBusy(true);
-			setErrorText(null);
-			try {
-				if (hint.kind === "authorize-sandbox" && hint.capability) {
-					await api.updateSandboxCapability(storyId, hint.capability, true);
-					toast(`已授权扩展脚本能力：${hint.capability}`);
-				} else if (hint.kind === "trust-public-assets") {
-					await api.trustSandboxPublicAssets(storyId, {
-						...(hint.domains && hint.domains.length > 0
-							? { domains: [...hint.domains] }
-							: {}),
-					});
-					toast("已启用原卡界面并放行公共资源域名");
-				}
-				await refresh();
+		const handleSwitchProfile = (profileId: StoryCompatProfileId) =>
+			applyChange(async (id) => {
+				const next = await storyDiagnosticsApi.switchStoryCompatProfile(
+					id,
+					profileId,
+				);
+				setView(next);
 				await refreshStorySettings();
-			} catch (err) {
-				const message = err instanceof Error ? err.message : "执行修复动作失败";
-				setErrorText(message);
-				toast(message);
-			} finally {
-				setBusy(false);
+				return `已热切换运行档位（版本 r${next.scopeRevision}）`;
+			});
+
+		const savePermission = (
+			capability: SandboxBridgeCapability,
+			granted: boolean,
+		) =>
+			applyChange(async (id) => {
+				const message = await saveStoryCardPermission(id, capability, granted);
+				void refresh();
+				return message;
+			});
+
+		const handleActionHint = (hint: CompatActionHint) => {
+			if (hint.kind === "configure-channel") {
+				if (onConfigureChannel) onConfigureChannel();
+				else navCtx?.navigator.push("/settings");
+			} else if (hint.kind === "switch-profile" && hint.targetProfileId) {
+				void handleSwitchProfile(hint.targetProfileId);
+			} else if (hint.kind === "authorize-sandbox" && hint.capability) {
+				void savePermission(hint.capability, true);
+			} else if (hint.kind === "trust-public-assets") {
+				void applyChange(async (id) => {
+					await api.trustSandboxPublicAssets(id, {
+						...(hint.domains?.length ? { domains: [...hint.domains] } : {}),
+					});
+					await Promise.all([refresh(), refreshStorySettings()]);
+					return "已启用原卡界面并放行公共资源域名";
+				});
 			}
 		};
 
@@ -189,11 +200,23 @@ export const NextWorkbenchDiagnosticsSlot = memo(
 			);
 		}
 
+		const showPermissions = view?.hasCardFrontend && view.sandboxEnabled;
+		const actions =
+			view?.actionHints.filter(
+				(hint) => !showPermissions || hint.kind !== "authorize-sandbox",
+			) ?? [];
 		return (
 			<div
 				data-testid={NEXT_TESTIDS.workbenchDiagnosticsSlot}
 				className="next-stack"
 			>
+				{showPermissions ? (
+					<StoryCardPermissions
+						storyId={storyId}
+						busy={busy}
+						onChange={savePermission}
+					/>
+				) : null}
 				<section
 					data-testid={NEXT_TESTIDS.workbenchDiagnosticsCard}
 					className="next-card next-stack"
@@ -290,14 +313,14 @@ export const NextWorkbenchDiagnosticsSlot = memo(
 								</div>
 							</div>
 
-							{view.actionHints.length > 0 ? (
+							{actions.length > 0 ? (
 								<div className="next-stack" style={{ gap: "4px" }}>
 									<strong style={{ fontSize: "12px" }}>一键处理建议</strong>
 									<div
 										className="next-row"
 										style={{ flexWrap: "wrap", gap: "6px" }}
 									>
-										{view.actionHints.map((hint, idx) => (
+										{actions.map((hint, idx) => (
 											<button
 												key={`${hint.kind}-${idx}`}
 												type="button"
@@ -307,7 +330,9 @@ export const NextWorkbenchDiagnosticsSlot = memo(
 												className="next-btn"
 												onClick={() => void handleActionHint(hint)}
 											>
-												{hint.label}
+												{hint.kind === "authorize-sandbox" && hint.capability
+													? `授权${describeSandboxCapability(hint.capability)}`
+													: hint.label}
 											</button>
 										))}
 									</div>
