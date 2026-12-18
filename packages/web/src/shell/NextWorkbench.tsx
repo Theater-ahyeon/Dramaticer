@@ -1,6 +1,7 @@
 import type {
 	DirectionEditRequest,
 	DirectionView,
+	SandboxRejectionView,
 	SandboxRejectionsView,
 	StoryCompatDiagnosticView,
 	StoryLoreView,
@@ -26,6 +27,21 @@ import {
 	NextWorkbenchTimelineActions,
 } from "./NextWorkbenchSlots";
 import { NEXT_TESTIDS } from "./testids";
+
+function groupRejections(records: readonly SandboxRejectionView[]) {
+	const groups = new Map<
+		string,
+		{ record: SandboxRejectionView; count: number }
+	>();
+	for (const record of records) {
+		const { kind, renderer, nodeId, reason, target } = record;
+		const key = JSON.stringify([kind, renderer, nodeId, reason, target]);
+		const group = groups.get(key);
+		if (group) group.count += 1;
+		else groups.set(key, { record, count: 1 });
+	}
+	return Array.from(groups.values());
+}
 
 export const WORKBENCH_TABS: readonly {
 	readonly id: WorkbenchTab;
@@ -489,7 +505,7 @@ export const NextWorkbench = memo(function NextWorkbench({
 						/>
 
 						<section
-							className="next-stack"
+							className="next-stack next-sandbox-rejections"
 							aria-label="沙箱拒绝"
 							data-testid={NEXT_TESTIDS.wbSandboxRejections}
 						>
@@ -498,18 +514,17 @@ export const NextWorkbench = memo(function NextWorkbench({
 								{rejections?.rejections.length ?? 0}）
 							</strong>
 							{rejections && rejections.rejections.length > 0 ? (
-								rejections.rejections.map((rej) => (
-									<div
-										key={rej.id}
-										className="next-card"
-										style={{ padding: "8px 10px" }}
-									>
-										<div>
-											{rej.kind} · {rej.reason}
+								groupRejections(rejections.rejections).map(
+									({ record: rej, count }) => (
+										<div key={rej.id}>
+											<div>
+												{rej.kind} · {rej.reason}
+												{count > 1 ? ` · ${count} 次` : null}
+											</div>
+											<div className="next-muted">{rej.target}</div>
 										</div>
-										<div className="next-muted">{rej.target}</div>
-									</div>
-								))
+									),
+								)
 							) : (
 								<p className="next-muted">当前无沙箱越权或锁拦截记录</p>
 							)}

@@ -1,8 +1,10 @@
 // 酒馆沙箱垫片：动态 <script> DOM 注入守卫、原卡脚本隔离运行器与经典/模块脚本包装器。
 import { rewriteStCompatParentRefs } from "./parent-rewrite.js";
 
-export function buildShimScriptRunnerRuntime(scriptsJson: string): string {
-	return String.raw`	// 拦截通过 host.document.createElement("script") + head/body.appendChild 注入的跨帧跳板脚本：
+export function buildShimScriptRunnerRuntime(
+	scriptsJson: string | null,
+): string {
+	const guard = String.raw`	// 拦截通过 host.document.createElement("script") + head/body.appendChild 注入的跨帧跳板脚本：
 	// 将其包装进与 VirtualParentFunction 一致的虚拟父域（使 host === window 一次完成安装），并加同步注入深度上限防爆栈。
 	var CLASSIC_SCRIPT_TYPES = {
 		"": 1,
@@ -118,8 +120,12 @@ export function buildShimScriptRunnerRuntime(scriptsJson: string): string {
 				wrapDomScriptInsert(document.body, "prepend", true);
 			}
 		}
-	}
-
+	}`;
+	// 常驻宿主的脚本由外部资产队列装载，仅需要动态注入守卫。
+	if (scriptsJson === null) return guard;
+	return (
+		guard +
+		String.raw`
 	var scripts = ${scriptsJson};
 	scripts.forEach(function (entry) {
 		if (typeof document !== "undefined" && document.body) {
@@ -174,7 +180,8 @@ export function buildShimScriptRunnerRuntime(scriptsJson: string): string {
 				reportRuntimeError(entry.name, error);
 			}
 		}
-	});`;
+	});`
+	);
 }
 
 /**

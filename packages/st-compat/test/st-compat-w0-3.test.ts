@@ -6,6 +6,7 @@ import {
 	StoryStore,
 	type StoryTransportRewriterContribution,
 	createCompiledTurnIR,
+	editState,
 } from "@dramaticer/core";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { parseCharacterCardJson } from "../src/character-card.js";
@@ -354,6 +355,126 @@ describe("W0-3 世界信息激活", () => {
 });
 
 describe("W0-3 世界书锚点与 outlets", () => {
+	it("深度世界书展开 getwi 取回的玩家名和本分支状态，原文和显式 raw 读取不变", async () => {
+		const store = openStore();
+		store.updateStorySettings("story-1", { persona: "姓名：归舟" });
+		store.appendNode({
+			id: "u1",
+			storyId: "story-1",
+			parentId: null,
+			role: "user",
+			raw: "保留 {{user}}",
+		});
+		store.setHead("story-1", "u1");
+		editState(store, "story-1", "u1", ["mvu", "power"], 27);
+		store.setStoryValue("story-1", ST_WORLDBOOKS_ARCHIVE_KV_KEY, [
+			{
+				name: "灯塔",
+				raw: {
+					entries: {
+						part: {
+							uid: 1,
+							comment: "称呼",
+							disable: true,
+							content: "来者 {{user}}",
+						},
+						call: {
+							uid: 2,
+							constant: true,
+							position: 4,
+							depth: 0,
+							role: 2,
+							content: "<%- await getwi('称呼') %>",
+						},
+						raw: {
+							uid: 3,
+							constant: true,
+							position: 4,
+							depth: 0,
+							content: "原样 <%- await getwi('称呼',{raw:true}) %>",
+						},
+						status: {
+							uid: 4,
+							constant: true,
+							position: 4,
+							depth: 0,
+							content:
+								"记录 {{format_message_variable::stat_data}} / {{get_message_variable::stat_data.power}}",
+						},
+					},
+				},
+			},
+		]);
+		const plugin = installPlugin(
+			createStWorldbookPluginFactory(),
+			store,
+			"story-1",
+		);
+		const provider = plugin.slots.get("lore");
+		const rewrite = plugin.rewriters.get(200);
+		if (!provider || !rewrite) throw new Error("世界书未注册");
+		await provider.provide(slotRequest("story-1", "u1"));
+		const out = rewrite(
+			compiledIR([{ nodeId: "u1", role: "user", content: "保留 {{user}}" }]),
+		)
+			.messages.map((m) => m.content)
+			.join("\n");
+		expect(out).toContain("来者 归舟");
+		expect(out).toContain("原样 来者 {{user}}");
+		expect(out).toContain("记录 power: 27 / 27");
+		expect(out).toContain("保留 {{user}}");
+		expect(store.getNode("u1")?.raw).toBe("保留 {{user}}");
+	});
+
+	it("角色深度指令只展开指定插入项，保留同名玩家原文与其他扩展插入项", () => {
+		const store = openStore();
+		store.updateStorySettings("story-1", {
+			cardName: "岚",
+			persona: "姓名：归舟",
+		});
+		store.setStoryValue("story-1", ST_PRESET_RAW_KV_KEY, {
+			name: "叙事",
+			prompts: [],
+		});
+		store.setStoryValue("story-1", "card.depthPrompt", {
+			prompt: "{{char}} 问 {{user}}",
+			depth: 1,
+		});
+		const plugin = installPlugin(
+			createStPresetPluginFactory(),
+			store,
+			"story-1",
+		);
+		const rewrite = plugin.rewriters.get(100);
+		if (!rewrite) throw new Error("预设未注册");
+		const out = rewrite(
+			createCompiledTurnIR({
+				coldPrefix: [],
+				hotSuffix: [],
+				historyBlocks: [
+					{
+						kind: "insertion",
+						nodeId: "insertion:character:depth",
+						role: "system",
+						content: "{{char}} 问 {{user}}",
+					},
+					{
+						kind: "insertion",
+						nodeId: "insertion:other",
+						role: "system",
+						content: "{{user}}",
+					},
+					{ nodeId: "u1", role: "user", content: "{{char}} 问 {{user}}" },
+				],
+			}),
+		);
+		expect(out.messages.map((m) => m.content)).toEqual([
+			"岚 问 归舟",
+			"{{user}}",
+			"{{char}} 问 {{user}}",
+		]);
+	});
+
 	it("作者注释与扩展位置按锚点注入，outlet 可被预设宏读取", async () => {
 		const store = openStore();
 		store.appendNode({

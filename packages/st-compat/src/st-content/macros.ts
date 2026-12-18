@@ -97,6 +97,7 @@ export interface StMacroEngine {
 }
 
 interface MacroEvaluation {
+	readonly canExpand: () => boolean;
 	readonly post: (value: string) => string;
 	readonly variables: StMacroVariables;
 	readonly env: ReadonlyMap<string, () => string>;
@@ -204,6 +205,69 @@ function splitChoiceList(listString: string): string[] {
 				);
 }
 
+// 变量值可以包含多行对象、模板占位符和单个右花括号。只把最外层的 }} 视为结束符。
+function variableValueEnd(text: string, start: number): number {
+	let depth = 0;
+	for (let i = start; i < text.length; i++) {
+		if (text[i] === "{") depth++;
+		if (text[i] !== "}") continue;
+		if (depth > 0) depth--;
+		else if (text[i + 1] === "}") return i;
+	}
+	return -1;
+}
+
+function variableRules(scope: keyof StMacroVariables): MacroRule[] {
+	const suffix = scope === "local" ? "var" : "globalvar";
+	const assignment = (op: "set" | "add"): MacroRule => ({
+		apply(text, context) {
+			const pattern = new RegExp(`{{${op}${suffix}::([^:{}]+)::`, "gi");
+			let output = "";
+			let cursor = 0;
+			for (;;) {
+				const match = pattern.exec(text);
+				if (!match || !context.canExpand()) break;
+				const end = variableValueEnd(text, pattern.lastIndex);
+				if (end < 0) break;
+				const name = match[1].trim();
+				const value = text.slice(pattern.lastIndex, end);
+				pattern.lastIndex = end + 2;
+				if (op === "add" && !value) continue;
+				output += text.slice(cursor, match.index);
+				const variables = context.variables[scope];
+				if (op === "set") variables[name] = value;
+				output += context.post(
+					op === "set" ? "" : addVariable(variables, name, value),
+				);
+				cursor = pattern.lastIndex;
+			}
+			return output + text.slice(cursor);
+		},
+	});
+	const access = (op: "inc" | "dec" | "get"): MacroRule => ({
+		apply(text, context) {
+			const pattern = new RegExp(`{{${op}${suffix}::([^}]+)}}`, "gi");
+			return text.replace(pattern, (whole, rawName: string) => {
+				if (!context.canExpand()) return whole;
+				const variables = context.variables[scope];
+				const name = rawName.trim();
+				return context.post(
+					op === "get"
+						? readVariable(variables, name)
+						: addVariable(variables, name, op === "inc" ? "1" : "-1"),
+				);
+			});
+		},
+	});
+	return [
+		assignment("set"),
+		assignment("add"),
+		access("inc"),
+		access("dec"),
+		access("get"),
+	];
+}
+
 function rollDice(formula: string): string {
 	const trimmed = formula.trim();
 	const normalized = /^\d+$/.test(trimmed) ? `1d${trimmed}` : trimmed;
@@ -303,94 +367,8 @@ const PRE_ENV_RULES: readonly MacroRule[] = [
 				context.post(rollDice(raw)),
 			),
 	},
-	{
-		apply: (text, context) =>
-			text.replace(
-				/{{setvar::([^:]+)::([^}]*)}}/gi,
-				(_match: string, rawName: string, value: string) => {
-					context.variables.local[rawName.trim()] = value;
-					return context.post("");
-				},
-			),
-	},
-	{
-		apply: (text, context) =>
-			text.replace(
-				/{{addvar::([^:]+)::([^}]+)}}/gi,
-				(_match: string, rawName: string, value: string) =>
-					context.post(
-						addVariable(context.variables.local, rawName.trim(), value),
-					),
-			),
-	},
-	{
-		apply: (text, context) =>
-			text.replace(/{{incvar::([^}]+)}}/gi, (_match: string, rawName: string) =>
-				context.post(addVariable(context.variables.local, rawName.trim(), "1")),
-			),
-	},
-	{
-		apply: (text, context) =>
-			text.replace(/{{decvar::([^}]+)}}/gi, (_match: string, rawName: string) =>
-				context.post(
-					addVariable(context.variables.local, rawName.trim(), "-1"),
-				),
-			),
-	},
-	{
-		apply: (text, context) =>
-			text.replace(/{{getvar::([^}]+)}}/gi, (_match: string, rawName: string) =>
-				context.post(readVariable(context.variables.local, rawName.trim())),
-			),
-	},
-	{
-		apply: (text, context) =>
-			text.replace(
-				/{{setglobalvar::([^:]+)::([^}]*)}}/gi,
-				(_match: string, rawName: string, value: string) => {
-					context.variables.global[rawName.trim()] = value;
-					return context.post("");
-				},
-			),
-	},
-	{
-		apply: (text, context) =>
-			text.replace(
-				/{{addglobalvar::([^:]+)::([^}]+)}}/gi,
-				(_match: string, rawName: string, value: string) =>
-					context.post(
-						addVariable(context.variables.global, rawName.trim(), value),
-					),
-			),
-	},
-	{
-		apply: (text, context) =>
-			text.replace(
-				/{{incglobalvar::([^}]+)}}/gi,
-				(_match: string, rawName: string) =>
-					context.post(
-						addVariable(context.variables.global, rawName.trim(), "1"),
-					),
-			),
-	},
-	{
-		apply: (text, context) =>
-			text.replace(
-				/{{decglobalvar::([^}]+)}}/gi,
-				(_match: string, rawName: string) =>
-					context.post(
-						addVariable(context.variables.global, rawName.trim(), "-1"),
-					),
-			),
-	},
-	{
-		apply: (text, context) =>
-			text.replace(
-				/{{getglobalvar::([^}]+)}}/gi,
-				(_match: string, rawName: string) =>
-					context.post(readVariable(context.variables.global, rawName.trim())),
-			),
-	},
+	...variableRules("local"),
+	...variableRules("global"),
 	{
 		apply: (text, context) =>
 			text.replace(/{{newline}}/gi, () => context.post("\n")),
@@ -782,6 +760,7 @@ export function createStMacroEngine(
 		for (let depth = 0; depth < maxDepth; depth += 1) {
 			const prevContent = content;
 			const context: MacroEvaluation = {
+				canExpand,
 				post: guardedPost,
 				variables,
 				env,

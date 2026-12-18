@@ -1,13 +1,16 @@
-import type {
-	SandboxVendorAssetUrls,
-	StorySandboxHostInlineScript,
+import {
+	type SandboxVendorAssetUrls,
+	type StorySandboxHostInlineScript,
+	expandSandboxCdnCompanionDomains,
 } from "@dramaticer/protocol";
 
 const TAILWIND_SIGNAL_RE =
 	/(?:cdn\.tailwindcss\.com|@tailwindcss\/browser|tailwindcss\b|\bclass\s*=\s*["'][^"']*\b(?:bg-(?:slate|zinc|neutral|stone|gray|red|amber|emerald|sky|indigo|purple|rose)-\d{2,3}|text-(?:slate|zinc|neutral|gray|amber|emerald|sky|indigo|purple|rose)-\d{2,3}|grid-cols-\d|space-[xy]-\d|rounded-(?:lg|xl|2xl|full)|backdrop-blur))/i;
 
+type ScriptKey = Exclude<keyof SandboxVendorAssetUrls, "moduleImports">;
+
 const KNOWN_SCRIPT_CDN_PATTERNS: readonly {
-	readonly key: keyof SandboxVendorAssetUrls;
+	readonly key: ScriptKey;
 	readonly pattern: RegExp;
 }[] = [
 	{
@@ -69,9 +72,7 @@ export function shouldLoadOfflineTailwind(
 	return false;
 }
 
-export function matchOfflineVendorScriptKey(
-	rawUrl: string,
-): keyof SandboxVendorAssetUrls | null {
+export function matchOfflineVendorScriptKey(rawUrl: string): ScriptKey | null {
 	const url = rawUrl.trim();
 	if (!/^(?:https?:)?\/\//i.test(url)) return null;
 	for (const entry of KNOWN_SCRIPT_CDN_PATTERNS) {
@@ -83,22 +84,44 @@ export function matchOfflineVendorScriptKey(
 function extractHostLower(rawUrl: string): string | null {
 	try {
 		const normalized = rawUrl.startsWith("//") ? `https:${rawUrl}` : rawUrl;
-		return new URL(normalized).hostname.toLowerCase();
+		return new URL(normalized).host.toLowerCase();
 	} catch {
 		return null;
 	}
 }
 
-function hostAllowed(
-	host: string | null,
-	allowedCdn: ReadonlySet<string>,
-): boolean {
-	if (host === null) return false;
-	if (allowedCdn.has(host)) return true;
-	for (const domain of allowedCdn) {
-		if (host.endsWith(`.${domain}`)) return true;
+function allowedCdnHosts(domains: readonly string[]): ReadonlySet<string> {
+	return new Set(
+		expandSandboxCdnCompanionDomains(domains.map((d) => d.toLowerCase())),
+	);
+}
+
+/** 原生导入映射同时处理静态、动态和外置模块，无需重写卡片源码。 */
+export function offlineModuleImportMap(
+	aliases: SandboxVendorAssetUrls["moduleImports"],
+	bootNonce: string | null | undefined,
+	localOrigin: string | null,
+	allowedCdnDomains: readonly string[],
+): string {
+	if (!aliases || !bootNonce || !localOrigin) return "";
+	const allowed = allowedCdnHosts(allowedCdnDomains);
+	const imports: Record<string, string> = {};
+	for (const [specifier, path] of Object.entries(aliases)) {
+		const match =
+			/^\/sandbox-assets\/([a-f0-9]{32,64})\/[a-f0-9]{64}\.mjs$/.exec(path);
+		if (match?.[1] !== bootNonce) continue;
+		const host = extractHostLower(specifier);
+		if (
+			!host ||
+			!specifier.startsWith("https://") ||
+			specifier.endsWith("/") ||
+			allowed.has(host)
+		)
+			continue;
+		imports[specifier] = `${localOrigin}${path}`;
 	}
-	return false;
+	if (!Object.keys(imports).length) return "";
+	return `<script type="importmap">${JSON.stringify({ imports }).replaceAll("<", "\\u003c")}</script>`;
 }
 
 /**
@@ -114,7 +137,7 @@ export function rewriteOfflineVendorHtml(
 	tailwindPreloaded: boolean,
 ): string {
 	if (!vendorAssets || html.length === 0) return html;
-	const allowedSet = new Set(allowedCdnDomains.map((d) => d.toLowerCase()));
+	const allowedSet = allowedCdnHosts(allowedCdnDomains);
 
 	let rewritten = html.replace(
 		/<script\b([^>]*?)\bsrc\s*=\s*(["'])([^"']+)\2([^>]*)>/gi,
@@ -136,7 +159,7 @@ export function rewriteOfflineVendorHtml(
 			/<link\b([^>]*?)\bhref\s*=\s*(["'])([^"']+)\2([^>]*)>/gi,
 			(full, before: string, quote: string, url: string, after: string) => {
 				if (!FONTAWESOME_CSS_RE.test(url)) return full;
-				if (hostAllowed(extractHostLower(url), allowedSet)) return full;
+				if (allowedSet.has(extractHostLower(url) ?? "")) return full;
 				return `<link${before}href=${quote}${localFa}${quote} data-st-vendor-fa="offline"${after}>`;
 			},
 		);

@@ -58,6 +58,8 @@ export interface StEjsActivatedWorldInfoEntryData
 
 export interface StEjsWorldInfoOptions {
 	readonly worlds?: readonly StWorldInfo[];
+	/** 显式读取 raw 时保留原件，普通读取与递归读取共用故事宏。 */
+	readonly substitute?: (text: string) => string;
 	/** 省略世界书名时使用的世界书；必须是 `worlds` 里的一个。 */
 	readonly currentWorld?: string | null;
 	/** 旧到新排序的对话楼层。 */
@@ -229,6 +231,7 @@ export class StEjsWorldInfo {
 	readonly #timedEffects: StWorldInfoTimedEffectsState;
 	readonly #activation: StWorldInfoActivation | null;
 	readonly #host: StEjsWorldInfoHost;
+	readonly #substitute: StEjsWorldInfoOptions["substitute"];
 	readonly #forced = new Map<string, StEjsActivatedWorldInfoEntryData>();
 	readonly #usage: StEjsTokenUsage[] = [];
 	#cachedActivation: StWorldInfoActivation | null = null;
@@ -261,6 +264,7 @@ export class StEjsWorldInfo {
 			options.timedEffects ?? EMPTY_ST_WORLD_INFO_TIMED_EFFECTS;
 		this.#activation = options.activation ?? null;
 		this.#host = host;
+		this.#substitute = options.substitute;
 		if (
 			budgetTokens !== null &&
 			(!Number.isInteger(budgetTokens) || budgetTokens < 1)
@@ -579,7 +583,8 @@ export class StEjsWorldInfo {
 		}
 		this.#renderDepth += 1;
 		try {
-			const output = await this.#host.render(text, source);
+			const rendered = await this.#host.render(text, source);
+			const output = this.#substitute?.(rendered) ?? rendered;
 			this.#charge(output, source);
 			return output;
 		} finally {

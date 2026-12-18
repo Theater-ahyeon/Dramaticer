@@ -92,6 +92,59 @@ describe("importChatToStore 的源文档", () => {
 });
 
 describe("exportChatDocument", () => {
+	it("保留嵌套空键和分支变量，只在空键变化时写入最近的父对象", async () => {
+		const store = openStore();
+		const start = { box: { "": "起始", n: 1 }, other: "留存" };
+		const next = { ...start, box: { "": "起始", n: 2 } };
+		const branch = { ...next, box: { n: 3 } };
+		const selected = { ...next, box: { "": { "": 4 }, n: 4 } };
+		const end = { ...selected, box: { n: 5 } };
+		const content = [
+			{ character_name: "记录员", user_name: "访客" },
+			{ mes: "开场", variables: [start] },
+			{ mes: "换页", variables: [next] },
+			{
+				mes: "选中",
+				swipe_id: 1,
+				swipes: ["另一种", "选中"],
+				variables: [branch, selected],
+			},
+			{ mes: "继续", variables: [selected] },
+			{ mes: "收起", variables: [end] },
+		]
+			.map((entry) => JSON.stringify(entry))
+			.join("\n");
+		const storyId = "nested-empty-key";
+		await importChatToStore(store, parseChatJsonl([content]), { storyId });
+		const paths = (i: number) =>
+			store.getStateDiffs(`${storyId}:m${i}:s0`).map((d) => d.path);
+		expect(paths(0)).toEqual([
+			["mvu", "box"],
+			["mvu", "other"],
+		]);
+		expect(paths(1)).toEqual([["mvu", "box", "n"]]);
+		expect(paths(3)).toEqual([]);
+		expect(paths(4)).toEqual([["mvu", "box"]]);
+		const output = exportChatJsonl(store, { storyId });
+		await importChatToStore(store, parseChatJsonl([output]), {
+			storyId: "again",
+		});
+		for (const id of [storyId, "again"]) {
+			for (const [suffix, value] of Object.entries({
+				"m0:s0": start,
+				"m1:s0": next,
+				"m2:s0": branch,
+				"m2:s1": selected,
+				"m3:s0": selected,
+				"m4:s0": end,
+			})) {
+				expect(store.getStateSnapshot(`${id}:${suffix}`).state).toEqual({
+					mvu: value,
+				});
+			}
+		}
+	});
+
 	it("带源文档时导出与导入原文一致，原文不变", async () => {
 		const store = openStore();
 		const imported = await importChatFileToStore(store, samplePath, {

@@ -38,6 +38,44 @@ function build(
 }
 
 describe("楼层沙箱文档", () => {
+	it("未获外部脚本权限时只映射本次启动的模块，不连带放行子域和前缀", () => {
+		const bootNonce = "a".repeat(32);
+		const localAssetOrigin = "http://127.0.0.1:4173";
+		const path = `/sandbox-assets/${bootNonce}/${"b".repeat(64)}.mjs`;
+		const vendorAssets = {
+			jqueryJs: "j",
+			lodashJs: "l",
+			toastrJs: "t",
+			toastrCss: "c",
+			moduleImports: {
+				"https://example.invalid.example.org/use.js": path,
+				"https://example.org/allowed.js": path,
+				"https://example.invalid.example.org/stale.js": path.replace(
+					bootNonce,
+					"c".repeat(32),
+				),
+				"https://example.invalid.example.org/": path,
+				"https://example.invalid.example.org/external.js":
+					"https://example.com/load.mjs",
+			},
+		};
+		const doc = build({
+			vendorAssets,
+			bootNonce,
+			localAssetOrigin,
+			allowedDomainGroups: { media: [], api: [], cdn: ["example.org"] },
+		});
+		const map = /<script type="importmap">(.*?)<\/script>/.exec(doc)?.[1];
+		expect(JSON.parse(map ?? "{}")).toEqual({
+			imports: {
+				"https://example.invalid.example.org/use.js": localAssetOrigin + path,
+			},
+		});
+		expect(build({ vendorAssets, localAssetOrigin })).not.toContain(
+			'type="importmap"',
+		);
+	});
+
 	it("默认不联网，CSP 只允许内联脚本与样式，严格禁用 allow-same-origin", () => {
 		const document = build();
 		expect(document).toContain("default-src 'none'");

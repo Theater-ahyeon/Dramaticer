@@ -432,6 +432,38 @@ describe("Stage 2 · Stream B：Zod v4 + fast-json-patch (RFC 6902) MVU v2/v3 �
 });
 
 describe("Stage 2 · Stream B：st-renderer 四层作用域变量 + 4 项 Bootstrap + STScript", () => {
+	it("原卡解析变量更新只返回草稿，明确替换后才写入台账", async () => {
+		const { win, stateWrites } = createSandboxHarness(
+			buildStCardUiScript({
+				nodeId: "n1",
+				characterName: "星澜",
+				raw: "正文",
+				mvu: { hp: 7 },
+				scripts: [],
+				events: ST_HELPER_TAVERN_EVENTS,
+			}),
+		);
+		const api = win.Mvu as {
+			getMvuData(): { stat_data: JsonObject };
+			parseMessage(
+				message: string,
+				old: unknown,
+			): Promise<{ stat_data: JsonObject }>;
+			replaceMvuData(data: unknown): Promise<void>;
+		};
+		const old = api.getMvuData();
+		const next = await api.parseMessage(
+			'<JSONPatch>[{"op":"delta","path":"/hp","value":2}]</JSONPatch>',
+			old,
+		);
+		expect(next.stat_data.hp).toBe(9);
+		expect(old.stat_data.hp).toBe(7);
+		expect(stateWrites).toEqual([]);
+		expect(api.getMvuData().stat_data.hp).toBe(7);
+		await api.replaceMvuData(next);
+		expect(stateWrites).toEqual([{ path: ["mvu", "hp"], op: "set", value: 9 }]);
+	});
+
 	it("原卡读取本楼变量兼容扁平和已有 stat_data 的台账，不能读到别的版本", () => {
 		const states: JsonObject[] = [{ hp: 7 }, { stat_data: { hp: 7 } }];
 		for (const mvu of states) {

@@ -67,6 +67,8 @@ import {
 	restoreArchivedStory,
 } from "./story-archive.js";
 
+const OUTPUT_LIMIT_MODE = "writing.follow_model_output_limit";
+
 interface StoryRow {
 	readonly id: string;
 	readonly title: string;
@@ -243,7 +245,13 @@ export class StoriesRepo extends StoreRepo {
 		const row = this.db
 			.prepare("SELECT * FROM story_settings WHERE story_id = ?")
 			.get(storyId) as StorySettingsRow | undefined;
-		if (row) return rowToStorySettings(row);
+		if (row) {
+			const settings = rowToStorySettings(row);
+			const follow = this.getStoryValue(storyId, OUTPUT_LIMIT_MODE);
+			return typeof follow === "boolean"
+				? { ...settings, followModelOutputLimit: follow }
+				: settings;
+		}
 		return {
 			storyId,
 			cardName: null,
@@ -251,34 +259,8 @@ export class StoriesRepo extends StoreRepo {
 			persona: null,
 			templateId: null,
 			model: null,
-			budgetTokens: DEFAULT_STORY_SETTINGS_VALUES.budgetTokens,
-			structuredOutput: DEFAULT_STORY_SETTINGS_VALUES.structuredOutput,
-			temperature: DEFAULT_STORY_SETTINGS_VALUES.temperature,
-			maxTokens: DEFAULT_STORY_SETTINGS_VALUES.maxTokens,
-			reasoning: DEFAULT_STORY_SETTINGS_VALUES.reasoning,
-			turnMode: DEFAULT_STORY_SETTINGS_VALUES.turnMode,
-			maxReadRounds: DEFAULT_STORY_SETTINGS_VALUES.maxReadRounds,
-			deepMaxToolCalls: DEFAULT_STORY_SETTINGS_VALUES.deepMaxToolCalls,
-			deepTimeoutMs: DEFAULT_STORY_SETTINGS_VALUES.deepTimeoutMs,
-			deepContextTokenLimit:
-				DEFAULT_STORY_SETTINGS_VALUES.deepContextTokenLimit,
-			deepRecentToolSteps: DEFAULT_STORY_SETTINGS_VALUES.deepRecentToolSteps,
+			...DEFAULT_STORY_SETTINGS_VALUES,
 			viewpoint: null,
-			directorConfig: DEFAULT_STORY_SETTINGS_VALUES.directorConfig,
-			directorOrganization: DEFAULT_STORY_SETTINGS_VALUES.directorOrganization,
-			historyBlockPolicy: DEFAULT_STORY_SETTINGS_VALUES.historyBlockPolicy,
-			contextLayout: DEFAULT_STORY_SETTINGS_VALUES.contextLayout,
-			sceneLogEnabled: DEFAULT_STORY_SETTINGS_VALUES.sceneLogEnabled,
-			gapPlanSeconds: DEFAULT_STORY_SETTINGS_VALUES.gapPlanSeconds,
-			imageConfig: DEFAULT_STORY_SETTINGS_VALUES.imageConfig,
-			pluginOverrides: DEFAULT_STORY_SETTINGS_VALUES.pluginOverrides,
-			worldModel: DEFAULT_STORY_SETTINGS_VALUES.worldModel,
-			importMode: DEFAULT_STORY_SETTINGS_VALUES.importMode,
-			blueprintSpoilers: DEFAULT_STORY_SETTINGS_VALUES.blueprintSpoilers,
-			featureTier: DEFAULT_STORY_SETTINGS_VALUES.featureTier,
-			featureSwitches: DEFAULT_STORY_SETTINGS_VALUES.featureSwitches,
-			excludedLorePatterns: DEFAULT_STORY_SETTINGS_VALUES.excludedLorePatterns,
-			batchMaxFloors: DEFAULT_STORY_SETTINGS_VALUES.batchMaxFloors,
 			updatedAt: story.createdAt,
 		};
 	}
@@ -314,6 +296,13 @@ export class StoriesRepo extends StoreRepo {
 		) {
 			throw new Error(`上下文模板不存在：${update.templateId}`);
 		}
+		return this.db.transaction(() => this.saveSettings(storyId, update))();
+	}
+
+	private saveSettings(
+		storyId: string,
+		update: StorySettingsUpdate,
+	): StorySettings {
 		const current = this.getStorySettings(storyId);
 		const next = {
 			cardName:
@@ -528,6 +517,20 @@ export class StoriesRepo extends StoreRepo {
 				next.batchMaxFloors,
 				updatedAt,
 			);
+		// 旧档的默认数值与玩家明确填写的数值可能相等，单靠数值无法推断其意图。
+		if (
+			update.followModelOutputLimit !== undefined ||
+			update.maxTokens !== undefined
+		) {
+			const follow = update.followModelOutputLimit ?? false;
+			this.setStoryValue(
+				storyId,
+				OUTPUT_LIMIT_MODE,
+				follow || next.maxTokens === DEFAULT_STORY_SETTINGS_VALUES.maxTokens
+					? follow
+					: null,
+			);
+		}
 		if (next.importMode !== current.importMode)
 			this.deps.cross.clearContextPacks(storyId);
 		bumpStoryRevisionByDb(this.db, storyId, WRITING_REVISION_KV_KEY, updatedAt);

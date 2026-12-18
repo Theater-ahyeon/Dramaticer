@@ -3,6 +3,7 @@ import {
 	type JsonValue,
 	isJsonObject,
 } from "@dramaticer/core";
+import { stringify as stringifyYaml } from "yaml";
 import type { MvuPatchOperation } from "./parser.js";
 import { MVU_UNSAFE_KEYS, isMvuValueWithDescription } from "./schema.js";
 
@@ -132,19 +133,50 @@ export function parseLegacyMvuV1Calls(
 	return { operations, issues, foundCalls };
 }
 
-/** 展开 `{{get_message_variable::path}}` 宏（支持 `stat_data.` 前缀、阻断原型链键、自动解包 `[值, 说明]`）。 */
+function visibleKey(key: string): boolean {
+	return (
+		!key.startsWith("$") && key !== "__scopes" && !MVU_UNSAFE_KEYS.includes(key)
+	);
+}
+
+function visibleValue(value: JsonValue): JsonValue {
+	if (Array.isArray(value)) return value.map(visibleValue);
+	if (!isJsonObject(value)) return value;
+	const out: JsonObject = {};
+	for (const [key, item] of Object.entries(value)) {
+		if (visibleKey(key) && item !== undefined) out[key] = visibleValue(item);
+	}
+	return out;
+}
+
+/** 只读当前楼层的变量。整棵 stat_data 也须排除脚本作用域与原生投影。 */
 export function resolveMvuMessageVariableMacros(
 	text: string,
-	state: JsonObject,
-	options: { readonly fallback?: string } = {},
+	state: JsonObject | (() => JsonObject),
+	options: {
+		readonly fallback?: string;
+		readonly postProcess?: (value: string) => string;
+	} = {},
 ): string {
 	const fallback = options.fallback ?? "";
+	let root: JsonObject | undefined;
+	const cache = new Map<string, string>();
 	return text.replace(
-		/\{\{\s*get_message_variable\s*::\s*([^}]+?)\s*\}\}/gi,
-		(_match, rawPath: string) => {
-			const segments = splitLegacyPathSegments(rawPath.trim());
-			if (segments === null || segments.length === 0) return fallback;
-			let cur: JsonValue | undefined = state;
+		/\{\{\s*(get|format)_message_variable\s*::\s*([^{}]+?)\s*\}\}/gi,
+		(match, op: string, rawPath: string) => {
+			const cached = cache.get(match);
+			if (cached !== undefined) return cached;
+			const path = rawPath.trim();
+			const segments =
+				path === "stat_data" || path === "/stat_data"
+					? []
+					: splitLegacyPathSegments(path);
+			if (segments === null || !segments.every(visibleKey)) return fallback;
+			if (!root) {
+				const data = typeof state === "function" ? state() : state;
+				root = isJsonObject(data.stat_data) ? data.stat_data : data;
+			}
+			let cur: JsonValue | undefined = root;
 			for (const seg of segments) {
 				if (cur === null || cur === undefined) return fallback;
 				if (Array.isArray(cur)) {
@@ -159,9 +191,16 @@ export function resolveMvuMessageVariableMacros(
 			if (cur === undefined || cur === null) return fallback;
 			const unwrapped = isMvuValueWithDescription(cur) ? cur[0] : cur;
 			if (unwrapped === null || unwrapped === undefined) return fallback;
-			return typeof unwrapped === "object"
-				? JSON.stringify(unwrapped)
-				: String(unwrapped);
+			const visible = visibleValue(unwrapped);
+			const value =
+				typeof visible !== "object"
+					? String(visible)
+					: op.toLowerCase() === "format"
+						? stringifyYaml(visible, { lineWidth: 0 }).trimEnd()
+						: JSON.stringify(visible);
+			const output = options.postProcess?.(value) ?? value;
+			cache.set(match, output);
+			return output;
 		},
 	);
 }

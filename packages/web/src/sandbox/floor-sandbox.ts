@@ -29,6 +29,7 @@ import {
 	readFloorSandboxTheme,
 } from "./floor-sandbox-theme";
 import {
+	offlineModuleImportMap,
 	rewriteOfflineVendorHtml,
 	shouldLoadOfflineTailwind,
 } from "./offline-vendor-rewrite";
@@ -226,6 +227,7 @@ export function buildFloorSandboxDocument(
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="${escapeAttribute(csp)}">
+${offlineModuleImportMap(input.vendorAssets?.moduleImports, input.bootNonce, localAssetOrigin, groups.cdn)}
 <style>
 ${FLOOR_SANDBOX_BASE_STYLE}
 </style>

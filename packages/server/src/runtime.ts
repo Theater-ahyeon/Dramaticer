@@ -3,7 +3,6 @@ import {
 	type ContextSlotProviders,
 	type ContextTemplate,
 	DEFAULT_CONTEXT_TEMPLATE_ID,
-	DEFAULT_STORY_SETTINGS_VALUES,
 	type EmbeddingClient,
 	type HostExtensions,
 	type LlmChannelsConfig,
@@ -26,12 +25,12 @@ import {
 	readGlobalPluginSettings,
 	readPluginsScopeRevision,
 	readWritingRevision,
-	resolveDefaultMaxTokens,
 	resolveModelForRole,
 	resolveSupportsPrefill,
 	resolveToolTransport,
 } from "@dramaticer/core";
 import { HttpError } from "./http.js";
+import { adaptiveOutputLimit } from "./story-settings-view.js";
 
 function isMissingChannelsConfigError(error: unknown): boolean {
 	if (!(error instanceof Error)) return false;
@@ -437,17 +436,12 @@ export class StoryRuntimeManager {
 			? this.#createEmbedder(config)
 			: null;
 		const reranker = createRerankClient(config);
-		const adaptiveMaxTokens = resolveDefaultMaxTokens(
-			config,
-			modelAlias,
-			settings.reasoning,
-		);
-		const maxTokens = !this.#store.hasStorySettings(storyId)
-			? adaptiveMaxTokens
-			: settings.reasoning !== "off" &&
-					settings.maxTokens === DEFAULT_STORY_SETTINGS_VALUES.maxTokens
-				? Math.max(settings.maxTokens, adaptiveMaxTokens)
-				: settings.maxTokens;
+		const maxTokens = settings.followModelOutputLimit
+			? model.maxTokens
+			: Math.min(
+					model.maxTokens,
+					adaptiveOutputLimit(this.#store, settings) ?? settings.maxTokens,
+				);
 		const rawChatClient = this.#createClient(config, modelAlias);
 		const backgroundClient =
 			settlerAlias === null

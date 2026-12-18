@@ -238,7 +238,9 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 		buildShimStorageRuntime("__ST_BOOTSTRAP_PAYLOAD__"),
 	).replace("__ST_BOOTSTRAP_PAYLOAD__", () => bootstrap);
 	const runnerPart = compactStatic(
-		buildShimScriptRunnerRuntime("__ST_SCRIPTS_PAYLOAD__"),
+		buildShimScriptRunnerRuntime(
+			input.scripts.length ? "__ST_SCRIPTS_PAYLOAD__" : null,
+		),
 	).replace("__ST_SCRIPTS_PAYLOAD__", () => scriptsJson);
 
 	return [

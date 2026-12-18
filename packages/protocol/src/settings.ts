@@ -18,6 +18,11 @@ export interface StorySettings
 	extends Omit<CoreStorySettings, "turnMode" | "imageConfig"> {
 	readonly turnMode: WritingMode;
 	readonly imageConfig: ImageConfig;
+	/** 当前故事副本对应的库预设。旧服务未提供此字段。 */
+	readonly presetLibraryId?: string | null;
+	readonly presetName?: string | null;
+	/** 旧档或尚未指定上限时，按思考档位得到的建议值，仍受模型上限约束。 */
+	readonly adaptiveOutputLimit?: number;
 }
 
 export type PromptPostProcessing = PromptPostProcessingMode;

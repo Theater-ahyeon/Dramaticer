@@ -100,6 +100,47 @@ test.beforeEach(async ({ page }) => {
 	await login(page);
 });
 
+test("检视器合并重复拦截，同一长网址会换行且不遮住工作台", async ({ page }) => {
+	const id = await importCardStory(page);
+	const target = `https://assets.example.org/${"a".repeat(380)}`;
+	const row = {
+		kind: "network",
+		renderer: "st-helper-host",
+		nodeId: null,
+		reason: "connect-src",
+		target,
+		createdAt: "2026-12-17T00:00:00Z",
+	};
+	await page.route(`**/api/stories/${id}/sandbox/rejections`, async (route) => {
+		if (route.request().method() !== "GET") return route.continue();
+		await route.fulfill({
+			json: {
+				storyId: id,
+				rejections: [
+					{ ...row, id: 4 },
+					{ ...row, id: 3 },
+					{ ...row, id: 2 },
+					{ ...row, id: 1, reason: "img-src" },
+				],
+			},
+		});
+	});
+	await page.goto(`/stories/${id}/play`);
+	await openWorkbenchTab(page, "inspector");
+	const panel = page.getByTestId(NEXT_TESTIDS.workbench);
+	const rejected = page.getByTestId(NEXT_TESTIDS.wbSandboxRejections);
+	await expect(rejected).toContainText(target);
+	expect(
+		await panel.evaluate((el) => el.scrollWidth - el.clientWidth),
+	).toBeLessThanOrEqual(1);
+	expect(
+		await rejected.evaluate((el) => el.scrollWidth - el.clientWidth),
+	).toBeLessThanOrEqual(1);
+	await expect(rejected.getByText(target, { exact: true })).toHaveCount(2);
+	await expect(rejected).toContainText("3 次");
+	await expect(rejected).toContainText("img-src");
+});
+
 async function enableCardSandbox(page: Page, storyId: string): Promise<void> {
 	// 原卡前端沙箱在故事级由 `compat.st-card-sandbox` 开关控制；未开启时
 	// `resolveHasCardFrontend`（`usePlaySession.ts:49`）为 false，楼层不挂 iframe。

@@ -14,22 +14,35 @@ export function buildShimStContextRuntime(): string {
 		events: mvuEvents,
 		getMvuData: getMvuSnapshot,
 		replaceMvuData: function (data, option) {
-			if (isObject(data) && isObject(data.stat_data)) replaceVariables(data.stat_data, option);
-			else if (isObject(data)) replaceVariables(data, option);
+			if (!isObject(data)) return Promise.resolve();
+			var scope = resolveVariableScope(option);
+			var next = checkedMvu(scope, mvuStatData(data));
+			if (next) {
+				var nested = scope.type === "message" || isObject(scope.bucket.stat_data);
+				replaceVariables(nested ? { ...scope.bucket, stat_data: next } : next, option);
+			}
 			return Promise.resolve();
 		},
 		getMvuVariable: function (mvuData, path, options) {
-			var root = isObject(mvuData) && isObject(mvuData.stat_data) ? mvuData.stat_data : mvuStatData(scopedVars.chat);
+			var root = isObject(mvuData) && isObject(mvuData.stat_data) ? mvuData.stat_data : getMvuSnapshot().stat_data;
 			var val = readPath(root, splitPath(path));
 			return val === undefined && isObject(options) ? options.default_value : clone(val);
 		},
 		setMvuVariable: function (mvuData, path, newValue, option) {
 			var segments = splitPath(path);
 			if (segments.length === 0) return Promise.resolve(false);
-			if (isObject(mvuData) && isObject(mvuData.stat_data)) {
-				writePath(mvuData.stat_data, segments, clone(newValue));
-			}
-			insertOrAssignVariable(segments, newValue, option);
+			var scope = resolveVariableScope(option);
+			var supplied = isObject(mvuData) && isObject(mvuData.stat_data);
+			var draft = supplied ? clone(mvuData.stat_data) : getMvuSnapshot(option).stat_data;
+			writePath(draft, segments, clone(newValue));
+			var parsed = checkedMvu(scope, draft);
+			if (!parsed) return Promise.resolve(false);
+			var value = readPath(parsed, segments);
+			if (value === undefined) return Promise.resolve(false);
+			var nested = isObject(scope.bucket.stat_data);
+			if (scope.type === "message" && !Object.keys(scope.bucket).length) insertOrAssignVariable("stat_data", parsed, option);
+			else insertOrAssignVariable(nested ? ["stat_data"].concat(segments) : segments, value, option);
+			if (supplied) writePath(mvuData.stat_data, segments, clone(value));
 			return Promise.resolve(true);
 		},
 		getVariable: getVariable,
@@ -42,8 +55,9 @@ export function buildShimStContextRuntime(): string {
 		parseMessage: function (message, oldData, option) {
 			var text = typeof message === "string" ? message : "";
 			var match = /<JSONPatch>([\s\S]*?)<\/JSONPatch>/i.exec(text);
-			var base = isObject(oldData) && isObject(oldData.stat_data) ? clone(oldData.stat_data) : getMvuSnapshot(option).stat_data;
-			if (!match) return Promise.resolve({ stat_data: base, initialized_lorebooks: {} });
+			var prev = isObject(oldData) && isObject(oldData.stat_data) ? clone(oldData) : getMvuSnapshot(option);
+			if (!match) return Promise.resolve(prev);
+			var base = clone(prev.stat_data);
 			try {
 				var ops = JSON.parse(match[1].trim().replace(/^\x60{3}[a-zA-Z0-9_-]*\s*\n/, "").replace(/\n\x60{3}$/, ""));
 				if (Array.isArray(ops)) {
@@ -61,12 +75,13 @@ export function buildShimStContextRuntime(): string {
 							deletePath(base, segs);
 						}
 					}
-					replaceVariables(base, option);
+					var next = checkedMvu(resolveVariableScope(option), base);
+					if (next) prev.stat_data = next;
 				}
 			} catch (error) {
 				reportRuntimeError("Mvu.parseMessage", error);
 			}
-			return Promise.resolve({ stat_data: base, initialized_lorebooks: {} });
+			return Promise.resolve(prev);
 		},
 		isDuringExtraAnalysis: function () { return false; }
 	};

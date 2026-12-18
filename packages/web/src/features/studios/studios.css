@@ -68,6 +68,7 @@
 }
 
 .studio-card {
+	min-width: 0;
 	background: var(--sheet);
 	border: 1px solid var(--line);
 	border-radius: var(--r-md);
@@ -97,6 +98,7 @@
 
 .studio-item {
 	display: flex;
+	min-width: 0;
 	align-items: center;
 	gap: var(--s-2);
 	width: 100%;
@@ -171,6 +173,7 @@
 
 .studio-field {
 	display: flex;
+	min-width: 0;
 	flex-direction: column;
 	gap: var(--s-1);
 	font-size: var(--t-sm);
@@ -232,6 +235,11 @@
 
 .studio-btn:hover {
 	background: var(--soft);
+}
+
+.studio-root :is(button, input, select, textarea, summary):focus-visible {
+	outline: 2px solid var(--cinnabar);
+	outline-offset: 2px;
 }
 
 .studio-btn:disabled {
@@ -335,7 +343,198 @@
 	font-size: var(--t-xs);
 }
 
+.preset-library-head {
+	justify-content: space-between;
+}
+
+.preset-library-head select {
+	width: auto;
+	max-width: 100%;
+}
+
+.preset-library-actions .studio-btn {
+	flex: 1;
+}
+
+.preset-import-help {
+	line-height: var(--lh-ui);
+	overflow-wrap: anywhere;
+	margin-bottom: var(--s-3);
+}
+
+.preset-studio .studio-item {
+	padding: var(--s-2);
+}
+
+.preset-studio .studio-item[data-active="true"] {
+	border-color: transparent;
+	box-shadow: inset 3px 0 var(--cinnabar);
+}
+
+.preset-name-bar input {
+	min-width: 0;
+	font-weight: 600;
+}
+
+.preset-prompt-head .studio-sub,
+.preset-prompt-tools .studio-check {
+	margin-right: auto;
+}
+
+.preset-name-bar .studio-btn-primary {
+	margin-left: auto;
+}
+
+.preset-binding .studio-select {
+	flex: 1 1 12ch;
+	min-width: 0;
+}
+
+.preset-binding .studio-btn-primary {
+	background: var(--sheet);
+	color: var(--cinnabar-ink);
+	border-color: var(--line);
+}
+
+.preset-binding .studio-btn-primary:hover {
+	background: var(--cinnabar-wash);
+}
+
+.preset-sampling {
+	border-block: 1px solid var(--line);
+	margin-block: var(--s-3);
+}
+
+.preset-sampling summary {
+	padding-block: var(--s-3);
+	cursor: pointer;
+	font-weight: 600;
+}
+
+.preset-sampling summary .studio-sub {
+	margin-left: var(--s-3);
+	font-weight: 400;
+}
+
+.preset-studio fieldset {
+	min-width: 0;
+	margin: 0;
+	padding: 0;
+	border: 0;
+}
+
+.preset-sampling .studio-grid-3 {
+	padding-bottom: var(--s-4);
+}
+
+.preset-prompts legend {
+	padding: 0;
+	font-weight: 600;
+}
+
+.preset-prompt-head,
+.preset-prompt-tools {
+	display: flex;
+	align-items: center;
+	gap: var(--s-2);
+	flex-wrap: wrap;
+}
+
+.preset-prompt-head {
+	margin: var(--s-1) 0 var(--s-2);
+}
+
+.preset-prompt-columns,
+.preset-prompt-name {
+	display: grid;
+	gap: var(--s-3);
+	grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+}
+
+.preset-prompt-name {
+	grid-template-columns: minmax(0, 1fr) minmax(6rem, 28%);
+}
+
+.preset-prompt-index,
+.preset-prompt-fields {
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+	gap: var(--s-2);
+}
+
+.preset-prompt-list {
+	max-height: clamp(15rem, 42vh, 32rem);
+	overflow-y: auto;
+	scrollbar-width: thin;
+	scroll-padding: var(--s-1);
+	padding: var(--s-1);
+}
+
+.preset-prompt-choice {
+	display: flex;
+	align-items: center;
+	gap: var(--s-2);
+	min-height: 40px;
+	width: 100%;
+	padding: var(--s-2);
+	border: 0;
+	border-radius: var(--r-sm);
+	color: var(--ink);
+	background: transparent;
+	text-align: left;
+	font: inherit;
+	cursor: pointer;
+}
+
+.preset-prompt-choice .studio-item-name {
+	flex: 1;
+}
+
+.preset-prompt-choice:hover {
+	background: var(--soft);
+}
+
+.preset-prompt-choice[aria-pressed="true"] {
+	color: var(--cinnabar-ink);
+	background: var(--cinnabar-wash);
+}
+
+.preset-ordinal {
+	min-width: 3ch;
+	text-align: right;
+	font-variant-numeric: tabular-nums;
+	color: var(--muted);
+	font-size: var(--t-xs);
+}
+
+.preset-content,
+.preset-content textarea {
+	flex: 1;
+}
+
+.preset-content textarea {
+	min-height: 12rem;
+	line-height: 1.7;
+}
+
+.preset-prompt-tools .studio-btn {
+	padding-inline: var(--s-2);
+}
+
+@container (max-width: 950px) {
+	.preset-prompt-columns {
+		grid-template-columns: minmax(0, 1fr);
+	}
+	.preset-prompt-list {
+		max-height: clamp(9rem, 20vh, 14rem);
+	}
+}
+
 @container (max-width: 720px) {
+	.studio-head .studio-sub {
+		display: none;
+	}
 	.studio-split,
 	.studio-grid,
 	.studio-grid-3 {
@@ -343,5 +542,22 @@
 	}
 	.studio-list {
 		max-height: 220px;
+	}
+	.preset-name-bar input {
+		flex-basis: 100%;
+	}
+	.preset-studio
+		:is(input:not([type="checkbox"]), select, button, .studio-check) {
+		min-height: 44px;
+	}
+	.preset-sampling summary .studio-sub {
+		display: block;
+		margin-top: var(--s-1);
+	}
+	.preset-prompt-name {
+		gap: var(--s-2);
+	}
+	.preset-import-help {
+		font-size: var(--t-xs);
 	}
 }

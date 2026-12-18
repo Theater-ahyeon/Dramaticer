@@ -169,6 +169,59 @@ async function importAndOpenStory(
 	return id;
 }
 
+test("离线加载原卡变量模块，命名导入和动态导入共用校验器，保留消息与网络权限", async ({
+	page,
+}) => {
+	const requests: string[] = [];
+	page.on("request", (r) => {
+		if (new URL(r.url()).hostname.endsWith("jsdelivr.net"))
+			requests.push(r.url());
+	});
+	const script = [
+		'import "https://gcore.jsdelivr.net/gh/MagicalAstrogy/MagVarUpdate@master/artifact/bundle.js";',
+		'import {registerMvuSchema as register} from "https://testingcf.jsdelivr.net/gh/StageDog/tavern_resource/dist/util/mvu_zod.js";',
+		'const next = await import("https://cdn.jsdelivr.net/gh/StageDog/tavern_resource/dist/util/mvu_zod.js");',
+		'const schema = z.object({power:z.coerce.number().min(0).prefault(8), title:z.string().trim().prefault(" 夜航 ")});',
+		"register(()=>schema);",
+		'const values = Mvu.getMvuData({type:"message",message_id:-1});',
+		'const proof = [values.stat_data.power,values.stat_data.title,next.registerMvuSchema===register].join("/");',
+		"document.documentElement.dataset.schemaProof=proof;",
+	].join("\n");
+	const base = HEAVY_REGEX_AND_SWIPE_CARD.data;
+	const helper = {
+		...base.extensions.tavern_helper.scripts[0],
+		content: script,
+	};
+	const card = {
+		...HEAVY_REGEX_AND_SWIPE_CARD,
+		data: {
+			...base,
+			extensions: { ...base.extensions, tavern_helper: { scripts: [helper] } },
+		},
+	};
+	const id = await importAndOpenStory(page, card, "离线变量读回");
+	const host = page.frameLocator('iframe[title="故事级原卡交互沙箱"]');
+	await expect(host.locator("html")).toHaveAttribute(
+		"data-schema-proof",
+		"8/夜航/true",
+	);
+	const policy = await host
+		.locator('meta[http-equiv="Content-Security-Policy"]')
+		.getAttribute("content");
+	expect(policy).not.toContain("jsdelivr.net");
+	expect(policy).toContain("connect-src 'none'");
+	expect(requests).toEqual([]);
+	const before = await (
+		await page.request.get(`/api/stories/${id}/sandbox`)
+	).json();
+	expect(before.grantedCapabilities).not.toContain("writeState");
+	await page.reload();
+	await expect(host.locator("html")).toHaveAttribute(
+		"data-schema-proof",
+		"8/夜航/true",
+	);
+});
+
 test("重前端正则开场、离线 Pinia/VueRouter/Markdown、Floor 0 swipe_id 切换、#qr--bar 与悬浮入口全链路通过", async ({
 	page,
 }) => {

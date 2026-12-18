@@ -288,3 +288,13 @@ html.kbd-open .next-composer-wrap {
 	text-decoration: underline;
 	text-underline-offset: 3px;
 }
+
+.next-sandbox-rejections,
+.next-sandbox-rejections > div {
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+.next-sandbox-rejections > div {
+	border-block-start: 1px solid var(--line);
+	padding-block-start: var(--s-2);
+}

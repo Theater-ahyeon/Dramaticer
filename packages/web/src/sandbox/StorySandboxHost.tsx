@@ -23,6 +23,7 @@ import {
 import { createPortal } from "react-dom";
 import { api } from "../api";
 import { ImageZoom } from "../components/chat/ImageZoom";
+import { useOverlay, useOverlayStack } from "../lib/overlay-stack";
 import { onThemeChange } from "../lib/stage";
 import { useToast } from "../lib/toast";
 import { partitionPublicAssetSuggestions } from "./CardFrontendBanner";
@@ -325,24 +326,24 @@ export function StorySandboxHost({
 		}
 	}, [openMode, hostReady, inlineSlotDocked]);
 
-	// window 级监听 Esc 关闭浮层（抽屉/弹窗/全屏），分屏模式下不抢占正文区 Esc。
+	const overlayStack = useOverlayStack();
+	const floating =
+		isActiveStory &&
+		openMode !== "closed" &&
+		openMode !== "split" &&
+		zoomed === null;
+	useOverlay({ id: "story-sandbox-host", open: floating, onClose: closeHost });
 	useEffect(() => {
-		if (
-			!isActiveStory ||
-			openMode === "closed" ||
-			openMode === "split" ||
-			zoomed !== null
-		) {
-			return;
-		}
+		if (overlayStack || !floating) return;
 		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.defaultPrevented || event.key !== "Escape") return;
+			if (event.defaultPrevented || event.isComposing || event.key !== "Escape")
+				return;
 			event.preventDefault();
 			closeHost();
 		};
 		window.addEventListener("keydown", onKeyDown);
 		return () => window.removeEventListener("keydown", onKeyDown);
-	}, [isActiveStory, openMode, zoomed, closeHost]);
+	}, [floating, overlayStack, closeHost]);
 
 	// 换故事、重新加载或离开故事路由时彻底重置状态与报错，绝不向其它页面残留。
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 切换或离开故事时清零所有沙箱宿主状态
@@ -1066,7 +1067,7 @@ export function StorySandboxHost({
 							pendingPublicPartition.pendingPublicCount > 0 ? (
 								<button
 									type="button"
-									className="btn sm gold"
+									className="next-btn"
 									disabled={actionBusyId !== null}
 									onClick={() =>
 										void runDiagnosticAction(
@@ -1085,7 +1086,7 @@ export function StorySandboxHost({
 							) : null}
 							<button
 								type="button"
-								className="btn ghost sm"
+								className="next-btn next-btn-ghost"
 								onClick={reloadHost}
 							>
 								重新加载

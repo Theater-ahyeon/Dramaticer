@@ -19,6 +19,7 @@ import { ST_CHAT_HEADER_KV_KEY } from "../chat-import.js";
 import { parsePresetJson } from "../preset.js";
 import { readStAuthorNote } from "../st-content/author-note.js";
 import { ST_REGEX_PLACEMENT } from "../st-content/regex.js";
+import { getPresetRegexScripts } from "../st-content/spreset.js";
 import {
 	EMPTY_ST_WORLD_INFO_TIMED_EFFECTS,
 	ST_WORLD_INFO_POSITION,
@@ -162,7 +163,7 @@ function saveOutletsForNode(
 function readWorldbookRegexScripts(store: StoryStore, storyId: string) {
 	const rawPreset = store.getStoryValue(storyId, ST_PRESET_RAW_KV_KEY);
 	const presetScripts = isJsonObject(rawPreset)
-		? parsePresetJson(JSON.stringify(rawPreset)).regexScripts
+		? getPresetRegexScripts(parsePresetJson(JSON.stringify(rawPreset)))
 		: [];
 	return [
 		...readArchivedCardRegexScripts(store, storyId),

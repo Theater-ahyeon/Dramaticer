@@ -11,7 +11,6 @@ import {
 } from "@dramaticer/core";
 import type { StPreset } from "../preset.js";
 import { createStEjsMvuVariableBackend } from "../st-content/ejs-pipeline.js";
-import { createStMacroEngine } from "../st-content/macros.js";
 import {
 	DEFAULT_SANDBOX_BUDGET_MS,
 	StEjsRuntime,
@@ -24,7 +23,6 @@ import {
 	isMvuInitVarName,
 } from "../st-mvu/initvar.js";
 import { type StWorldInfo, parseWorldInfoJson } from "../world-info.js";
-import { resolveStoryUserName } from "./persona-name.js";
 import {
 	CARD_SECTION_SPECS,
 	ST_CARD_FIELDS_KV_KEY,
@@ -36,6 +34,7 @@ import {
 	readArchivedCardFields,
 	toEjsCardData,
 } from "./st-card-fields.js";
+import { createStStoryMacroRuntime } from "./story-macros.js";
 
 export {
 	ST_CARD_FIELDS_KV_KEY,
@@ -195,6 +194,7 @@ export function createStEjsTurnSession(input: {
 					nativeProjection: nativeProj,
 				});
 
+	let macros: ReturnType<typeof createStStoryMacroRuntime> | undefined;
 	const runtime = new StEjsRuntime({
 		preparation: input.preparation ?? false,
 		...(backend === undefined
@@ -214,6 +214,11 @@ export function createStEjsTurnSession(input: {
 		})),
 		worldInfo: {
 			worlds,
+			substitute(text) {
+				if (!text.includes("{{")) return text;
+				macros ??= createStStoryMacroRuntime(store, storyId, nodeId);
+				return macros.engine.substitute(text);
+			},
 			currentWorld: worlds[0]?.name ?? null,
 			messages: messages.map((msg) => msg.content),
 		},
@@ -475,19 +480,10 @@ export function registerStCardEjsSlotIfLeader(
 					const macroEnabled =
 						activeIds?.has("compat.st-preset") === true || hasRawPreset;
 					const macroEngine = macroEnabled
-						? createStMacroEngine({
-								char: settings.cardName ?? archivedCard?.name ?? "角色",
-								user: resolveStoryUserName(store, storyId, "玩家"),
-								messages: buildEjsTurnMessages(store, request.nodeId).map(
-									(msg) => ({
-										text: msg.content,
-										isUser: msg.role === "user",
-										isSystem: msg.role === "system",
-									}),
-								),
-								maxMacroRecursionDepth: 8,
-								maxMacroExpansions: 200,
-							})
+						? createStStoryMacroRuntime(store, storyId, request.nodeId, {
+								characterPrompt: rawCharacterPrompt,
+								persona: settings.persona,
+							}).engine
 						: null;
 					const subst = (text: string): string =>
 						macroEngine !== null && text.includes("{{")

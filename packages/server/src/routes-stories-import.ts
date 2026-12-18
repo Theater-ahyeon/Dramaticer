@@ -41,7 +41,6 @@ import {
 	resolveRequestedPreset,
 } from "./routes-presets.js";
 import { toStoryView } from "./routes-stories-views.js";
-import { withWritingMode } from "./routes-turns.js";
 import type { ApiRouteOptions } from "./routes.js";
 import {
 	type CardCoverMediaInput,
@@ -50,6 +49,7 @@ import {
 	commitImportedCardMediaRecords,
 	prepareImportedCardMediaFile,
 } from "./story-media.js";
+import { withWritingMode } from "./story-settings-view.js";
 
 /** 大图角色卡（40–90 MB PNG 经 base64 编码后约 55–120 MB）单独放宽请求体上限。 */
 export const CARD_IMPORT_MAX_BODY_BYTES = 128 * 1024 * 1024;

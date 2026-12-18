@@ -58,6 +58,15 @@ function collectObjectDiffs(
 	next: JsonObject,
 	path: readonly string[],
 ): void {
+	// 空键是合法的 JSON 数据，但不能成为台账路径段。只在它变化时替换最近的可寻址对象。
+	if (
+		path.length > 0 &&
+		(Object.hasOwn(base, "") || Object.hasOwn(next, "")) &&
+		!isDeepStrictEqual(base[""], next[""])
+	) {
+		diffs.push({ path, op: "set", value: next });
+		return;
+	}
 	for (const key of Object.keys(next)) {
 		const nextPath = [...path, key];
 		const nextValue = next[key];

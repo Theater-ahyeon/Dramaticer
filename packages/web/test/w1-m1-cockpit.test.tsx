@@ -293,6 +293,55 @@ describe("W1-M1 30秒开玩驾驶舱与工作室故事绑定", () => {
 		vi.restoreAllMocks();
 	});
 
+	it("两个预设入口都选择本故事来源，切档后不沿用上个故事的预设", async () => {
+		vi.spyOn(api, "getChannels").mockResolvedValue(SAMPLE_CHANNELS);
+		vi.spyOn(api, "listPresets").mockResolvedValue({
+			presets: [
+				...SAMPLE_PRESETS.presets,
+				{
+					...SAMPLE_PRESETS.presets[0],
+					id: "preset-2",
+					name: "海雾",
+					isDefault: false,
+				},
+			],
+		});
+		vi.spyOn(api, "listPersonas").mockResolvedValue(SAMPLE_PERSONAS);
+		vi.spyOn(api, "listQuickReplies").mockResolvedValue(SAMPLE_QUICK_REPLIES);
+		const view = (storyId: string, presetLibraryId: string | null) => {
+			const settings = { ...SAMPLE_SETTINGS, storyId, presetLibraryId };
+			return (
+				<ToastProvider>
+					<NextTopbarCapsule storyId={storyId} settings={settings} open />
+					<NextWorkbenchLoreTab
+						storyId={storyId}
+						settings={settings}
+						lore={null}
+						onChangeMode={() => {}}
+					/>
+				</ToastProvider>
+			);
+		};
+		const { rerender } = render(view("s-1", "preset-2"));
+		for (const [storyId, source, expected] of [
+			["s-1", "preset-2", "preset-2"],
+			["s-2", "preset-1", "preset-1"],
+			["s-3", null, ""],
+		] as const) {
+			rerender(view(storyId, source));
+			for (const id of [
+				NEXT_TESTIDS.capsulePresetSelect,
+				NEXT_TESTIDS.workbenchPresetSelect,
+			]) {
+				await waitFor(() =>
+					expect((screen.getByTestId(id) as HTMLSelectElement).value).toBe(
+						expected,
+					),
+				);
+			}
+		}
+	});
+
 	it("顶栏聚合胶囊：切换模型、优先渠道、保存采样、套用预设与切换人设", async () => {
 		const getChannelsSpy = vi
 			.spyOn(api, "getChannels")
@@ -359,6 +408,11 @@ describe("W1-M1 30秒开玩驾驶舱与工作室故事绑定", () => {
 		).toContain("ch-primary");
 		expect(updateChannelsSpy).not.toHaveBeenCalled();
 
+		const cap = screen.getByTestId(NEXT_TESTIDS.capsuleMaxTokensInput);
+		expect(cap.getAttribute("max")).toBeNull();
+		fireEvent.change(cap, { target: { value: "65535" } });
+		expect(screen.getByText(/本轮最多请求 4096 token/)).toBeTruthy();
+		expect(updateChannelsSpy).not.toHaveBeenCalled();
 		fireEvent.change(screen.getByTestId(NEXT_TESTIDS.capsuleTempInput), {
 			target: { value: "0.65" },
 		});
@@ -544,6 +598,23 @@ describe("W1-M1 30秒开玩驾驶舱与工作室故事绑定", () => {
 	});
 
 	it("手机端点击「更多」中的顶栏胶囊后关闭更多菜单，胶囊浮层仍保持挂载与打开（回归 F1）", async () => {
+		vi.spyOn(api, "getBackgroundHealth").mockResolvedValue({
+			light: "green",
+			paused: false,
+			failures: 0,
+			failedNodeId: null,
+			failedFloorNo: null,
+			kind: null,
+			model: null,
+			channel: null,
+			error: null,
+			at: null,
+			pendingCount: 0,
+			runningCount: 0,
+			staleBranches: [],
+			activeReplay: null,
+			roles: [],
+		});
 		const getChannelsSpy = vi
 			.spyOn(api, "getChannels")
 			.mockResolvedValue(SAMPLE_CHANNELS);
@@ -834,6 +905,46 @@ describe("W1-M1 30秒开玩驾驶舱与工作室故事绑定", () => {
 			});
 			expect(mutatedSpy).toHaveBeenCalledTimes(1);
 		});
+	});
+
+	it("返回预设库重新读取目标故事，读取失败不允许套用到旧目标", async () => {
+		const store = createResourceStore({ defaultStaleTimeMs: 60000 });
+		const studioApi = createAssetsApi(new HttpTransport());
+		const story = {
+			id: "new-story",
+			title: "新航路",
+			headNodeId: null,
+			createdAt: "2026-01-01T00:00:00Z",
+		};
+		const list = vi
+			.spyOn(studioApi, "listStories")
+			.mockResolvedValueOnce([story])
+			.mockRejectedValueOnce(new Error("读取失败"))
+			.mockResolvedValue([]);
+		store.seed(STUDIO_RESOURCE_KEYS.stories, []);
+		store.seed(STUDIO_RESOURCE_KEYS.presets, SAMPLE_PRESETS);
+		const show = () =>
+			render(
+				<StudioDepsContext.Provider value={{ api: studioApi, store }}>
+					<PromptPresetStudio />
+				</StudioDepsContext.Provider>,
+			);
+		const initial = show();
+		await waitFor(() =>
+			expect(
+				(screen.getByLabelText("目标故事") as HTMLSelectElement).value,
+			).toBe(story.id),
+		);
+		initial.unmount();
+		show();
+		const retry = await screen.findByRole("button", { name: "重新读取故事" });
+		expect(
+			(screen.getByTestId("studio-bind-story-btn") as HTMLButtonElement)
+				.disabled,
+		).toBe(true);
+		fireEvent.click(retry);
+		await screen.findByText("暂无故事");
+		expect(list).toHaveBeenCalledTimes(3);
 	});
 
 	it("四大资产工作室支持选择目标故事、作用域筛选与「绑定并应用到当前故事」", async () => {

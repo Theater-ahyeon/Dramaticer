@@ -377,6 +377,24 @@ export function NextSettingsChannelsSection({
 						</label>
 					</div>
 
+					<label className="next-stack">
+						<span className="next-muted">写作主模型输出上限（token）</span>
+						<input
+							type="number"
+							min={1}
+							step={1}
+							className="next-input"
+							value={ed.primaryMaxTokens}
+							onChange={(e) => {
+								ed.clearSaved();
+								ed.setPrimaryMaxTokens(e.target.value);
+							}}
+						/>
+					</label>
+					<span className="next-muted">
+						按模型支持的最大输出填写。每次请求还受当前故事的设置约束。
+					</span>
+
 					{ed.fallbackOrder.length > 1 ? (
 						<div className="next-row">
 							<span className="next-muted">渠道回落顺序：</span>

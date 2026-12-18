@@ -16,7 +16,22 @@ export interface StVendorAssets {
 	readonly faCss: Buffer;
 	readonly zodJs: Buffer;
 	readonly yamlJs: Buffer;
+	readonly modules: readonly { specifiers: readonly string[]; data: Buffer }[];
 }
+
+// 仅接管已知的浮动引用。显式固定提交的脚本必须保留作者指定的版本。
+const MVU_MODULE_SPECIFIERS = ["cdn", "testingcf", "gcore"].flatMap(
+	(mirror) => {
+		const root = `https://${mirror}.jsdelivr.net/gh`;
+		return [
+			`${root}/StageDog/tavern_resource/dist/util/mvu_zod.js`,
+			...["", "@master", "@beta"].map(
+				(version) =>
+					`${root}/MagicalAstrogy/MagVarUpdate${version}/artifact/bundle.js`,
+			),
+		];
+	},
+);
 
 function packageRoot(): string {
 	const here = dirname(fileURLToPath(import.meta.url));
@@ -177,6 +192,12 @@ export function readStVendorAssets(): StVendorAssets {
 		faCss: readFileSync(join(vendorDir, "fa-shim.css")),
 		zodJs: readFileSync(join(vendorDir, "zod-shim.js")),
 		yamlJs: readFileSync(join(vendorDir, "yaml-shim.js")),
+		modules: [
+			{
+				specifiers: MVU_MODULE_SPECIFIERS,
+				data: readFileSync(join(vendorDir, "mvu-module.mjs")),
+			},
+		],
 	};
 	return cached;
 }

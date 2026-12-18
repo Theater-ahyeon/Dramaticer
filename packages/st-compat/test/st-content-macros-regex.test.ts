@@ -98,6 +98,30 @@ describe("酒馆宏引擎", () => {
 		expect(engine.variables.global.gold).toBe("7");
 	});
 
+	it("变量赋值允许单个右花括号和多行对象，后续读取不再出现未展开宏", () => {
+		const engine = createStMacroEngine({ user: "旅人" });
+		for (const kind of ["var", "globalvar"]) {
+			const name = `书签-${kind}`;
+			const value = '清单\n{海岸}\nA}B\n{"坐标":{"横":3}}';
+			expect(engine.substitute(`前{{set${kind}::${name}::${value}}}后`)).toBe(
+				"前后",
+			);
+			expect(engine.substitute(`{{get${kind}::${name}}}`)).toBe(value);
+			expect(engine.substitute(`{{add${kind}::${name}::}尾}}`)).toBe(
+				`${value}}尾`,
+			);
+			expect(
+				engine.substitute(`{{set${kind}::别名::{{user}}}}{{get${kind}::别名}}`),
+			).toBe("旅人");
+			expect(engine.substitute(`{{set${kind}::空::}}{{get${kind}::空}}`)).toBe(
+				"",
+			);
+			expect(engine.substitute(`{{set${kind}::未闭合::段落}`)).toBe(
+				`{{set${kind}::未闭合::段落}`,
+			);
+		}
+	});
+
 	it("随机与稳定抽取使用注入的随机源", () => {
 		const first = createStMacroEngine({
 			random: () => 0,

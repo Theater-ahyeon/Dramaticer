@@ -214,14 +214,16 @@ export function parseSPresetConfig(preset: StPreset): SPresetConfig {
 		}
 	}
 
+	const binding = node?.RegexBinding ?? node?.regexBindings ?? raw.RegexBinding;
+	// 部分预设在两个扩展字段镜像保存相同规则，显式禁用的主规则也不能被镜像重新激活。
+	const ids = new Set(preset.regexScripts.map((script) => script.id));
 	const regexBindings = parseRegexBindings(
-		(isJsonObject(node?.RegexBinding)
-			? node.RegexBinding.scripts
-			: undefined) ??
-			node?.RegexBinding ??
-			node?.regexBindings ??
-			raw.RegexBinding,
-	);
+		isJsonObject(binding) ? (binding.scripts ?? binding.regexes) : binding,
+	).filter(({ id }) => {
+		if (ids.has(id)) return false;
+		ids.add(id);
+		return true;
+	});
 
 	const outputPreprocessing: SPresetOutputRule[] = [];
 	const outRawContainer =
@@ -387,6 +389,13 @@ export interface ApplyPromptOrderResult extends TransportRewriterResult {
 	readonly degraded: true;
 }
 
+export function getPresetRegexScripts(
+	preset: StPreset,
+	config = parseSPresetConfig(preset),
+): readonly StRegexScript[] {
+	return [...preset.regexScripts, ...config.regexBindings];
+}
+
 /**
  * 按 ST 预设 `prompt_order` + `SPreset` 指令（MacroNest / ChatSquash / MessageInjections / RegexBinding）
  * 重排并改写 `CompiledTurnIR`。绝不吞掉原生地基历史或结构化契约消息。
@@ -493,7 +502,11 @@ export function applyPromptOrderAndSPreset(
 	}
 
 	const history = insertHistoryPrompts(
-		baseIR.historyBlocks,
+		baseIR.historyBlocks.map((block) =>
+			block.kind === "insertion" && block.nodeId === "insertion:character:depth"
+				? { ...block, content: expand(block.content) }
+				: block,
+		),
 		depthItems.map((item, index) => ({
 			id: `preset:${index}`,
 			order: item.order,
@@ -535,10 +548,9 @@ export function applyPromptOrderAndSPreset(
 		...trailingHot,
 	];
 
-	const promptRegexes = [
-		...preset.regexScripts,
-		...spreset.regexBindings,
-	].filter((script) => !script.disabled && !script.markdownOnly);
+	const promptRegexes = getPresetRegexScripts(preset, spreset).filter(
+		(script) => !script.disabled && !script.markdownOnly,
+	);
 	if (promptRegexes.length > 0) {
 		assembled = assembled.map((msg, idx) => {
 			const placement = resolveStPromptRegexPlacement(msg.role);

@@ -57,12 +57,9 @@ import {
 	toBadRequest,
 } from "./routes-common.js";
 import { buildPath } from "./routes-stories-views.js";
-import {
-	assertPlanModeAllowed,
-	rememberWritingMode,
-	withWritingMode,
-} from "./routes-turns.js";
+import { assertPlanModeAllowed, rememberWritingMode } from "./routes-turns.js";
 import type { ApiRouteOptions } from "./routes.js";
+import { withWritingMode } from "./story-settings-view.js";
 
 export function handleOpenings(
 	res: ServerResponse,

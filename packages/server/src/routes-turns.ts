@@ -9,7 +9,6 @@ import {
 	type SceneControl,
 	type SceneControlKind,
 	type ScenePace,
-	type StorySettings,
 	type StoryStore,
 	type TimelineNode,
 	TurnGuidanceError,
@@ -24,7 +23,6 @@ import {
 	endSceneAt,
 	isCasConflictError,
 	isJsonObject,
-	isPlanWritingMode,
 	isTurnMode,
 	jumpSceneTime,
 	locateCorrectionSpan,
@@ -33,18 +31,15 @@ import {
 	rewriteFloorSegment,
 	setScenePace,
 } from "@dramaticer/core";
-import {
-	type ActiveTurnStatusView,
-	type ApiErrorBody,
-	DEFAULT_IMAGE_CONFIG,
-	type ImageConfig,
-	type NodeCorrectAbortResultView,
-	type NodeCorrectResult,
-	type NodeCorrectStatusView,
-	type SceneControlResult,
-	type TurnAbortResultView,
-	type TurnSteeringAcceptedView,
-	type WritingModeSettingsView,
+import type {
+	ActiveTurnStatusView,
+	ApiErrorBody,
+	NodeCorrectAbortResultView,
+	NodeCorrectResult,
+	NodeCorrectStatusView,
+	SceneControlResult,
+	TurnAbortResultView,
+	TurnSteeringAcceptedView,
 } from "@dramaticer/protocol";
 import { resolveResumeFromSeq, wantsSseStream } from "./detached-stream-hub.js";
 import { HttpError, readOptionalJsonBody, sendJson } from "./http.js";
@@ -332,35 +327,6 @@ export function rememberWritingMode(
 	else if (mode === "fast" || mode === "deep") {
 		store.setStoryValue(storyId, WRITING_MODE_KEY, null);
 	}
-}
-
-/** 故事设置里的写法与生图配置：补齐默认 imageConfig，规划时对界面报告 plan。 */
-export function withWritingMode(
-	store: StoryStore,
-	settings: StorySettings,
-	validateImageConfig?: (value: unknown, label?: string) => unknown,
-): WritingModeSettingsView {
-	const hydratedImageConfig: ImageConfig =
-		settings.imageConfig === null
-			? DEFAULT_IMAGE_CONFIG
-			: validateImageConfig !== undefined
-				? (validateImageConfig(
-						{ ...DEFAULT_IMAGE_CONFIG, ...settings.imageConfig },
-						"故事设置的 imageConfig",
-					) as ImageConfig)
-				: ({
-						...DEFAULT_IMAGE_CONFIG,
-						...settings.imageConfig,
-					} as ImageConfig);
-	const turnMode =
-		settings.turnMode === "fast" && isPlanWritingMode(store, settings.storyId)
-			? ("plan" as const)
-			: settings.turnMode;
-	return {
-		...settings,
-		turnMode,
-		imageConfig: hydratedImageConfig,
-	};
 }
 
 export function readOptionalPush(value: unknown): DirectorPush | null {

@@ -38,16 +38,18 @@ export function StoryBindBar({
 	onBindToStory,
 	onUnbindFromStory,
 }: StoryBindBarProps) {
-	const { api } = useStudioDeps();
+	const { api, store } = useStudioDeps();
 	const fetcher = useCallback(() => api.listStories(), [api]);
 	const res = useStudioResource(STUDIO_RESOURCE_KEYS.stories, fetcher);
 	const stories = res.data ?? [];
+	const ready = res.status === "ready" && !res.fetching && !res.stale;
+	const valid = ready && stories.some((s) => s.id === selectedStoryId);
 
 	useEffect(() => {
-		if (!selectedStoryId && stories[0]?.id) {
-			onSelectStoryId(stories[0].id);
-		}
-	}, [selectedStoryId, stories, onSelectStoryId]);
+		if (!ready) return;
+		if (!valid && selectedStoryId) onSelectStoryId("");
+		else if (!selectedStoryId && stories[0]?.id) onSelectStoryId(stories[0].id);
+	}, [ready, valid, selectedStoryId, stories, onSelectStoryId]);
 
 	return (
 		<div className="studio-bar" data-testid="studio-story-bind-bar">
@@ -55,10 +57,15 @@ export function StoryBindBar({
 				className="studio-select"
 				aria-label="目标故事"
 				data-testid="studio-story-select"
-				value={selectedStoryId}
+				disabled={busy || !ready}
+				value={valid ? selectedStoryId : ""}
 				onChange={(e) => onSelectStoryId(e.target.value)}
 			>
-				{stories.length === 0 ? (
+				{!ready ? (
+					<option value="">
+						{res.error ? "无法读取目标故事" : "正在读取故事…"}
+					</option>
+				) : stories.length === 0 ? (
 					<option value="">暂无故事</option>
 				) : (
 					stories.map((s) => (
@@ -68,6 +75,15 @@ export function StoryBindBar({
 					))
 				)}
 			</select>
+			{res.error && !res.fetching ? (
+				<button
+					type="button"
+					className="studio-btn"
+					onClick={() => store.invalidate(STUDIO_RESOURCE_KEYS.stories)}
+				>
+					重新读取故事
+				</button>
+			) : null}
 
 			{scopeOptions && scopeFilter !== undefined && onScopeFilterChange ? (
 				<select
@@ -88,7 +104,7 @@ export function StoryBindBar({
 			<button
 				type="button"
 				className="studio-btn studio-btn-primary"
-				disabled={busy || !selectedStoryId || !canBind}
+				disabled={busy || !valid || !canBind}
 				data-testid="studio-bind-story-btn"
 				onClick={onBindToStory}
 			>
@@ -99,7 +115,7 @@ export function StoryBindBar({
 				<button
 					type="button"
 					className="studio-btn"
-					disabled={busy || !selectedStoryId}
+					disabled={busy || !valid}
 					data-testid="studio-unbind-story-btn"
 					onClick={onUnbindFromStory}
 				>

@@ -3,7 +3,6 @@ import type {
 	StoryLoreView,
 	StorySettings,
 	WritingMode,
-	WritingPresetDto,
 } from "@dramaticer/protocol";
 import { Suspense, lazy, memo, useEffect, useState } from "react";
 import { api } from "../api";
@@ -20,6 +19,7 @@ import {
 import { exportStoryTemplateFile } from "../lib/story-export";
 import { useToast } from "../lib/toast";
 import { StoryLoreEditor } from "./StoryLoreEditor";
+import { useStoryPreset } from "./useStoryPreset";
 export { NextWorkbenchInspectorSlot } from "./NextWorkbenchRunLog";
 export {
 	NextWorkbenchDiagnosticsSlot,
@@ -235,8 +235,7 @@ export const NextWorkbenchLoreTab = memo(function NextWorkbenchLoreTab(
 	const [computeProfile, setComputeProfile] = useState<RuntimeComputeProfile>(
 		() => loadRuntimeComputeProfile(storyId),
 	);
-	const [presets, setPresets] = useState<readonly WritingPresetDto[]>([]);
-	const [selectedPresetId, setSelectedPresetId] = useState("");
+	const preset = useStoryPreset(storyId, settings);
 	const [quickReplySets, setQuickReplySets] = useState<
 		readonly QuickReplySetDto[]
 	>([]);
@@ -250,25 +249,16 @@ export const NextWorkbenchLoreTab = memo(function NextWorkbenchLoreTab(
 	useEffect(() => {
 		if (!storyId) return;
 		let cancelled = false;
-		void Promise.allSettled([api.listPresets(), api.listQuickReplies()]).then(
-			([preRes, qrRes]) => {
-				if (cancelled) return;
-				if (preRes.status === "fulfilled") {
-					setPresets(preRes.value.presets);
-					const def =
-						preRes.value.presets.find((p) => p.isDefault) ??
-						preRes.value.presets[0];
-					setSelectedPresetId((prev) => prev || def?.id || "");
-				}
-				if (qrRes.status === "fulfilled") {
-					setQuickReplySets(qrRes.value.sets);
-					const cand = qrRes.value.sets.find(
-						(s) => !(s.scope === "story" && s.scopeId === storyId),
-					);
-					setSelectedQuickReplyId((prev) => prev || cand?.id || "");
-				}
-			},
-		);
+		void Promise.allSettled([api.listQuickReplies()]).then(([qrRes]) => {
+			if (cancelled) return;
+			if (qrRes.status === "fulfilled") {
+				setQuickReplySets(qrRes.value.sets);
+				const cand = qrRes.value.sets.find(
+					(s) => !(s.scope === "story" && s.scopeId === storyId),
+				);
+				setSelectedQuickReplyId((prev) => prev || cand?.id || "");
+			}
+		});
 		return () => {
 			cancelled = true;
 		};
@@ -350,44 +340,29 @@ export const NextWorkbenchLoreTab = memo(function NextWorkbenchLoreTab(
 			</select>
 
 			<strong>写作预设快绑</strong>
+			{preset.retryButton}
 			<div className="next-row">
 				<select
 					className="next-select"
 					style={FLEX1}
 					aria-label="选择故事写作预设"
-					disabled={busy || presets.length === 0}
-					value={selectedPresetId}
+					disabled={busy || !preset.available}
+					value={preset.selectedPresetId}
 					data-testid={NEXT_TESTIDS.workbenchPresetSelect}
-					onChange={(e) => setSelectedPresetId(e.target.value)}
+					onChange={(e) => preset.select(e.target.value)}
 				>
-					{presets.length === 0 ? (
-						<option value="">暂无预设</option>
-					) : (
-						presets.map((p) => (
-							<option key={p.id} value={p.id}>
-								{p.isDefault ? "★ " : ""}
-								{p.name}
-							</option>
-						))
-					)}
+					{preset.options}
 				</select>
 				<button
 					type="button"
 					className="next-btn next-btn-primary"
-					disabled={busy || !selectedPresetId}
+					disabled={busy || !preset.selectedPresetId}
 					data-testid={NEXT_TESTIDS.workbenchPresetApplyBtn}
 					onClick={() =>
 						void runBusy(async () => {
-							if (!selectedPresetId) return;
-							const d = await api.getPreset(selectedPresetId);
-							await api.applyStoryPreset(storyId, {
-								preset: d.rawJson,
-								name: d.name,
-								presetLibraryId: selectedPresetId,
-							});
-							const nextSettings = await api.getSettings(storyId);
-							onSettingsUpdated?.(nextSettings);
-							toast(`已套用写作预设「${d.name}」`);
+							const applied = await preset.apply();
+							onSettingsUpdated?.(applied.settings);
+							toast(`已套用写作预设「${applied.name}」`);
 						}, "套用写作预设失败")
 					}
 				>

@@ -9,6 +9,7 @@ import type {
 	QuickReplyItemDto,
 	QuickReplyScope,
 } from "@dramaticer/protocol";
+import { activeWritingPreset } from "./preset-codec";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -54,7 +55,7 @@ function parseJsonObjectOrArray(rawText: string): unknown {
 	}
 }
 
-/** 解析预设 JSON（支持 Dramaticer 导出包或 SillyTavern OpenAI/Chat Completion 预设文件）。 */
+/** 解析预设 JSON，支持导出包、单份预设和当前运行配置。 */
 export function parseImportedPresets(
 	rawText: string,
 	filename: string,
@@ -82,6 +83,9 @@ export function parseImportedPresets(
 	}
 	if (!isRecord(parsed)) {
 		throw new Error("预设 JSON 顶层必须是对象或数组");
+	}
+	if (Object.hasOwn(parsed, "oai_settings")) {
+		return [toReq(activeWritingPreset(parsed.oai_settings), 0)];
 	}
 	if (Array.isArray(parsed.presets)) {
 		const list = parsed.presets

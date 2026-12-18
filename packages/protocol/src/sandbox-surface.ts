@@ -32,6 +32,8 @@ export interface SandboxVendorAssetUrls {
 	readonly faCss?: string;
 	readonly zodJs?: string;
 	readonly yamlJs?: string;
+	/** 精确的外部模块说明符到本次启动沙箱资产路径的映射。 */
+	readonly moduleImports?: Readonly<Record<string, string>>;
 }
 
 export interface SandboxOverlayDescriptor {

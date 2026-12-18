@@ -2,13 +2,14 @@ import type {
 	PromptPostProcessingMode,
 	WritingPresetDto,
 } from "@dramaticer/protocol";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { NEXT_TESTIDS } from "../../lib/testids";
+import { PresetPromptEditor } from "./PresetPromptEditor";
 import { StoryBindBar } from "./StoryBindBar";
 import { StudioDeleteConfirm } from "./StudioDeleteConfirm";
+import { StudioFileButton } from "./StudioFileButton";
 import {
 	type PresetDraft,
-	type PromptItem,
 	SAMPLING_FIELDS,
 	type SamplingDraft,
 	emptyPreset,
@@ -47,8 +48,8 @@ export function PromptPresetStudio() {
 	const [presetOrigin, setPresetOrigin] = useState<[string, string] | null>(
 		null,
 	);
-	const [activePromptId, setActivePromptId] = useState<string | null>("main");
-	const [dragId, setDragId] = useState<string | null>(null);
+	const [editorSession, resetSession] = useState(0);
+	const initialSelection = useRef(true);
 	const [busy, setBusy] = useState(false);
 	const [notice, setNotice] = useState<{
 		text: string;
@@ -61,59 +62,50 @@ export function PromptPresetStudio() {
 		[presets, scopeFilter],
 	);
 
-	const activePrompt =
-		draft.prompts.find((p) => p.identifier === activePromptId) ??
-		draft.prompts[0] ??
-		null;
-
-	const selectPreset = async (preset: WritingPresetDto) => {
-		setBusy(true);
-		setNotice(null);
-		try {
-			const detail = await api.getPreset(preset.id);
-			const next = parsePresetJson(
-				detail.id,
-				detail.name,
-				detail.isDefault,
-				detail.rawJson,
+	const loadPreset = useCallback(
+		async (id: string) => {
+			const detail = await api.getPreset(id);
+			setDraft(
+				parsePresetJson(
+					detail.id,
+					detail.name,
+					detail.isDefault,
+					detail.rawJson,
+				),
 			);
-			setDraft(next);
 			setPresetOrigin([detail.id, detail.rawJson]);
-			setActivePromptId(next.prompts[0]?.identifier ?? null);
-		} catch (err) {
-			setNotice({ text: readErrorMessage(err), error: true });
-		} finally {
-			setBusy(false);
-		}
-	};
-
-	const movePrompt = (fromIndex: number, toIndex: number) => {
+			resetSession((n) => n + 1);
+		},
+		[api],
+	);
+	const selectPreset = useCallback(
+		async (preset: WritingPresetDto) => {
+			initialSelection.current = false;
+			setBusy(true);
+			setNotice(null);
+			try {
+				await loadPreset(preset.id);
+			} catch (err) {
+				setNotice({ text: readErrorMessage(err), error: true });
+			} finally {
+				setBusy(false);
+			}
+		},
+		[loadPreset],
+	);
+	// 全局默认只决定初次打开的视图。迟到的列表刷新不能覆盖玩家已经开始的编辑。
+	useEffect(() => {
 		if (
-			fromIndex === toIndex ||
-			toIndex < 0 ||
-			toIndex >= draft.prompts.length
-		) {
+			!initialSelection.current ||
+			res.status !== "ready" ||
+			res.stale ||
+			res.fetching
+		)
 			return;
-		}
-		setDraft((prev) => {
-			const next = [...prev.prompts];
-			const [moved] = next.splice(fromIndex, 1);
-			if (moved) next.splice(toIndex, 0, moved);
-			return { ...prev, prompts: next };
-		});
-		setPresetOrigin(null);
-	};
-
-	const patchPrompt = (patch: Partial<PromptItem>) => {
-		if (!activePrompt) return;
-		setDraft((prev) => ({
-			...prev,
-			prompts: prev.prompts.map((p) =>
-				p.identifier === activePrompt.identifier ? { ...p, ...patch } : p,
-			),
-		}));
-		setPresetOrigin(null);
-	};
+		initialSelection.current = false;
+		const preferred = presets.find((item) => item.isDefault);
+		if (preferred) void selectPreset(preferred);
+	}, [res.status, res.stale, res.fetching, presets, selectPreset]);
 
 	const patchSampling = (patch: Partial<SamplingDraft>) => {
 		setDraft((prev) => ({ ...prev, sampling: { ...prev.sampling, ...patch } }));
@@ -179,6 +171,7 @@ export function PromptPresetStudio() {
 		try {
 			await api.deletePreset(draft.id);
 			setDraft(emptyPreset());
+			resetSession((n) => n + 1);
 			setPresetOrigin(null);
 			store.invalidate(STUDIO_RESOURCE_KEYS.presets, true);
 			setNotice({ text: "预设已删除" });
@@ -191,6 +184,7 @@ export function PromptPresetStudio() {
 
 	const handleImport = async (file: File | null) => {
 		if (!file) return;
+		initialSelection.current = false;
 		setBusy(true);
 		setNotice(null);
 		try {
@@ -200,18 +194,7 @@ export function PromptPresetStudio() {
 				lastCreated = await api.createPreset(item);
 			}
 			store.invalidate(STUDIO_RESOURCE_KEYS.presets, true);
-			if (lastCreated) {
-				const detail = await api.getPreset(lastCreated.id);
-				const next = parsePresetJson(
-					detail.id,
-					detail.name,
-					detail.isDefault,
-					detail.rawJson,
-				);
-				setDraft(next);
-				setPresetOrigin([detail.id, detail.rawJson]);
-				setActivePromptId(next.prompts[0]?.identifier ?? null);
-			}
+			if (lastCreated) await loadPreset(lastCreated.id);
 			setNotice({ text: `已导入 ${incoming.length} 个写作预设` });
 		} catch (err) {
 			setNotice({ text: `导入失败：${readErrorMessage(err)}`, error: true });
@@ -234,7 +217,7 @@ export function PromptPresetStudio() {
 				presetLibraryId: presetOrigin?.[0] ?? null,
 			});
 			setNotice({
-				text: `已绑定并应用到当前故事（导入 ${result.report.inHistory} 条写作条目）`,
+				text: `已应用到所选故事（导入 ${result.report.inHistory} 条写作条目）`,
 			});
 		} catch (err) {
 			setNotice({ text: readErrorMessage(err), error: true });
@@ -244,42 +227,69 @@ export function PromptPresetStudio() {
 	};
 
 	return (
-		<div className="studio-split" data-testid="studio-presets">
+		<div
+			className="studio-split preset-studio"
+			data-testid="studio-presets"
+			onChangeCapture={() => {
+				initialSelection.current = false;
+			}}
+		>
 			<section className="studio-card" aria-label="预设列表">
-				<div className="studio-bar">
-					<strong className="studio-bar-grow">写作预设库</strong>
-					<label className="studio-btn">
-						导入 JSON
-						<input
-							type="file"
-							accept="application/json,.json"
-							hidden
-							disabled={busy}
-							data-testid={NEXT_TESTIDS.studioPresetsImportInput}
-							onChange={(e) => {
-								const file = e.target.files?.[0] ?? null;
-								e.target.value = "";
-								void handleImport(file);
-							}}
-						/>
-					</label>
+				<div className="studio-bar preset-library-head">
+					<strong>写作预设库</strong>
+					<select
+						className="studio-select"
+						aria-label="作用域筛选"
+						data-testid="studio-scope-filter"
+						value={scopeFilter}
+						onChange={(e) => setScopeFilter(e.target.value)}
+					>
+						<option value="all">全部预设</option>
+						<option value="default">仅全局默认</option>
+					</select>
+				</div>
+				<div className="studio-bar preset-library-actions">
+					<StudioFileButton
+						testId={NEXT_TESTIDS.studioPresetsImportInput}
+						title="可导入单个预设，或从 TauriTavern 的 settings/presets.json 提取当前写作预设和采样设置"
+						disabled={busy}
+						onFile={handleImport}
+					/>
 					<button
 						type="button"
-						className="studio-btn studio-btn-primary"
+						className="studio-btn"
+						disabled={busy}
 						onClick={() => {
 							setDraft(emptyPreset());
 							setPresetOrigin(null);
-							setActivePromptId("main");
+							initialSelection.current = false;
+							resetSession((n) => n + 1);
 							setNotice(null);
 						}}
 					>
 						新建预设
 					</button>
 				</div>
+				<p className="studio-sub preset-import-help">
+					可选单个预设，或从酒馆的 <code>settings/presets.json</code>{" "}
+					读取当前写作设置。
+				</p>
 				<div className="studio-list">
-					{visiblePresets.length === 0 ? (
+					{res.error ? (
+						<button
+							className="studio-btn"
+							type="button"
+							onClick={() => store.invalidate(STUDIO_RESOURCE_KEYS.presets)}
+						>
+							重新读取预设
+						</button>
+					) : visiblePresets.length === 0 ? (
 						<p className="studio-sub">
-							{res.status === "loading" ? "加载中…" : "暂无预设"}
+							{res.status === "loading"
+								? "加载中…"
+								: scopeFilter === "default"
+									? "还没有默认预设"
+									: "暂无预设"}
 						</p>
 					) : (
 						visiblePresets.map((p) => (
@@ -288,7 +298,11 @@ export function PromptPresetStudio() {
 								type="button"
 								className="studio-item"
 								data-active={draft.id === p.id ? "true" : undefined}
-								onClick={() => void selectPreset(p)}
+								disabled={busy}
+								aria-pressed={draft.id === p.id}
+								onClick={() => {
+									if (p.id !== draft.id) void selectPreset(p);
+								}}
 							>
 								<span className="studio-item-meta">
 									<span className="studio-item-name">
@@ -296,7 +310,7 @@ export function PromptPresetStudio() {
 										{p.name}
 									</span>
 									<span className="studio-item-sub">
-										{p.summary.promptCount ?? 0} 条提示词 · T=
+										{p.summary.promptCount ?? 0} 条提示词 · 温度
 										{p.summary.temperature ?? "继承"}
 									</span>
 								</span>
@@ -316,24 +330,12 @@ export function PromptPresetStudio() {
 						{notice.text}
 					</output>
 				) : null}
-				<StoryBindBar
-					selectedStoryId={selectedStoryId}
-					onSelectStoryId={setSelectedStoryId}
-					scopeFilter={scopeFilter}
-					scopeOptions={[
-						{ value: "all", label: "全部预设" },
-						{ value: "default", label: "仅全局默认" },
-					]}
-					onScopeFilterChange={setScopeFilter}
-					canBind={draft.prompts.length > 0 || draft.id !== null}
-					busy={busy}
-					onBindToStory={() => void handleBindToStory()}
-				/>
-				<div className="studio-bar">
+				<div className="studio-bar preset-name-bar">
 					<input
 						className="studio-input studio-bar-grow"
 						aria-label="预设名称"
 						placeholder="预设名称"
+						disabled={busy}
 						value={draft.name}
 						onChange={(e) => {
 							setDraft((d) => ({ ...d, name: e.target.value }));
@@ -371,228 +373,102 @@ export function PromptPresetStudio() {
 					</button>
 				</div>
 
-				<div className="studio-bar">
-					<strong className="studio-bar-grow">
-						提示词编排（Prompt Manager · 支持上下移动与拖拽）
-					</strong>
-					<button
-						type="button"
-						className="studio-btn"
-						onClick={() => {
-							const id = `prompt-${Date.now()}`;
-							const nextItem: PromptItem = {
-								identifier: id,
-								name: `新提示词 ${draft.prompts.length + 1}`,
-								role: "system",
-								content: "",
-								enabled: true,
-							};
-							setDraft((prev) => ({
-								...prev,
-								prompts: [...prev.prompts, nextItem],
-							}));
-							setPresetOrigin(null);
-							setActivePromptId(id);
-						}}
-					>
-						+ 添加条目
-					</button>
+				<div className="preset-binding">
+					<StoryBindBar
+						selectedStoryId={selectedStoryId}
+						onSelectStoryId={setSelectedStoryId}
+						canBind={
+							draft.id !== null ||
+							draft.prompts.some((p) => Boolean(p.content.trim()))
+						}
+						busy={busy}
+						bindLabel="应用到所选故事"
+						onBindToStory={() => void handleBindToStory()}
+					/>
 				</div>
-
-				<div className="studio-sublist">
-					{draft.prompts.map((item, idx) => (
-						<div
-							key={item.identifier}
-							className="studio-row"
-							draggable
-							onDragStart={() => setDragId(item.identifier)}
-							onDragOver={(e) => e.preventDefault()}
-							onDrop={() => {
-								if (!dragId) return;
-								const from = draft.prompts.findIndex(
-									(p) => p.identifier === dragId,
-								);
-								movePrompt(from, idx);
-								setDragId(null);
-							}}
-						>
-							<input
-								type="checkbox"
-								aria-label={`启用 ${item.name}`}
-								checked={item.enabled}
-								onChange={(e) => {
-									setDraft((prev) => ({
-										...prev,
-										prompts: prev.prompts.map((p) =>
-											p.identifier === item.identifier
-												? { ...p, enabled: e.target.checked }
-												: p,
-										),
-									}));
-									setPresetOrigin(null);
-								}}
-							/>
-							<button
-								type="button"
-								className="studio-item studio-bar-grow"
-								data-active={
-									activePrompt?.identifier === item.identifier
-										? "true"
-										: undefined
-								}
-								onClick={() => setActivePromptId(item.identifier)}
-							>
-								<span className="studio-item-meta">
-									<span className="studio-item-name">{item.name}</span>
-									<span className="studio-item-sub">
-										{item.role} · {item.identifier}
+				<details className="preset-sampling">
+					<summary>
+						<span>采样与输出</span>
+						<span className="studio-sub">
+							温度 {draft.sampling.temperature || "继承"} · 最大输出{" "}
+							{draft.sampling.maxTokens || "继承"}
+						</span>
+					</summary>
+					<fieldset disabled={busy} className="studio-grid-3">
+						{SAMPLING_FIELDS.map((field) => {
+							const val = draft.sampling[field.key];
+							return (
+								<label key={field.key} className="studio-field">
+									<span>
+										{field.label}{" "}
+										<InheritanceBadge set={val.trim().length > 0} />
 									</span>
-								</span>
-							</button>
-							<button
-								type="button"
-								className="studio-btn"
-								aria-label={`上移 ${item.name}`}
-								disabled={idx === 0}
-								onClick={() => movePrompt(idx, idx - 1)}
-							>
-								↑
-							</button>
-							<button
-								type="button"
-								className="studio-btn"
-								aria-label={`下移 ${item.name}`}
-								disabled={idx === draft.prompts.length - 1}
-								onClick={() => movePrompt(idx, idx + 1)}
-							>
-								↓
-							</button>
-							<StudioDeleteConfirm
-								targetId={item.identifier}
-								targetLabel={item.name}
-								triggerTestId={NEXT_TESTIDS.studioPresetsPromptDeleteBtn}
-								confirmTestId={NEXT_TESTIDS.studioPresetsPromptDeleteConfirm}
-								cancelTestId={NEXT_TESTIDS.studioPresetsPromptDeleteCancel}
-								onConfirm={() => {
-									setDraft((prev) => ({
-										...prev,
-										prompts: prev.prompts.filter(
-											(p) => p.identifier !== item.identifier,
-										),
-									}));
-									setPresetOrigin(null);
-								}}
-							/>
-						</div>
-					))}
-				</div>
-
-				{activePrompt ? (
-					<div className="studio-grid" style={{ marginTop: "var(--s-3)" }}>
+									<input
+										type="number"
+										step={field.step}
+										className="studio-input"
+										placeholder="继承默认"
+										value={val}
+										onChange={(e) =>
+											patchSampling({ [field.key]: e.target.value })
+										}
+									/>
+								</label>
+							);
+						})}
 						<label className="studio-field">
-							条目名称
-							<input
-								className="studio-input"
-								value={activePrompt.name}
-								onChange={(e) => patchPrompt({ name: e.target.value })}
-							/>
-						</label>
-						<label className="studio-field">
-							消息角色
+							<span>
+								后处理策略{" "}
+								<InheritanceBadge
+									set={draft.sampling.promptPostProcessing !== ""}
+								/>
+							</span>
 							<select
 								className="studio-select"
-								value={activePrompt.role}
+								value={draft.sampling.promptPostProcessing}
 								onChange={(e) =>
-									patchPrompt({
-										role: e.target.value as PromptItem["role"],
+									patchSampling({
+										promptPostProcessing: e.target.value as
+											| PromptPostProcessingMode
+											| "",
 									})
 								}
 							>
-								<option value="system">system</option>
-								<option value="user">user</option>
-								<option value="assistant">assistant</option>
+								<option value="">默认继承</option>
+								<option value="auto">auto</option>
+								<option value="none">none</option>
+								<option value="merge_consecutive">merge_consecutive</option>
+								<option value="semi_strict">semi_strict</option>
+								<option value="strict">strict</option>
+								<option value="single_user">single_user</option>
 							</select>
 						</label>
 						<label className="studio-field studio-field-full">
-							提示词内容
-							<textarea
-								className="studio-textarea"
-								value={activePrompt.content}
-								onChange={(e) => patchPrompt({ content: e.target.value })}
+							<span>
+								助手预填（Assistant Prefill）{" "}
+								<InheritanceBadge
+									set={draft.sampling.assistantPrefill.length > 0}
+								/>
+							</span>
+							<input
+								className="studio-input"
+								value={draft.sampling.assistantPrefill}
+								onChange={(e) =>
+									patchSampling({ assistantPrefill: e.target.value })
+								}
 							/>
 						</label>
-					</div>
-				) : null}
-
-				<h3
-					style={{ margin: "var(--s-4) 0 var(--s-2)", fontSize: "var(--t-md)" }}
-				>
-					采样与后处理参数
-				</h3>
-				<div className="studio-grid-3">
-					{SAMPLING_FIELDS.map((field) => {
-						const val = draft.sampling[field.key];
-						return (
-							<label key={field.key} className="studio-field">
-								<span>
-									{field.label} <InheritanceBadge set={val.trim().length > 0} />
-								</span>
-								<input
-									type="number"
-									step={field.step}
-									className="studio-input"
-									placeholder="继承默认"
-									value={val}
-									onChange={(e) =>
-										patchSampling({ [field.key]: e.target.value })
-									}
-								/>
-							</label>
-						);
-					})}
-					<label className="studio-field">
-						<span>
-							后处理策略{" "}
-							<InheritanceBadge
-								set={draft.sampling.promptPostProcessing !== ""}
-							/>
-						</span>
-						<select
-							className="studio-select"
-							value={draft.sampling.promptPostProcessing}
-							onChange={(e) =>
-								patchSampling({
-									promptPostProcessing: e.target.value as
-										| PromptPostProcessingMode
-										| "",
-								})
-							}
-						>
-							<option value="">默认继承</option>
-							<option value="auto">auto</option>
-							<option value="none">none</option>
-							<option value="merge_consecutive">merge_consecutive</option>
-							<option value="semi_strict">semi_strict</option>
-							<option value="strict">strict</option>
-							<option value="single_user">single_user</option>
-						</select>
-					</label>
-					<label className="studio-field studio-field-full">
-						<span>
-							助手预填（Assistant Prefill）{" "}
-							<InheritanceBadge
-								set={draft.sampling.assistantPrefill.length > 0}
-							/>
-						</span>
-						<input
-							className="studio-input"
-							value={draft.sampling.assistantPrefill}
-							onChange={(e) =>
-								patchSampling({ assistantPrefill: e.target.value })
-							}
-						/>
-					</label>
-				</div>
+					</fieldset>
+				</details>
+				<PresetPromptEditor
+					key={editorSession}
+					prompts={draft.prompts}
+					busy={busy}
+					onChange={(prompts) => {
+						setDraft((prev) => ({ ...prev, prompts }));
+						setPresetOrigin(null);
+					}}
+				/>
 			</section>
 		</div>
 	);

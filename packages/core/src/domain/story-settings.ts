@@ -89,7 +89,7 @@ export function assertImportMode(
 	return value;
 }
 
-/** 每个故事独立保存的运行配置；字段与 `story_settings` 表一一对应。 */
+/** 每个故事独立保存的运行配置。输出上限的选择另存于 `story_kv`，保留旧档的缺省语义。 */
 export interface StorySettings {
 	readonly storyId: string;
 	readonly cardName: string | null;
@@ -103,6 +103,8 @@ export interface StorySettings {
 	readonly structuredOutput: StructuredOutputMode;
 	readonly temperature: number;
 	readonly maxTokens: number;
+	/** 未指定时兼容旧故事的自适应上限。 */
+	readonly followModelOutputLimit?: boolean;
 	readonly reasoning: LlmReasoningLevel;
 	/** 故事锁定的回合模式；单轮参数可以覆盖。 */
 	readonly turnMode: TurnMode;
@@ -160,6 +162,7 @@ export interface StorySettingsUpdate {
 	readonly structuredOutput?: StructuredOutputMode;
 	readonly temperature?: number;
 	readonly maxTokens?: number;
+	readonly followModelOutputLimit?: boolean;
 	readonly reasoning?: LlmReasoningLevel;
 	readonly turnMode?: TurnMode;
 	readonly maxReadRounds?: number;
@@ -198,6 +201,7 @@ export const STORY_SETTINGS_UPDATE_KEYS: readonly (keyof StorySettingsUpdate)[] 
 		"structuredOutput",
 		"temperature",
 		"maxTokens",
+		"followModelOutputLimit",
 		"reasoning",
 		"turnMode",
 		"maxReadRounds",
@@ -395,23 +399,22 @@ export function assertStorySettingsUpdate(update: StorySettingsUpdate): void {
 	if (typeof update !== "object" || update === null) {
 		throw new Error("故事设置更新必须是对象");
 	}
-	if (update.cardName !== undefined) {
-		assertNullableText(update.cardName, "故事设置的 cardName");
+	for (const key of [
+		"cardName",
+		"characterPrompt",
+		"persona",
+		"templateId",
+		"model",
+		"viewpoint",
+	] as const) {
+		if (update[key] !== undefined)
+			assertNullableText(update[key], `故事设置的 ${key}`);
 	}
-	if (update.characterPrompt !== undefined) {
-		assertNullableText(update.characterPrompt, "故事设置的 characterPrompt");
-	}
-	if (update.persona !== undefined) {
-		assertNullableText(update.persona, "故事设置的 persona");
-	}
-	if (update.templateId !== undefined) {
-		assertNullableText(update.templateId, "故事设置的 templateId");
-	}
-	if (update.model !== undefined) {
-		assertNullableText(update.model, "故事设置的 model");
-	}
-	if (update.viewpoint !== undefined) {
-		assertNullableText(update.viewpoint, "故事设置的 viewpoint");
+	if (
+		update.followModelOutputLimit !== undefined &&
+		typeof update.followModelOutputLimit !== "boolean"
+	) {
+		throw new Error("故事设置的 followModelOutputLimit 必须是布尔值");
 	}
 	if (update.budgetTokens !== undefined) {
 		if (!Number.isInteger(update.budgetTokens) || update.budgetTokens < 0) {
@@ -419,7 +422,7 @@ export function assertStorySettingsUpdate(update: StorySettingsUpdate): void {
 		}
 	}
 	if (update.maxTokens !== undefined) {
-		if (!Number.isInteger(update.maxTokens) || update.maxTokens < 1) {
+		if (!Number.isSafeInteger(update.maxTokens) || update.maxTokens < 1) {
 			throw new Error("故事设置的 maxTokens 必须是正整数");
 		}
 	}

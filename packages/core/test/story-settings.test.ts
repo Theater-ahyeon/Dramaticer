@@ -84,6 +84,31 @@ describe("故事设置", () => {
 		reopened.close();
 	});
 
+	it("跟随模型上限按故事保存，重开后继续跟随，手动填写默认数字也能恢复固定值", () => {
+		const { store, close, path } = openStory();
+		store.updateStorySettings("s1", { maxTokens: 300 });
+		store.updateStorySettings("s1", { followModelOutputLimit: true });
+		store.updateStorySettings("s1", { temperature: 0.9 });
+		close();
+		const reopened = StoryStore.open(path);
+		try {
+			expect(reopened.getStorySettings("s1")).toMatchObject({
+				followModelOutputLimit: true,
+				maxTokens: 300,
+			});
+			expect(
+				reopened.updateStorySettings("s1", { maxTokens: 4096 }),
+			).toMatchObject({ followModelOutputLimit: false, maxTokens: 4096 });
+			expect(() =>
+				reopened.updateStorySettings("s1", {
+					maxTokens: Number.MAX_SAFE_INTEGER + 1,
+				}),
+			).toThrow(/正整数/);
+		} finally {
+			reopened.close();
+		}
+	});
+
 	it("更新后重新打开数据库仍然保留，未出现的字段保持原值", () => {
 		const { store, close, path } = openStory();
 		store.updateStorySettings("s1", {

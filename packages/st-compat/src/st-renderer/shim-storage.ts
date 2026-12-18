@@ -271,13 +271,26 @@ export function buildShimStorageRuntime(bootstrapJson: string): string {
 	function mvuStatData(values) {
 		return isObject(values.stat_data) ? values.stat_data : values;
 	}
-	// 原卡按末楼取 stat_data，台账则按节点提供状态。只在两者指向同一版本时派生只读视图。
-	function variableView(scope) {
-		if (scope.type !== "message" || Object.keys(scope.bucket).length !== 0) return scope.bucket;
+	function currentMvuScope(scope) {
+		if (scope.type !== "message") return scope.type === "chat";
 		var last = floorsCache[floorsCache.length - 1];
-		if (!last || !last.nodeId || last.nodeId !== mvuNodeId || scope.key !== resolveMessageScopeKey()) return scope.bucket;
-		if (Object.keys(scopedVars.chat).length === 0) return scope.bucket;
-		return { stat_data: mvuStatData(scopedVars.chat) };
+		return last && last.nodeId && last.nodeId === mvuNodeId && scope.key === resolveMessageScopeKey();
+	}
+	function checkedMvu(scope, data) {
+		return currentMvuScope(scope) && typeof window.__stParseMvu === "function" ? window.__stParseMvu(clone(data)) : data;
+	}
+	// 末楼只从同一节点和版本派生。校验器的默认值和转换不能改写台账。
+	function variableView(scope) {
+		var values = scope.bucket;
+		if (!currentMvuScope(scope)) return values;
+		if (scope.type === "message" && Object.keys(values).length === 0) {
+			if (!Object.keys(scopedVars.chat).length && !window.__stParseMvu) return values;
+			values = { stat_data: mvuStatData(scopedVars.chat) };
+		}
+		if (!window.__stParseMvu) return values;
+		var parsed = checkedMvu(scope, mvuStatData(values));
+		if (!parsed) return values;
+		return isObject(values.stat_data) ? { ...values, stat_data: parsed } : parsed;
 	}
 	function getVariables(option) {
 		return clone(variableView(resolveVariableScope(option)));

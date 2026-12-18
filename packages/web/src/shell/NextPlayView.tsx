@@ -68,14 +68,18 @@ export interface NextPlayViewProps {
 	readonly capabilities?: readonly string[];
 }
 
-export function NextPlayView({
-	storyId: propStoryId,
+export function NextPlayView(props: NextPlayViewProps = {}) {
+	const { storyId = "" } = useParams();
+	const id = props.storyId ?? storyId;
+	return <PlaySession key={id} {...props} storyId={id} />;
+}
+
+function PlaySession({
+	storyId,
 	active = true,
 	initialWorkbenchTab,
 	capabilities,
-}: NextPlayViewProps = {}) {
-	const params = useParams();
-	const storyId = propStoryId ?? params.storyId ?? "";
+}: NextPlayViewProps & { readonly storyId: string }) {
 	const toast = useToast();
 	const shell = useNextShell();
 	const { composerStore, undoStack, playActionsRef } = shell;
@@ -137,10 +141,8 @@ export function NextPlayView({
 			),
 		[session.entities, aces.codexMatchableEntities],
 	);
-	const lastPersistedUserText = useMemo(
-		() => [...nodes].reverse().find((n) => n.role === "user")?.raw ?? null,
-		[nodes],
-	);
+	const lastPersistedUserText =
+		nodes.findLast((n) => n.role === "user")?.raw ?? null;
 	const getUndoCount = () => undoStack.size(storyId);
 	const undoCount = useSyncExternalStore(
 		undoStack.subscribe,

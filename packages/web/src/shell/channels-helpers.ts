@@ -322,6 +322,7 @@ export function nextTemplateChannelId(
 
 export function resolveChannelViewModels(view: ChannelsView): {
 	readonly primaryModelId: string;
+	readonly primaryMaxTokens: number;
 	readonly utilityModelId: string;
 	readonly fallbackOrder: string[];
 } {
@@ -333,6 +334,7 @@ export function resolveChannelViewModels(view: ChannelsView): {
 		view.models.find((m) => m.alias === utilityAlias) ?? writerModel;
 	return {
 		primaryModelId: writerModel?.id ?? "",
+		primaryMaxTokens: writerModel?.maxTokens ?? 8192,
 		utilityModelId: utilityModel?.id ?? writerModel?.id ?? "",
 		fallbackOrder: writerModel?.channels
 			? [...writerModel.channels]
@@ -390,6 +392,7 @@ export function buildChannelsUpdatePayload(params: {
 	readonly existing: ChannelsView | null;
 	readonly draftChannels: readonly EditableChannel[];
 	readonly primaryModelId: string;
+	readonly primaryMaxTokens?: string;
 	readonly utilityModelId: string;
 	readonly fallbackOrder: readonly string[];
 }): ChannelsUpdateRequest {
@@ -455,10 +458,17 @@ export function buildChannelsUpdatePayload(params: {
 	}
 	const writerAlias = params.existing?.roles.writer ?? "main";
 	const prevMain = models[writerAlias];
+	const outputCap =
+		params.primaryMaxTokens === undefined
+			? (prevMain?.maxTokens ?? 8192)
+			: Number(params.primaryMaxTokens);
+	if (!Number.isSafeInteger(outputCap) || outputCap < 1) {
+		throw new Error("写作主模型输出上限须为正整数");
+	}
 	models[writerAlias] = {
 		id: primaryId,
 		contextWindow: prevMain?.contextWindow ?? 131_072,
-		maxTokens: prevMain?.maxTokens ?? 8_192,
+		maxTokens: outputCap,
 		reasoning: prevMain?.reasoning ?? false,
 		enabled: true,
 		channels: orderedEnabled,

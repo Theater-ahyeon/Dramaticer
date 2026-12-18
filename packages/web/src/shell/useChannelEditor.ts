@@ -35,6 +35,7 @@ export function useChannelEditor(
 	);
 	const [templateId, setTemplateId] = useState("deepseek");
 	const [primaryModelId, setPrimaryModelId] = useState("");
+	const [primaryMaxTokens, setPrimaryMaxTokens] = useState("8192");
 	const [utilityModelId, setUtilityModelId] = useState("");
 	const [fallbackOrder, setFallbackOrder] = useState<string[]>([]);
 	const [keyDraft, setKeyDraft] = useState("");
@@ -64,6 +65,7 @@ export function useChannelEditor(
 		);
 		const resolved = resolveChannelViewModels(channels);
 		setPrimaryModelId(resolved.primaryModelId);
+		setPrimaryMaxTokens(String(resolved.primaryMaxTokens));
 		setUtilityModelId(resolved.utilityModelId);
 		setFallbackOrder(resolved.fallbackOrder);
 	}, [channels]);
@@ -185,6 +187,7 @@ export function useChannelEditor(
 			existing: channels,
 			draftChannels: latest,
 			primaryModelId,
+			primaryMaxTokens,
 			utilityModelId,
 			fallbackOrder,
 		});
@@ -232,6 +235,7 @@ export function useChannelEditor(
 					existing: channels,
 					draftChannels: nextDraft,
 					primaryModelId,
+					primaryMaxTokens,
 					utilityModelId,
 					fallbackOrder,
 				}),
@@ -278,6 +282,8 @@ export function useChannelEditor(
 		setTemplateId,
 		primaryModelId,
 		setPrimaryModelId,
+		primaryMaxTokens,
+		setPrimaryMaxTokens,
 		utilityModelId,
 		setUtilityModelId,
 		fallbackOrder,

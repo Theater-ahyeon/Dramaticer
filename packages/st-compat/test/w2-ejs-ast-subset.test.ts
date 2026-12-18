@@ -164,6 +164,38 @@ describe("旧版 MVU v1 兼容与受守台账写入（I12/I16）", () => {
 		expect(rendered).toBe("称号=守夜人，HP=85，禁=");
 	});
 
+	it("格式化 stat_data 保留普通变量并递归隐藏作用域、元数据和原生投影", () => {
+		const data = {
+			stat_data: {
+				hp: 7,
+				nested: { title: "航海家", $secret: 1 },
+				__scopes: { global: 42 },
+				$native: { name: "隐藏" },
+			},
+			other: "副本外",
+		};
+		const text = resolveMvuMessageVariableMacros(
+			"{{format_message_variable::stat_data}}",
+			data,
+		);
+		expect(text).toContain("hp: 7");
+		expect(text).toContain("title: 航海家");
+		expect(text).not.toMatch(/scopes|secret|native|隐藏|副本外/);
+		expect(
+			resolveMvuMessageVariableMacros(
+				"{{get_message_variable::stat_data.nested.$secret}}/{{format_message_variable::__scopes.global}}",
+				data,
+			),
+		).toBe("/");
+		expect(
+			resolveMvuMessageVariableMacros(
+				"{{get_message_variable::stat_data.nested}}",
+				data,
+			),
+		).toBe('{"title":"航海家"}');
+		expect(data.stat_data.nested.$secret).toBe(1);
+	});
+
 	it("MVU v1 写入严格经由 commitGuardedLedgerWrites 校验并尊重玩家锁，不修改楼层原文", () => {
 		const store = StoryStore.open(":memory:");
 		const story = store.createStory({ id: "s-mvu-v1", title: "MVU v1 测试" });

@@ -336,3 +336,81 @@ export const SAMPLING_FIELDS: readonly {
 	{ key: "maxTokens", label: "最大输出 Token", step: "64" },
 	{ key: "thinkingBudgetTokens", label: "思考预算 Token", step: "128" },
 ];
+
+// TauriTavern 的 presets.json 同时含有其他连接配置。只在浏览器内提取写作字段。
+export function activeWritingPreset(
+	settings: unknown,
+): Record<string, unknown> {
+	if (
+		!isObject(settings) ||
+		!Array.isArray(settings.prompts) ||
+		!settings.prompts.length
+	) {
+		throw new Error(
+			"当前设置缺少写作提示，请选择预设文件或含提示的 presets.json",
+		);
+	}
+	const preset: Record<string, unknown> = {
+		name:
+			(typeof settings.preset_settings_openai === "string"
+				? settings.preset_settings_openai.trim()
+				: "") || "当前写作预设",
+	};
+	for (const key of [
+		"prompts",
+		"prompt_order",
+		"assistant_prefill",
+		"assistant_impersonation",
+		"continue_nudge_prompt",
+		"continue_postfix",
+		"continue_prefill",
+		"openai_max_tokens",
+		"openai_max_context",
+		"seed",
+		"n",
+		"stream_openai",
+		"reasoning_effort",
+		"max_context_unlocked",
+		"names_behavior",
+		"wi_format",
+		"new_chat_prompt",
+		"new_example_chat_prompt",
+		"new_group_chat_prompt",
+		"group_nudge_prompt",
+		"impersonation_prompt",
+		"scenario_format",
+		"personality_format",
+		"squash_system_messages",
+		"prompt_post_processing",
+		"thinking_budget_tokens",
+	]) {
+		if (Object.hasOwn(settings, key)) preset[key] = settings[key];
+	}
+	for (const [key, source] of Object.entries({
+		temperature: "temp_openai",
+		frequency_penalty: "freq_pen_openai",
+		presence_penalty: "pres_pen_openai",
+		repetition_penalty: "repetition_penalty_openai",
+		top_p: "top_p_openai",
+		top_k: "top_k_openai",
+		top_a: "top_a_openai",
+		min_p: "min_p_openai",
+	})) {
+		const value = settings[source] ?? settings[key];
+		if (typeof value === "number") preset[key] = value;
+	}
+	if (isObject(settings.extensions)) {
+		const extra: Record<string, unknown> = {};
+		for (const key of [
+			"SPreset",
+			"baibaiToolkit",
+			"regex_scripts",
+			"tavern_helper",
+		]) {
+			if (Object.hasOwn(settings.extensions, key))
+				extra[key] = settings.extensions[key];
+		}
+		preset.extensions = extra;
+	}
+	return preset;
+}

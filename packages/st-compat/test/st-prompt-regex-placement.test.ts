@@ -158,6 +158,44 @@ describe("ST prompt 正则角色穷尽映射与卡正则语义", () => {
 		).toEqual(attachments);
 	});
 
+	it("RegexBinding.regexes 补录独有绑定，已由预设加载的同 ID 规则只执行一次", () => {
+		const first = makeRegexScript({
+			id: "a",
+			findRegex: "/X/g",
+			replaceString: "XY",
+		});
+		const extra = makeRegexScript({
+			id: "b",
+			findRegex: "/Y/g",
+			replaceString: "Z",
+		});
+		const preset = parsePresetJson(
+			JSON.stringify({
+				extensions: {
+					regex_scripts: [first],
+					SPreset: { RegexBinding: { regexes: [first, extra] } },
+				},
+			}),
+		);
+		const spreset = parseSPresetConfig(preset);
+		const result = applyPromptOrderAndSPreset({
+			baseIR: createCompiledTurnIR({
+				historyBlocks: [{ nodeId: "n", role: "user", content: "X" }],
+				coldPrefix: [],
+				hotSuffix: [],
+			}),
+			preset,
+			spreset,
+			substitute: (text) => text,
+		});
+		expect(result.messages.map((m) => m.content)).toEqual(["XZ"]);
+		expect(
+			[...preset.regexScripts, ...spreset.regexBindings].map(
+				(script) => script.id,
+			),
+		).toEqual(["a", "b"]);
+	});
+
 	it("applyPromptOrderAndSPreset 与 applySPresetOutputPreprocessing 对 system 槽位免疫且保留附件", () => {
 		const attachments = [
 			{

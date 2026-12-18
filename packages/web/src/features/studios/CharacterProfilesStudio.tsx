@@ -6,6 +6,7 @@ import { useCallback, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { NEXT_TESTIDS } from "../../lib/testids";
 import { StudioDeleteConfirm } from "./StudioDeleteConfirm";
+import { StudioFileButton } from "./StudioFileButton";
 import { parseImportedCharacterProfiles } from "./studio-import-parsers";
 import {
 	STUDIO_RESOURCE_KEYS,
@@ -301,21 +302,11 @@ export function CharacterProfilesStudio() {
 					<button type="button" className="studio-btn" onClick={handleExport}>
 						导出 JSON
 					</button>
-					<label className="studio-btn">
-						导入 JSON
-						<input
-							type="file"
-							accept="application/json,.json"
-							hidden
-							disabled={busy}
-							data-testid={NEXT_TESTIDS.studioProfilesImportInput}
-							onChange={(e) => {
-								const file = e.target.files?.[0] ?? null;
-								e.target.value = "";
-								void handleImport(file);
-							}}
-						/>
-					</label>
+					<StudioFileButton
+						testId={NEXT_TESTIDS.studioProfilesImportInput}
+						disabled={busy}
+						onFile={handleImport}
+					/>
 				</div>
 				<div className="studio-list">
 					{filtered.length === 0 ? (
@@ -374,17 +365,11 @@ export function CharacterProfilesStudio() {
 							alt={draft.name || "角色头像"}
 						/>
 					) : null}
-					<label className="studio-btn">
-						上传头像
-						<input
-							type="file"
-							accept="image/png,image/jpeg,image/webp,image/gif"
-							hidden
-							onChange={(e) =>
-								void handleAvatarUpload(e.target.files?.[0] ?? null)
-							}
-						/>
-					</label>
+					<StudioFileButton
+						avatar
+						disabled={busy}
+						onFile={handleAvatarUpload}
+					/>
 					<label className="studio-check">
 						<input
 							type="checkbox"

@@ -207,6 +207,32 @@ describe("StoryRuntimeManager 计算输出上限", () => {
 			),
 		).toBe(1_500);
 	});
+
+	it("玩家或预设明确填写 4096 后，思考档位不能把它当成默认值放大", async () => {
+		expect(
+			await maxTokensFor(configWith([model("main", "writer", 32768)]), 4096),
+		).toBe(4096);
+	});
+
+	it("跟随模型上限会随写作模型变化，修改温度保持选择，套用新数值后解除跟随", async () => {
+		const store = tempStore();
+		const manager = new StoryRuntimeManager({
+			store,
+			loadConfig: async () =>
+				configWith([
+					model("main", "writer", 32768),
+					model("long", "longer", 65536),
+				]),
+			createClient: () => unusedClient,
+		});
+		store.updateStorySettings("s1", { maxTokens: 300 });
+		store.updateStorySettings("s1", { followModelOutputLimit: true });
+		expect((await manager.get("s1")).maxTokens).toBe(32768);
+		store.updateStorySettings("s1", { temperature: 0.7, model: "long" });
+		expect((await manager.get("s1")).maxTokens).toBe(65536);
+		store.updateStorySettings("s1", { maxTokens: 4096 });
+		expect((await manager.get("s1")).maxTokens).toBe(4096);
+	});
 });
 
 describe("后台岗位的保底（refactor/03）", () => {

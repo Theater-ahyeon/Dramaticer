@@ -5,7 +5,14 @@ import {
 	type StorySandboxHostBootstrapView,
 	type StorySandboxView,
 } from "@dramaticer/protocol";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+	act,
+	cleanup,
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+} from "@testing-library/react";
 import { useEffect } from "react";
 import {
 	MemoryRouter,
@@ -373,5 +380,79 @@ describe("离开故事界面时常驻宿主活跃状态", () => {
 			await Promise.resolve();
 		});
 		expect(streamTurn).toHaveBeenCalledTimes(1);
+	});
+
+	it("切档期间不能把上个故事的温度和输出策略存入新故事", async () => {
+		const first = bootstrapFor("s-repro");
+		const second = bootstrapFor("s-other");
+		let release: () => void = () => {
+			throw new Error("尚未请求新故事");
+		};
+		const pending = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		vi.mocked(api.getStoryBootstrap).mockImplementation(async (storyId) => {
+			if (storyId === "s-repro")
+				return {
+					...first,
+					settings: {
+						...first.settings,
+						temperature: 0.11,
+						followModelOutputLimit: true,
+					},
+				};
+			await pending;
+			return second;
+		});
+		vi.spyOn(api, "listPersonas").mockResolvedValue({ personas: [] });
+		const update = vi
+			.spyOn(api, "updateSettings")
+			.mockResolvedValue(second.settings);
+		const trigger = () =>
+			screen.getByTestId<HTMLButtonElement>(NEXT_TESTIDS.topbarCapsuleBtn);
+		render(renderRoutes());
+		await screen.findByText(first.story.title);
+		fireEvent.click(trigger());
+		expect(
+			screen.getByTestId<HTMLInputElement>(NEXT_TESTIDS.capsuleTempInput).value,
+		).toBe("0.11");
+		expect(
+			screen.getByLabelText<HTMLInputElement>("跟随模型上限").checked,
+		).toBe(true);
+		await act(async () => {
+			await navigateRef?.("/stories/s-other/play");
+		});
+		await waitFor(() =>
+			expect(api.getStoryBootstrap).toHaveBeenCalledWith(
+				"s-other",
+				expect.anything(),
+			),
+		);
+		fireEvent.click(trigger());
+		const save = screen.queryByTestId(NEXT_TESTIDS.capsuleSamplingSaveBtn);
+		if (save) fireEvent.click(save);
+		expect(update).not.toHaveBeenCalled();
+		expect(trigger().disabled).toBe(true);
+		expect(screen.queryByText(first.story.title)).toBeNull();
+		await act(async () => {
+			release();
+			await pending;
+		});
+		await screen.findByText(second.story.title);
+		expect(trigger().disabled).toBe(false);
+		fireEvent.click(trigger());
+		expect(
+			screen.getByTestId<HTMLInputElement>(NEXT_TESTIDS.capsuleTempInput).value,
+		).toBe("0.8");
+		expect(
+			screen.getByLabelText<HTMLInputElement>("跟随模型上限").checked,
+		).toBe(false);
+		fireEvent.click(screen.getByTestId(NEXT_TESTIDS.capsuleSamplingSaveBtn));
+		await waitFor(() =>
+			expect(update).toHaveBeenCalledWith("s-other", {
+				temperature: 0.8,
+				maxTokens: 2048,
+			}),
+		);
 	});
 });

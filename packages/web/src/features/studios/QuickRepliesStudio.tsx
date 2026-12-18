@@ -8,6 +8,7 @@ import { useCallback, useMemo, useState } from "react";
 import { NEXT_TESTIDS } from "../../lib/testids";
 import { StoryBindBar } from "./StoryBindBar";
 import { StudioDeleteConfirm } from "./StudioDeleteConfirm";
+import { StudioFileButton } from "./StudioFileButton";
 import { parseImportedQuickReplySets } from "./studio-import-parsers";
 import {
 	STUDIO_RESOURCE_KEYS,
@@ -239,21 +240,11 @@ export function QuickRepliesStudio() {
 					<button type="button" className="studio-btn" onClick={handleExport}>
 						导出 JSON
 					</button>
-					<label className="studio-btn">
-						导入 JSON
-						<input
-							type="file"
-							accept="application/json,.json"
-							hidden
-							disabled={busy}
-							data-testid={NEXT_TESTIDS.studioQuickRepliesImportInput}
-							onChange={(e) => {
-								const file = e.target.files?.[0] ?? null;
-								e.target.value = "";
-								void handleImport(file);
-							}}
-						/>
-					</label>
+					<StudioFileButton
+						testId={NEXT_TESTIDS.studioQuickRepliesImportInput}
+						disabled={busy}
+						onFile={handleImport}
+					/>
 				</div>
 				<div className="studio-list">
 					{visibleSets.length === 0 ? (

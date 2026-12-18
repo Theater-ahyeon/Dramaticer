@@ -11,6 +11,7 @@ import {
 	type StMacroVariables,
 	createStMacroEngine,
 } from "../st-content/macros.js";
+import { resolveMvuMessageVariableMacros } from "../st-mvu/legacy-v1.js";
 import { resolveStoryUserName } from "./persona-name.js";
 import {
 	type StArchivedCardRecord,
@@ -231,7 +232,7 @@ export function createStStoryMacroRuntime(
 ): StStoryMacroRuntime {
 	const state = readStStoryMacroState(store, storyId, nodeId);
 	const settings = store.getStorySettings(storyId);
-	const engine = createStMacroEngine({
+	const base = createStMacroEngine({
 		char: settings.cardName ?? "角色",
 		user: resolveStoryUserName(store, storyId, "玩家"),
 		card: state.card,
@@ -242,6 +243,24 @@ export function createStStoryMacroRuntime(
 		maxMacroRecursionDepth: 8,
 		maxMacroExpansions: 200,
 	});
+	const readVariables = () => {
+		if (nodeId === null) return {};
+		const snapshot = store.getStateSnapshot(nodeId).state;
+		return isJsonObject(snapshot) && isJsonObject(snapshot.mvu)
+			? snapshot.mvu
+			: {};
+	};
+	// 变量值在普通宏执行完后插入，避免把台账里的字面量当作写入指令反复执行。
+	const engine: StMacroEngine = {
+		...base,
+		substitute(text, options) {
+			const expanded = base.substitute(text, options);
+			if (!expanded.includes("{{")) return expanded;
+			return resolveMvuMessageVariableMacros(expanded, readVariables, {
+				postProcess: options?.postProcess,
+			});
+		},
+	};
 	return {
 		engine,
 		state,

@@ -223,6 +223,31 @@ test.describe("Card-UI v2 安全、CSP 三分组、SSRF、外置资产与 CAS �
 			"data-dom-ready",
 			"yes",
 		);
+		const more = hostPortal.getByRole("button", { name: "更多原卡面板操作" });
+		const close = hostPortal.getByRole("button", { name: "收起", exact: true });
+		const beforeMenu = await close.boundingBox();
+		await more.click();
+		const menu = hostPortal.getByRole("menu", { name: "原卡面板选项" });
+		await expect(menu).toBeVisible();
+		await page.keyboard.press("Escape");
+		await expect(menu).toBeHidden();
+		await expect(hostPortal).toHaveClass(/open/);
+		await expect(more).toBeFocused();
+		await more.press("Enter");
+		await expect(menu).toBeVisible();
+		expect(await close.boundingBox()).toEqual(beforeMenu);
+		await page.keyboard.press("Escape");
+		if (isMobile) {
+			for (const button of await hostPortal
+				.locator("header")
+				.getByRole("button")
+				.all()) {
+				const box = await button.boundingBox();
+				expect(
+					Math.min(box?.height ?? 0, box?.width ?? 0),
+				).toBeGreaterThanOrEqual(44);
+			}
+		}
 		if (!isMobile) {
 			await hostPortal
 				.getByRole("button", { name: "分屏", exact: true })

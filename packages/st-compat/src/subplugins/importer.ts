@@ -95,6 +95,7 @@ import {
 import {
 	type StPresetCompatReport,
 	buildPresetCompatReport,
+	getPresetRegexScripts,
 	parseSPresetConfig,
 } from "../st-content/spreset.js";
 import { detectXiaobaixTasks } from "../st-content/xiaobaix.js";
@@ -662,13 +663,14 @@ export function createStPresetContentCodec(): PresetContentCodec<StoryStore> {
 				);
 			}
 			const existingCardUi = readStCardUiConfig(store, storyId);
+			const regexScripts = getPresetRegexScripts(preset, spreset);
 			if (
 				existingCardUi !== null &&
 				existingCardUi.regexes.length > 0 &&
-				preset.regexScripts.length > 0
+				regexScripts.length > 0
 			) {
 				conflicts.push(
-					`检测到角色卡已含 ${existingCardUi.regexes.length} 条显示正则，导入的 ${preset.regexScripts.length} 条预设正则已按 ID 去重合并`,
+					`检测到角色卡已含 ${existingCardUi.regexes.length} 条显示正则，导入的 ${regexScripts.length} 条预设正则已按 ID 去重合并`,
 				);
 			}
 			for (const issue of samplingIssues) {
@@ -723,7 +725,7 @@ export function createStPresetContentCodec(): PresetContentCodec<StoryStore> {
 			const stPreset = importStPresetRegexes(
 				store,
 				storyId,
-				preset.regexScripts,
+				regexScripts,
 				cardName ?? "预设",
 			);
 			recordStorySandboxDetectedDomains(store, storyId, stPreset.domains);
@@ -873,11 +875,7 @@ function collectStoryRegexRules(
 	if (isJsonObject(rawPreset)) {
 		try {
 			const preset = parsePresetJson(JSON.stringify(rawPreset));
-			for (const script of preset.regexScripts) {
-				pushScript(script, "preset");
-			}
-			const spreset = parseSPresetConfig(preset);
-			for (const script of spreset.regexBindings) {
+			for (const script of getPresetRegexScripts(preset)) {
 				pushScript(script, "preset");
 			}
 		} catch {

@@ -2,13 +2,13 @@ import type {
 	ChannelsView,
 	PersonaDto,
 	StorySettings,
-	WritingPresetDto,
 } from "@dramaticer/protocol";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import { useOverlay } from "../lib/overlay-stack";
 import { useToast } from "../lib/toast";
 import { NEXT_TESTIDS } from "./testids";
+import { useStoryPreset } from "./useStoryPreset";
 
 export { NextTopbarCacheSlot } from "./NextTopbarCacheSlot";
 
@@ -46,12 +46,16 @@ export const NextTopbarCapsule = memo(function NextTopbarCapsule({
 	const toast = useToast();
 	const [internalOpen, setInternalOpen] = useState(false);
 	const isControlled = controlledOpen !== undefined;
-	const open = isControlled ? controlledOpen : internalOpen;
+	const ready = settings?.storyId === storyId;
+	const open = ready && (isControlled ? controlledOpen : internalOpen);
 	const [busy, setBusy] = useState(false);
 	const [channels, setChannels] = useState<ChannelsView | null>(null);
-	const [presets, setPresets] = useState<readonly WritingPresetDto[]>([]);
+	const preset = useStoryPreset(
+		storyId,
+		settings,
+		active && renderPopover && open,
+	);
 	const [personas, setPersonas] = useState<readonly PersonaDto[]>([]);
-	const [selectedPresetId, setSelectedPresetId] = useState("");
 	const [tempInput, setTempInput] = useState(() =>
 		formatTemp(settings?.temperature),
 	);
@@ -60,8 +64,9 @@ export const NextTopbarCapsule = memo(function NextTopbarCapsule({
 		if (active && open && renderPopover && focusLimit)
 			limitInput.current?.focus();
 	}, [active, open, renderPopover, focusLimit]);
-	const [maxTokensInput, setMaxTokensInput] = useState(() =>
-		String(settings?.maxTokens ?? 4096),
+	const [limitDraft, setLimitDraft] = useState<string | null>(null);
+	const [follow, setFollow] = useState(
+		settings?.followModelOutputLimit === true,
 	);
 
 	const setOpenState = useCallback(
@@ -82,34 +87,32 @@ export const NextTopbarCapsule = memo(function NextTopbarCapsule({
 	});
 
 	useEffect(() => {
-		setTempInput(formatTemp(settings?.temperature));
-		setMaxTokensInput(String(settings?.maxTokens ?? 4096));
-	}, [settings?.temperature, settings?.maxTokens]);
+		if (!open || settings?.storyId !== storyId) return;
+		setTempInput(formatTemp(settings.temperature));
+		setLimitDraft(
+			settings.adaptiveOutputLimit ? null : String(settings.maxTokens),
+		);
+		setFollow(settings.followModelOutputLimit === true);
+	}, [
+		open,
+		storyId,
+		settings?.storyId,
+		settings?.temperature,
+		settings?.maxTokens,
+		settings?.followModelOutputLimit,
+		settings?.adaptiveOutputLimit,
+	]);
 
 	useEffect(() => {
 		if (!active || !renderPopover || !open) return;
 		let cancelled = false;
-		void Promise.allSettled([
-			api.getChannels(),
-			api.listPresets(),
-			api.listPersonas(),
-		]).then(([chRes, preRes, perRes]) => {
-			if (cancelled) return;
-			if (chRes.status === "fulfilled") setChannels(chRes.value);
-			if (preRes.status === "fulfilled") {
-				setPresets(preRes.value.presets);
-				setSelectedPresetId((prev) => {
-					if (prev && preRes.value.presets.some((p) => p.id === prev)) {
-						return prev;
-					}
-					const def =
-						preRes.value.presets.find((p) => p.isDefault) ??
-						preRes.value.presets[0];
-					return def?.id ?? "";
-				});
-			}
-			if (perRes.status === "fulfilled") setPersonas(perRes.value.personas);
-		});
+		void Promise.allSettled([api.getChannels(), api.listPersonas()]).then(
+			([chRes, perRes]) => {
+				if (cancelled) return;
+				if (chRes.status === "fulfilled") setChannels(chRes.value);
+				if (perRes.status === "fulfilled") setPersonas(perRes.value.personas);
+			},
+		);
 		return () => {
 			cancelled = true;
 		};
@@ -127,13 +130,20 @@ export const NextTopbarCapsule = memo(function NextTopbarCapsule({
 	);
 
 	const activeModelAlias = settings?.model ?? channels?.roles.writer ?? null;
-	const activeModelInfo = useMemo(
-		() =>
-			enabledModels.find((m) => m.alias === activeModelAlias) ??
-			enabledModels[0] ??
-			null,
-		[enabledModels, activeModelAlias],
+	const activeModelInfo = enabledModels.find(
+		(m) => m.alias === activeModelAlias,
 	);
+	const outputCap = activeModelInfo?.maxTokens;
+	const adaptive = settings?.adaptiveOutputLimit;
+	const maxTokensInput = follow
+		? String(outputCap ?? "")
+		: (limitDraft ??
+			String(
+				adaptive
+					? Math.min(adaptive, outputCap ?? adaptive)
+					: (settings?.maxTokens ?? 4096),
+			));
+	const requested = Number(maxTokensInput);
 
 	const modelSummary = settings?.model ?? channels?.roles.writer ?? "默认模型";
 	const personaSummary = matchedPersona
@@ -166,11 +176,16 @@ export const NextTopbarCapsule = memo(function NextTopbarCapsule({
 		if (!storyId) return;
 		const temperature = Number(tempInput);
 		const maxTokens = Number(maxTokensInput);
-		if (!Number.isFinite(temperature) || temperature < 0 || temperature > 2) {
+		if (
+			!tempInput.trim() ||
+			!Number.isFinite(temperature) ||
+			temperature < 0 ||
+			temperature > 2
+		) {
 			toast("温度须在 0 到 2 之间");
 			return;
 		}
-		if (!Number.isInteger(maxTokens) || maxTokens < 1) {
+		if (!follow && (!Number.isSafeInteger(maxTokens) || maxTokens < 1)) {
 			toast("最大输出须为正整数");
 			return;
 		}
@@ -178,7 +193,11 @@ export const NextTopbarCapsule = memo(function NextTopbarCapsule({
 		try {
 			const updated = await api.updateSettings(storyId, {
 				temperature,
-				maxTokens,
+				...(follow
+					? { followModelOutputLimit: true }
+					: limitDraft !== null || settings?.followModelOutputLimit
+						? { maxTokens }
+						: {}),
 			});
 			onSettingsUpdated?.(updated);
 			toast("已保存本故事采样参数");
@@ -190,18 +209,12 @@ export const NextTopbarCapsule = memo(function NextTopbarCapsule({
 	};
 
 	const handleApplyPreset = async () => {
-		if (!storyId || !selectedPresetId) return;
+		if (!storyId || !preset.selectedPresetId) return;
 		setBusy(true);
 		try {
-			const detail = await api.getPreset(selectedPresetId);
-			await api.applyStoryPreset(storyId, {
-				preset: detail.rawJson,
-				name: detail.name,
-				presetLibraryId: selectedPresetId,
-			});
-			const refreshed = await api.getSettings(storyId);
-			onSettingsUpdated?.(refreshed);
-			toast(`已套用写作预设「${detail.name}」`);
+			const applied = await preset.apply();
+			onSettingsUpdated?.(applied.settings);
+			toast(`已套用写作预设「${applied.name}」`);
 		} catch (err) {
 			toast(err instanceof Error ? err.message : "套用写作预设失败");
 		} finally {
@@ -237,11 +250,16 @@ export const NextTopbarCapsule = memo(function NextTopbarCapsule({
 					className={open ? "next-btn next-btn-primary" : "next-btn"}
 					aria-haspopup="dialog"
 					aria-expanded={open}
-					title={[
-						modelSummary,
-						`温度 ${formatTemp(settings?.temperature)}`,
-						personaSummary,
-					].join(" · ")}
+					disabled={!ready}
+					title={
+						!ready
+							? "故事设置尚未就绪"
+							: [
+									modelSummary,
+									`温度 ${formatTemp(settings?.temperature)}`,
+									personaSummary,
+								].join(" · ")
+					}
 					data-testid={NEXT_TESTIDS.topbarCapsuleBtn}
 					onClick={() => {
 						if (!open) onBeforeOpen?.();
@@ -331,16 +349,41 @@ export const NextTopbarCapsule = memo(function NextTopbarCapsule({
 									type="number"
 									ref={limitInput}
 									min={1}
-									max={32768}
 									step={1}
 									className="next-input"
 									disabled={busy}
 									value={maxTokensInput}
 									data-testid={NEXT_TESTIDS.capsuleMaxTokensInput}
-									onChange={(e) => setMaxTokensInput(e.target.value)}
+									onChange={(e) => {
+										setFollow(false);
+										setLimitDraft(e.target.value);
+									}}
 								/>
 							</label>
 						</div>
+						<label className="next-row">
+							<input
+								type="checkbox"
+								checked={follow}
+								disabled={busy}
+								onChange={(e) => setFollow(e.target.checked)}
+							/>
+							跟随模型上限
+						</label>
+						{outputCap && Number.isSafeInteger(requested) && requested > 0 ? (
+							<div className="next-row next-muted">
+								<span>
+									本轮最多请求 {Math.min(requested, outputCap)} token。
+									{requested > outputCap
+										? "已受模型上限约束，可在设置中调整写作主模型输出上限。"
+										: follow
+											? "切换模型时自动调整，手动填写可取消跟随。"
+											: adaptive && limitDraft === null
+												? "当前按思考档位自动设置。"
+												: `模型上限为 ${outputCap}。`}
+								</span>
+							</div>
+						) : null}
 						<button
 							type="button"
 							className="next-btn"
@@ -353,30 +396,23 @@ export const NextTopbarCapsule = memo(function NextTopbarCapsule({
 
 						<div className="next-stack">
 							<span className="next-muted">写作预设</span>
+							{preset.retryButton}
 							<div className="next-row">
 								<select
 									className="next-select"
-									style={{ flex: 1 }}
-									disabled={busy || presets.length === 0}
-									value={selectedPresetId}
+									style={{ flex: 1, minWidth: 0 }}
+									aria-label="写作预设"
+									disabled={busy || !preset.available}
+									value={preset.selectedPresetId}
 									data-testid={NEXT_TESTIDS.capsulePresetSelect}
-									onChange={(e) => setSelectedPresetId(e.target.value)}
+									onChange={(e) => preset.select(e.target.value)}
 								>
-									{presets.length === 0 ? (
-										<option value="">暂无预设</option>
-									) : (
-										presets.map((p) => (
-											<option key={p.id} value={p.id}>
-												{p.isDefault ? "★ " : ""}
-												{p.name}
-											</option>
-										))
-									)}
+									{preset.options}
 								</select>
 								<button
 									type="button"
 									className="next-btn next-btn-primary"
-									disabled={busy || !selectedPresetId}
+									disabled={busy || !preset.selectedPresetId}
 									data-testid={NEXT_TESTIDS.capsulePresetApplyBtn}
 									onClick={() => void handleApplyPreset()}
 								>

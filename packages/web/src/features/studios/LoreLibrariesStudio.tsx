@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { NEXT_TESTIDS } from "../../lib/testids";
 import { StoryBindBar } from "./StoryBindBar";
 import { StudioDeleteConfirm } from "./StudioDeleteConfirm";
+import { StudioFileButton } from "./StudioFileButton";
 import {
 	createDefaultLoreEntry,
 	parseImportedLoreLibraries,
@@ -249,21 +250,11 @@ export function LoreLibrariesStudio() {
 			<section className="studio-card" aria-label="设定库列表">
 				<div className="studio-bar">
 					<strong className="studio-bar-grow">全局设定库</strong>
-					<label className="studio-btn">
-						导入 JSON
-						<input
-							type="file"
-							accept="application/json,.json"
-							hidden
-							disabled={busy}
-							data-testid={NEXT_TESTIDS.studioLoreImportInput}
-							onChange={(e) => {
-								const file = e.target.files?.[0] ?? null;
-								e.target.value = "";
-								void handleImport(file);
-							}}
-						/>
-					</label>
+					<StudioFileButton
+						testId={NEXT_TESTIDS.studioLoreImportInput}
+						disabled={busy}
+						onFile={handleImport}
+					/>
 					<button
 						type="button"
 						className="studio-btn studio-btn-primary"

@@ -38,6 +38,7 @@ export interface StVendorBuffers {
 	readonly faCss?: Buffer;
 	readonly zodJs?: Buffer;
 	readonly yamlJs?: Buffer;
+	readonly modules?: readonly { specifiers: readonly string[]; data: Buffer }[];
 }
 
 export interface SandboxAssetsContext {
@@ -123,6 +124,7 @@ export async function ensureVendorSandboxAssets(
 		faCss,
 		zodJs,
 		yamlJs,
+		modules,
 	] = await Promise.all([
 		ensureSandboxAsset(mediaDir, bootNonce, buffers.jqueryJs, "js"),
 		ensureSandboxAsset(mediaDir, bootNonce, buffers.lodashJs, "js"),
@@ -137,6 +139,17 @@ export async function ensureVendorSandboxAssets(
 		optional(buffers.faCss, "css"),
 		optional(buffers.zodJs, "js"),
 		optional(buffers.yamlJs, "js"),
+		Promise.all(
+			(buffers.modules ?? []).map(async ({ specifiers, data }) => {
+				const { urlPath } = await ensureSandboxAsset(
+					mediaDir,
+					bootNonce,
+					data,
+					"mjs",
+				);
+				return specifiers.map((specifier) => [specifier, urlPath] as const);
+			}),
+		),
 	]);
 	return {
 		jqueryJs: jquery.urlPath,
@@ -152,6 +165,9 @@ export async function ensureVendorSandboxAssets(
 		...(faCss === null ? {} : { faCss: faCss.urlPath }),
 		...(zodJs === null ? {} : { zodJs: zodJs.urlPath }),
 		...(yamlJs === null ? {} : { yamlJs: yamlJs.urlPath }),
+		...(modules.length
+			? { moduleImports: Object.fromEntries(modules.flat()) }
+			: {}),
 	};
 }
 

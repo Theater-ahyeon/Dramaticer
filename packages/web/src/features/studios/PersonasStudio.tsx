@@ -2,6 +2,7 @@ import type { CreatePersonaRequest, PersonaDto } from "@dramaticer/protocol";
 import { useCallback, useState } from "react";
 import { NEXT_TESTIDS } from "../../lib/testids";
 import { StudioDeleteConfirm } from "./StudioDeleteConfirm";
+import { StudioFileButton } from "./StudioFileButton";
 import { parseImportedPersonas } from "./studio-import-parsers";
 import {
 	STUDIO_RESOURCE_KEYS,
@@ -181,21 +182,11 @@ export function PersonasStudio() {
 			<section className="studio-card" aria-label="主角人设列表">
 				<div className="studio-bar">
 					<strong className="studio-bar-grow">主角人设</strong>
-					<label className="studio-btn">
-						导入 JSON
-						<input
-							type="file"
-							accept="application/json,.json"
-							hidden
-							disabled={busy}
-							data-testid={NEXT_TESTIDS.studioPersonasImportInput}
-							onChange={(e) => {
-								const file = e.target.files?.[0] ?? null;
-								e.target.value = "";
-								void handleImport(file);
-							}}
-						/>
-					</label>
+					<StudioFileButton
+						testId={NEXT_TESTIDS.studioPersonasImportInput}
+						disabled={busy}
+						onFile={handleImport}
+					/>
 					<button
 						type="button"
 						className="studio-btn studio-btn-primary"
@@ -285,18 +276,12 @@ export function PersonasStudio() {
 							</button>
 						</>
 					) : null}
-					<label className="studio-btn">
-						上传头像
-						<input
-							type="file"
-							accept="image/png,image/jpeg,image/webp,image/gif"
-							hidden
-							data-testid="persona-avatar-input"
-							onChange={(e) =>
-								void handleAvatarUpload(e.target.files?.[0] ?? null)
-							}
-						/>
-					</label>
+					<StudioFileButton
+						testId="persona-avatar-input"
+						avatar
+						disabled={busy}
+						onFile={handleAvatarUpload}
+					/>
 					<span className="studio-bar-grow" />
 					{draft.id ? (
 						<>

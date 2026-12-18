@@ -206,10 +206,11 @@ test("渠道面板修改保存后刷新仍在，且不显示密钥值", async ({
 			page.getByRole("heading", { name: "渠道与模型岗位" }),
 		).toBeVisible();
 
-		// 卡片只改频率与截断续写；模型渠道路由与岗位必须原样保留。
+		// 修改主模型上限、频率与截断续写，后台岗位的上限与路由需原样保留。
 		const before = (await (await page.request.get("/api/channels")).json()) as {
 			readonly models: readonly {
 				readonly alias: string;
+				readonly maxTokens: number;
 				readonly channels: readonly string[];
 			}[];
 			readonly roles: Readonly<Record<string, string | null>>;
@@ -220,6 +221,7 @@ test("渠道面板修改保存后刷新仍在，且不显示密钥值", async ({
 			`${NEXT_TESTIDS.channelCardPrefix}writer`,
 		);
 		await writerChannel.getByLabel("每分钟请求数").fill("12");
+		await page.getByLabel("写作主模型输出上限（token）").fill("65535");
 		await writerChannel.getByLabel("截断自动续写").check();
 		await page.getByRole("button", { name: "保存渠道配置" }).click();
 		await expect(page.getByTestId(NEXT_TESTIDS.channelsSaved)).toHaveText(
@@ -232,9 +234,13 @@ test("渠道面板修改保存后刷新仍在，且不显示密钥值", async ({
 		// 卡片面板不拥有写手模型的回落列表（它按已启用渠道重算），但后台岗位模型
 		// 的渠道偏好界面不暴露，必须原样保留，否则开局候选生成会打到写手端点。
 		const writerAlias = before.configuredRoles.writer ?? "writer-model";
+		expect(
+			after.models.find((item) => item.alias === writerAlias)?.maxTokens,
+		).toBe(65535);
 		for (const model of before.models) {
 			if (model.alias === writerAlias) continue;
 			const same = after.models.find((item) => item.alias === model.alias);
+			expect(same?.maxTokens).toBe(model.maxTokens);
 			expect({ alias: model.alias, channels: same?.channels }).toEqual({
 				alias: model.alias,
 				channels: model.channels,
@@ -254,6 +260,9 @@ test("渠道面板修改保存后刷新仍在，且不显示密钥值", async ({
 			`${NEXT_TESTIDS.channelCardPrefix}writer`,
 		);
 		await expect(reloadedWriter.getByLabel("每分钟请求数")).toHaveValue("12");
+		await expect(page.getByLabel("写作主模型输出上限（token）")).toHaveValue(
+			"65535",
+		);
 		await expect(reloadedWriter.getByLabel("截断自动续写")).toBeChecked();
 		await expect(page.locator("body")).not.toContainText("e2e-key");
 		await expectNoHorizontalOverflow(page);

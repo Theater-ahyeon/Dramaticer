@@ -59,7 +59,10 @@ export function useStudioResource<T>(
 	useEffect(() => {
 		const unregister = store.registerFetcher(key, fetcher);
 		const current = store.getEntry<T>(key);
-		if (current.status === "idle" || current.stale) {
+		// 书架会在资产库卸载期间新建、归档或删除故事，重新进入时必须校验可绑定的目标。
+		if (key === STUDIO_RESOURCE_KEYS.stories && !current.fetching) {
+			store.invalidate(key);
+		} else if (current.status === "idle" || current.stale) {
 			void store.fetch(key, fetcher).catch(() => {});
 		}
 		return unregister;

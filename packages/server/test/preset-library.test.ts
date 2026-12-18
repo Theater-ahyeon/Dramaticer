@@ -334,6 +334,18 @@ describe("全局预设库 API 与新建故事随卡/自动套用预设", () => {
 		const autoCard = (await autoCardRes.json()) as ImportStoryResult;
 		expect(autoCard.settings.temperature).toBe(0.66);
 		expect(autoCard.settings.maxTokens).toBe(1900);
+		expect(autoCard.settings.presetLibraryId).toBe(createdPreset.id);
+		const readSettings = async () =>
+			(
+				await reqJson(
+					origin,
+					"GET",
+					`/api/stories/${autoCard.story.id}/settings`,
+				)
+			).json();
+		expect(await readSettings()).toMatchObject({
+			presetLibraryId: createdPreset.id,
+		});
 		const autoReport = (await (
 			await reqJson(
 				origin,
@@ -384,6 +396,7 @@ describe("全局预设库 API 与新建故事随卡/自动套用预设", () => {
 		const inlineCard = (await inlineCardRes.json()) as ImportStoryResult;
 		expect(inlineCard.settings.temperature).toBe(0.91);
 		expect(inlineCard.settings.maxTokens).toBe(3200);
+		expect(inlineCard.settings.presetLibraryId).toBeNull();
 		const inlineWriting = (await (
 			await reqJson(
 				origin,
@@ -468,5 +481,19 @@ describe("全局预设库 API 与新建故事随卡/自动套用预设", () => {
 		expect(store.listStories({ archived: "all" }).length).toBe(
 			storiesBeforeBad,
 		);
+		await reqJson(origin, "PATCH", `/api/presets/${createdPreset.id}`, {
+			rawJson: samplePresetJson({ maxTokens: 3300 }),
+		});
+		expect(await readSettings()).toMatchObject({
+			presetName: "全局默认文风",
+			presetLibraryId: null,
+			maxTokens: 1900,
+		});
+		await reqJson(origin, "DELETE", `/api/presets/${createdPreset.id}`);
+		expect(await readSettings()).toMatchObject({
+			presetName: "全局默认文风",
+			presetLibraryId: null,
+			maxTokens: 1900,
+		});
 	});
 });

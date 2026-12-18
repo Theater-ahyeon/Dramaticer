@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useInRouterContext } from "react-router-dom";
 import { api } from "../api";
+import { useOverlay } from "../lib/overlay-stack";
 import { workbenchPathForTab } from "../shell/workbench-navigation";
 import type { SandboxDiagnosticItem } from "./sandbox-diagnostics";
 import {
@@ -22,23 +23,35 @@ export function SandboxSettingsLink({
 	storyId,
 	label = "权限设置",
 	onNavigate,
+	menuItem,
 }: {
 	readonly storyId: string;
 	readonly label?: string;
 	readonly onNavigate?: () => void;
+	readonly menuItem?: boolean;
 }) {
 	const inRouter = useInRouterContext();
 	const target = workbenchPathForTab(storyId, "inspector");
 	if (!target) return null;
 	if (inRouter) {
 		return (
-			<Link to={target} className="btn ghost sm" onClick={onNavigate}>
+			<Link
+				to={target}
+				role={menuItem ? "menuitem" : undefined}
+				className="next-btn next-btn-ghost"
+				onClick={onNavigate}
+			>
 				{label}
 			</Link>
 		);
 	}
 	return (
-		<a href={target} className="btn ghost sm" onClick={onNavigate}>
+		<a
+			href={target}
+			role={menuItem ? "menuitem" : undefined}
+			className="next-btn next-btn-ghost"
+			onClick={onNavigate}
+		>
 			{label}
 		</a>
 	);
@@ -65,6 +78,27 @@ export function StorySandboxBar({
 }) {
 	const [menuOpen, setMenuOpen] = useState(false);
 	const [confirmDisable, setConfirmDisable] = useState(false);
+	const more = useRef<HTMLButtonElement>(null);
+	const menu = useRef<HTMLDivElement>(null);
+	const dismissMenu = () => {
+		setMenuOpen(false);
+		setConfirmDisable(false);
+		more.current?.focus({ preventScroll: true });
+	};
+	useOverlay({
+		id: "story-sandbox-menu",
+		kind: "menu",
+		open: menuOpen,
+		onClose: dismissMenu,
+	});
+	useEffect(() => {
+		if (menuOpen)
+			menu.current
+				?.querySelector<HTMLElement>(
+					confirmDisable ? "[data-cancel]" : '[role="menuitem"]',
+				)
+				?.focus({ preventScroll: true });
+	}, [menuOpen, confirmDisable]);
 
 	useEffect(() => {
 		if (openMode === "closed") {
@@ -92,7 +126,7 @@ export function StorySandboxBar({
 
 	return (
 		<header className="story-sandbox-bar">
-			<strong className="story-sandbox-title">
+			<strong className="story-sandbox-title" title={panelTitle}>
 				<span>{panelTitle}</span>
 				{hasVisibleUi ? (
 					<span className="story-sandbox-ui-badge">已就绪</span>
@@ -102,7 +136,7 @@ export function StorySandboxBar({
 				<fieldset className="story-sandbox-modes" aria-label="原卡面板视图">
 					<button
 						type="button"
-						className={isSideActive ? "cmp-pill active" : "cmp-pill"}
+						className="next-btn next-btn-ghost"
 						aria-pressed={isSideActive}
 						title={
 							sideMode === "split"
@@ -115,7 +149,7 @@ export function StorySandboxBar({
 					</button>
 					<button
 						type="button"
-						className={openMode === "modal" ? "cmp-pill active" : "cmp-pill"}
+						className="next-btn next-btn-ghost"
 						aria-pressed={openMode === "modal"}
 						title="居中宽弹窗视图"
 						onClick={() => onSetViewMode("modal")}
@@ -124,9 +158,7 @@ export function StorySandboxBar({
 					</button>
 					<button
 						type="button"
-						className={
-							openMode === "fullscreen" ? "cmp-pill active" : "cmp-pill"
-						}
+						className="next-btn next-btn-ghost"
 						aria-pressed={openMode === "fullscreen"}
 						title="全屏沉浸视图"
 						onClick={() => onSetViewMode("fullscreen")}
@@ -136,17 +168,29 @@ export function StorySandboxBar({
 				</fieldset>
 				<button
 					type="button"
-					className="btn ghost sm"
+					className="next-btn next-btn-ghost"
 					aria-label="重新加载原卡界面"
 					title="重新加载原卡界面"
 					onClick={onReload}
 				>
-					↻
+					刷新
 				</button>
-				<div className="story-sandbox-more">
+				<div
+					className="story-sandbox-more"
+					onBlur={(event) => {
+						if (
+							event.relatedTarget &&
+							!event.currentTarget.contains(event.relatedTarget)
+						) {
+							setMenuOpen(false);
+							setConfirmDisable(false);
+						}
+					}}
+				>
 					<button
+						ref={more}
 						type="button"
-						className="btn ghost sm"
+						className="next-btn next-btn-ghost"
 						aria-label="更多原卡面板操作"
 						aria-haspopup="menu"
 						aria-expanded={menuOpen}
@@ -155,15 +199,41 @@ export function StorySandboxBar({
 							setMenuOpen((v) => !v);
 						}}
 					>
-						⋯
+						更多
 					</button>
 					{menuOpen ? (
 						<div
-							className="pushmenu story-sandbox-menu"
+							ref={menu}
+							className="story-sandbox-menu"
 							role="menu"
 							aria-label="原卡面板选项"
+							onKeyDown={(event) => {
+								if (event.nativeEvent.isComposing) return;
+								if (event.key === "Escape") {
+									event.preventDefault();
+									event.stopPropagation();
+									dismissMenu();
+									return;
+								}
+								if (event.key !== "ArrowDown" && event.key !== "ArrowUp")
+									return;
+								event.preventDefault();
+								const items = Array.from(
+									event.currentTarget.querySelectorAll<HTMLElement>(
+										'[role="menuitem"]',
+									),
+								);
+								const index = items.indexOf(event.target as HTMLElement);
+								items[
+									(index +
+										(event.key === "ArrowDown" ? 1 : -1) +
+										items.length) %
+										items.length
+								]?.focus();
+							}}
 						>
 							<SandboxSettingsLink
+								menuItem
 								storyId={storyId}
 								label="原卡权限设置"
 								onNavigate={() => {
@@ -175,7 +245,8 @@ export function StorySandboxBar({
 								<div className="story-sandbox-confirm">
 									<button
 										type="button"
-										className="btn sm danger"
+										role="menuitem"
+										className="next-btn next-btn-ghost danger"
 										onClick={() => {
 											setConfirmDisable(false);
 											setMenuOpen(false);
@@ -186,7 +257,9 @@ export function StorySandboxBar({
 									</button>
 									<button
 										type="button"
-										className="btn ghost sm"
+										role="menuitem"
+										data-cancel
+										className="next-btn next-btn-ghost"
 										onClick={() => setConfirmDisable(false)}
 									>
 										取消
@@ -196,7 +269,7 @@ export function StorySandboxBar({
 								<button
 									type="button"
 									role="menuitem"
-									className="danger"
+									className="next-btn next-btn-ghost danger"
 									onClick={() => setConfirmDisable(true)}
 								>
 									停用原卡前端
@@ -205,7 +278,11 @@ export function StorySandboxBar({
 						</div>
 					) : null}
 				</div>
-				<button type="button" className="btn sm" onClick={onClose}>
+				<button
+					type="button"
+					className="next-btn next-btn-ghost story-sandbox-close"
+					onClick={onClose}
+				>
 					收起
 				</button>
 			</div>
@@ -259,7 +336,7 @@ export function StorySandboxDiagnostics({
 								<span className="story-sandbox-confirm">
 									<button
 										type="button"
-										className="btn sm danger"
+										className="next-btn next-btn-ghost danger"
 										disabled={actionBusyId !== null}
 										onClick={() => {
 											setConfirmDynamicEval(false);
@@ -276,7 +353,7 @@ export function StorySandboxDiagnostics({
 									</button>
 									<button
 										type="button"
-										className="btn ghost sm"
+										className="next-btn next-btn-ghost"
 										onClick={() => setConfirmDynamicEval(false)}
 									>
 										取消
@@ -285,7 +362,7 @@ export function StorySandboxDiagnostics({
 							) : (
 								<button
 									type="button"
-									className="btn sm gold"
+									className="next-btn"
 									disabled={actionBusyId !== null}
 									onClick={() => setConfirmDynamicEval(true)}
 								>
@@ -296,7 +373,7 @@ export function StorySandboxDiagnostics({
 						{item.kind === "blocked-domain" && item.suggestedGroup !== "api" ? (
 							<button
 								type="button"
-								className="btn sm gold"
+								className="next-btn"
 								disabled={actionBusyId !== null}
 								onClick={() =>
 									void onRunAction(
@@ -317,24 +394,12 @@ export function StorySandboxDiagnostics({
 						{item.kind === "blocked-domain" && item.suggestedGroup === "api" ? (
 							<button
 								type="button"
-								className="btn sm gold"
+								className="next-btn"
 								disabled={actionBusyId !== null}
 								onClick={() =>
 									void onRunAction(
 										item.id,
 										async () => {
-											await api.updateSandboxDomain(
-												storyId,
-												item.domain,
-												true,
-												"media",
-											);
-											await api.updateSandboxDomain(
-												storyId,
-												item.domain,
-												true,
-												"cdn",
-											);
 											await api.updateSandboxDomain(
 												storyId,
 												item.domain,
@@ -352,7 +417,7 @@ export function StorySandboxDiagnostics({
 						{item.kind === "missing-capability" ? (
 							<button
 								type="button"
-								className="btn sm gold"
+								className="next-btn"
 								disabled={actionBusyId !== null}
 								onClick={() =>
 									void onRunAction(
@@ -373,14 +438,18 @@ export function StorySandboxDiagnostics({
 						) : null}
 						{item.kind === "runtime-error" ||
 						item.kind === "security-parent" ? (
-							<button type="button" className="btn ghost sm" onClick={onReload}>
+							<button
+								type="button"
+								className="next-btn next-btn-ghost"
+								onClick={onReload}
+							>
 								重新加载
 							</button>
 						) : null}
 						<SandboxSettingsLink storyId={storyId} onNavigate={onCloseHost} />
 						<button
 							type="button"
-							className="btn ghost sm"
+							className="next-btn next-btn-ghost"
 							onClick={() => onDismiss(item.id)}
 						>
 							忽略

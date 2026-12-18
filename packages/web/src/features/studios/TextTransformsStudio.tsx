@@ -3,6 +3,7 @@ import { useCallback, useMemo, useState } from "react";
 import { NEXT_TESTIDS } from "../../lib/testids";
 import { StoryBindBar } from "./StoryBindBar";
 import { StudioDeleteConfirm } from "./StudioDeleteConfirm";
+import { StudioFileButton } from "./StudioFileButton";
 import { parseImportedTextTransforms } from "./studio-import-parsers";
 import {
 	STUDIO_RESOURCE_KEYS,
@@ -304,21 +305,11 @@ export function TextTransformsStudio() {
 			<section className="studio-card" aria-label="文本变换规则列表">
 				<div className="studio-bar">
 					<strong className="studio-bar-grow">全局文本变换</strong>
-					<label className="studio-btn">
-						导入 JSON
-						<input
-							type="file"
-							accept="application/json,.json"
-							hidden
-							disabled={busy}
-							data-testid={NEXT_TESTIDS.studioTransformsImportInput}
-							onChange={(e) => {
-								const file = e.target.files?.[0] ?? null;
-								e.target.value = "";
-								void handleImport(file);
-							}}
-						/>
-					</label>
+					<StudioFileButton
+						testId={NEXT_TESTIDS.studioTransformsImportInput}
+						disabled={busy}
+						onFile={handleImport}
+					/>
 					<button
 						type="button"
 						className="studio-btn studio-btn-primary"
