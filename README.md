@@ -25,6 +25,36 @@
 
 ---
 
+<!-- theater-ahyeon-readme-refresh: 2026-12-19 -->
+
+## At a glance
+
+新一代 AI 角色扮演（AIRP）的叙事运行时：把故事当作有结构的系统来运行。记忆管过去，导演管未来。
+
+| | |
+| --- | --- |
+| Primary technology | JavaScript / TypeScript |
+| Default branch | `main` |
+| Local start | `pnpm install && pnpm dev` |
+
+### Repository map
+
+```text
+AGENTS.md
+apps/
+benchmarks/
+biome.json
+channels.example.yaml
+CLAUDE.md
+docker-compose.yml
+Dockerfile
+```
+
+### Documentation
+
+Continue with [docs/](docs/), [LICENSE](LICENSE).
+
+---
 ## 1. 为什么需要 Dramaticer？
 
 大语言模型让开放式交互叙事成为可能，但传统 AI 角色扮演（AIRP）生态长期困在一个脆弱的范式里：**把角色卡、世界书、预设与聊天记录硬拼成一段不断膨胀的字符串，再寄希望于单次推理同时完成「记住百楼前伏笔、恪守知情边界、推动长线冲突、维护状态数值与撰写优美正文」**。
